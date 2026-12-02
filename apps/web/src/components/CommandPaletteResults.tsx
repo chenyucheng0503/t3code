@@ -230,7 +230,7 @@ function DisabledCommandPaletteResultRow(props: {
   item: CommandPaletteActionItem | CommandPaletteSubmenuItem;
 }) {
   return (
-    <div className="flex min-h-8 select-none items-center gap-2 rounded-sm px-2 py-1.5 text-base opacity-64 sm:min-h-7 sm:text-sm">
+    <div className="flex min-h-8 select-none items-center gap-2 rounded-lg ps-3.5 pe-2.5 py-1.5 text-base opacity-64 sm:min-h-7 sm:text-sm">
       <CommandPaletteTitleIcon>{props.item.icon}</CommandPaletteTitleIcon>
       {props.item.description || props.item.threadContentMatch ? (
         <span className="flex min-w-0 flex-1 flex-col">
@@ -299,7 +299,10 @@ function CommandPaletteResultRow(props: {
       <CommandPaletteTitleIcon>{props.item.icon}</CommandPaletteTitleIcon>
       {props.item.description || props.item.threadContentMatch ? (
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="flex min-w-0 items-center gap-1.5 text-sm text-foreground">
+          <span
+            className="flex min-w-0 items-center gap-1.5 text-sm text-foreground"
+            data-slot="command-item-title"
+          >
             {props.item.titleLeadingContent}
             <CommandPaletteTitle item={props.item} />
             <ThreadRowContext item={props.item} />
@@ -315,7 +318,10 @@ function CommandPaletteResultRow(props: {
           ) : null}
         </span>
       ) : (
-        <span className="flex min-w-0 flex-1 items-center gap-1.5 text-sm text-foreground">
+        <span
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-sm text-foreground"
+          data-slot="command-item-title"
+        >
           {props.item.titleLeadingContent}
           <CommandPaletteTitle item={props.item} />
         </span>
@@ -330,7 +336,10 @@ function CommandPaletteResultRow(props: {
         />
       ) : null}
       {props.item.timestamp ? (
-        <span className="min-w-12 shrink-0 text-right text-xs tabular-nums text-muted-foreground/70">
+        <span
+          className="min-w-12 shrink-0 text-right text-xs tabular-nums text-muted-foreground/70"
+          data-slot="command-item-timestamp"
+        >
           {props.item.timestamp}
         </span>
       ) : null}

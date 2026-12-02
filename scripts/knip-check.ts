@@ -42,6 +42,7 @@ const EXPORT_WORKSPACES = [
   "packages/secret-provider-definitions",
   "packages/secret-provider-onepassword",
   "packages/source-control-core",
+  "packages/source-control-codebase",
   "packages/source-control-cursor-origin",
   "packages/source-control-definitions",
   "packages/source-control-azure-devops",

@@ -67,7 +67,13 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { type FolderDropTarget, folderDropTarget, resolveDroppedFolderPath } from "./folderDrop";
 import { splitTransferredFiles } from "./workspaceFileDrop";
-import { createModelSelection, normalizeModelSlug } from "@t3tools/shared/model";
+import {
+  createModelSelection,
+  normalizeModelSlug,
+  resolveSelectableModel,
+} from "@t3tools/shared/model";
+import { useEnvironmentModelPreferences } from "~/hooks/useSettings";
+import { isProviderInstancePickerReady } from "../../providerInstances";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import {
   memo,
@@ -701,6 +707,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isLiteralPendingAnswer = activePendingProgress?.activeQuestion?.initialAnswer !== undefined;
   const isEditingQueuedMessage = editingQueuedAttachments !== null;
   const applyThreadModelPick = useApplyThreadModelPick();
+  const { favorites: environmentFavoriteModels } = useEnvironmentModelPreferences(environmentId);
   const composerDraft = useComposerThreadDraft(composerDraftTarget);
   const composerDraftTargetKeyRef = useRef("");
   const committedComposerDraftTargetRef = useRef(composerDraftTarget);
@@ -3522,6 +3529,65 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const openModelPickerStable = useStableCallback(openModelPicker);
 
+  const cycleFavoriteModelOrTogglePicker = () => {
+    if (noProviderAvailable || pendingUserInputs.length > 0 || isEditingQueuedMessage) {
+      return;
+    }
+    const entryByInstanceId = new Map(
+      providerInstanceEntries.map((entry) => [entry.instanceId, entry]),
+    );
+    const seen = new Set<string>();
+    const pickableFavorites: Array<{ instanceId: ProviderInstanceId; model: string }> = [];
+    for (const favorite of environmentFavoriteModels) {
+      const entry = entryByInstanceId.get(favorite.provider);
+      if (!entry || !isProviderInstancePickerReady(entry)) continue;
+      if (lockedProvider !== null) {
+        if (entry.driverKind !== lockedProvider) continue;
+        if (lockedContinuationGroupKey && entry.continuationGroupKey !== lockedContinuationGroupKey) {
+          continue;
+        }
+      }
+      const options = modelOptionsByInstance.get(entry.instanceId) ?? [];
+      const resolvedModel = resolveSelectableModel(entry.driverKind, favorite.model, options);
+      if (!resolvedModel) continue;
+      const option = options.find((candidate) => candidate.slug === resolvedModel);
+      if (!option || option.isUnavailable) continue;
+      if (getModelDisabledReason(entry.instanceId, resolvedModel) !== null) continue;
+      const key = `${entry.instanceId}:${resolvedModel}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      pickableFavorites.push({ instanceId: entry.instanceId, model: resolvedModel });
+    }
+
+    if (pickableFavorites.length > 0) {
+      const currentIndex = pickableFavorites.findIndex(
+        (item) =>
+          item.instanceId === selectedInstanceId &&
+          (item.model === selectedModelForPickerWithCustomFallback || item.model === selectedModel),
+      );
+      if (pickableFavorites.length > 1 || currentIndex === -1) {
+        const next =
+          currentIndex === -1
+            ? pickableFavorites[0]!
+            : pickableFavorites[(currentIndex + 1) % pickableFavorites.length]!;
+        if (isComposerModelPickerOpen) {
+          setIsComposerModelPickerOpen(false);
+        }
+        onProviderModelSelect(next.instanceId, next.model, { focusComposer: false });
+        return;
+      }
+    }
+
+    if (isComposerModelPickerOpen) {
+      setIsComposerModelPickerOpen(false);
+    } else {
+      openModelPickerStable();
+    }
+  };
+  const cycleFavoriteModelOrTogglePickerStable = useStableCallback(
+    cycleFavoriteModelOrTogglePicker,
+  );
+
   const composerBelongsToThread = (threadRef: ScopedThreadRef) =>
     threadRef.environmentId === environmentId && threadRef.threadId === activeThreadId;
 
@@ -3629,13 +3695,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           });
         }
       },
-      toggleModelPicker: () => {
-        if (isComposerModelPickerOpen) {
-          setIsComposerModelPickerOpen(false);
-        } else {
-          openModelPickerStable();
-        }
-      },
+      toggleModelPicker: cycleFavoriteModelOrTogglePickerStable,
       openControl: (command) => {
         if (composerBlurFrameRef.current !== null) {
           window.cancelAnimationFrame(composerBlurFrameRef.current);
@@ -3816,6 +3876,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       applyPromptReplacementStable,
       isComposerModelPickerOpen,
       openModelPickerStable,
+      cycleFavoriteModelOrTogglePickerStable,
       readComposerSnapshotStable,
       resetComposerTrigger,
       setComposerTrigger,

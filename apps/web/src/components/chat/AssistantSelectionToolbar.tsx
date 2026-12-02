@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { QuoteIcon } from "lucide-react";
-import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { use, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   captureAssistantTextSelection,
@@ -39,6 +39,15 @@ export function AssistantSelectionToolbar({
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const backgroundThread = use(BackgroundThreadContext);
   const gt = useGT();
+
+  const triggerCiteShortcut = useEffectEvent(() => {
+    if (!selection) return;
+    if (selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) return;
+    if (!onCite(selection.citation, selection.sourceAnchor)) return;
+    window.getSelection()?.removeAllRanges();
+    actionsRef.current?.cancel();
+    setSelection(null);
+  });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node and clamps its position inside the window before paint
   useLayoutEffect(() => {
@@ -150,20 +159,30 @@ export function AssistantSelectionToolbar({
     actionsRef.current = actions;
     const focusActions = (event: KeyboardEvent) => {
       const toolbar = toolbarRef.current;
+      if (event.isComposing || event.defaultPrevented || !toolbar || toolbar.disabled) {
+        return;
+      }
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === "l"
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        triggerCiteShortcut();
+        return;
+      }
       if (
         event.key !== "Tab" ||
         event.shiftKey ||
         event.altKey ||
         event.ctrlKey ||
         event.metaKey ||
-        event.isComposing ||
-        event.defaultPrevented ||
-        !toolbar ||
         toolbar.contains(event.target as Node)
       ) {
         return;
       }
-      if (toolbar.disabled) return;
       event.preventDefault();
       event.stopPropagation();
       toolbar.focus({ preventScroll: true });

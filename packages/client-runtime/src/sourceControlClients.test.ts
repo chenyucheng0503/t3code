@@ -21,6 +21,17 @@ describe("sourceControlClients.parseChangeRequestUrl", () => {
     });
   });
 
+  it("matches a Codebase MR and its SSH checkout to the same host", () => {
+    const url = "https://code.byted.org/team/web/merge_requests/42/files#diff";
+    expect(parse(url)).toEqual({ host: "code.byted.org", repository: "team/web", number: 42 });
+    expect(kindOf(url)).toBe("codebase");
+    expect(sourceControlClients.recognizeRemote("git@code.byted.org:team/web.git")?.kind).toBe(
+      "codebase",
+    );
+    expect(kindOf("https://other.example/team/web/merge_requests/42")).toBeUndefined();
+    expect(parse("https://code.byted.org/team/web/merge_requests/0")).toBeNull();
+  });
+
   it("reads a GitCafe pull request at its canonical /pull/ path and the older /pulls/ path", () => {
     for (const path of ["pull", "pulls"]) {
       const url = `https://git.cafe/PingDotGG/T3Code/${path}/23897`;

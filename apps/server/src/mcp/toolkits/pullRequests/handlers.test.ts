@@ -286,27 +286,33 @@ describe("pull request toolkit handlers", () => {
 
   it.effect("links by URL with source agent on the token's thread", () =>
     Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const result = yield* harness.call("link_pull_request", {
-        url: "https://github.com/T3Tools/T3Code/pull/123/files",
-      });
-      expect(result).toEqual({
-        host: "github.com",
-        repository: "t3tools/t3code",
-        number: 123,
-        url: "https://github.com/T3Tools/T3Code/pull/123/files",
-        alreadyLinked: false,
-      });
-      expect(yield* Ref.get(harness.commands)).toMatchObject([
-        {
-          type: "thread.pull-request.link",
-          threadId: THREAD_ID,
-          host: "github.com",
+      for (const [host, route] of [
+        ["github.com", "pull"],
+        ["code.byted.org", "merge_requests"],
+      ] as const) {
+        const url = `https://${host}/T3Tools/T3Code/${route}/123/files`;
+        const harness = yield* makeHarness();
+        const result = yield* harness.call("link_pull_request", {
+          url,
+        });
+        expect(result).toEqual({
+          host,
           repository: "t3tools/t3code",
           number: 123,
-          source: "agent",
-        },
-      ]);
+          url,
+          alreadyLinked: false,
+        });
+        expect(yield* Ref.get(harness.commands)).toMatchObject([
+          {
+            type: "thread.pull-request.link",
+            threadId: THREAD_ID,
+            host,
+            repository: "t3tools/t3code",
+            number: 123,
+            source: "agent",
+          },
+        ]);
+      }
     }),
   );
 

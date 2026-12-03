@@ -260,10 +260,7 @@ import {
   sourceControlHostIcon,
 } from "./CommandPaletteAddProject";
 import { useCommandPaletteThreadActions } from "./CommandPaletteThreadActions";
-import {
-  CommandPaletteThreadQueryContext,
-  useCommandPaletteThreadItems,
-} from "./CommandPaletteThreadItems";
+import { useCommandPaletteThreadItems } from "./CommandPaletteThreadItems";
 import { useCommandPaletteSettingsItems } from "./CommandPaletteSettingsItems";
 import { useCommandPaletteThemeItems } from "./CommandPaletteThemeItems";
 import {
@@ -271,6 +268,7 @@ import {
   useCommandPalettePortForwardItem,
 } from "./CommandPalettePortForwardItems";
 import {
+  CommandPaletteThreadQueryContext,
   CommandPaletteVirtualizedResults,
   scrollCommandPaletteRowIntoView,
 } from "./CommandPaletteResults";
@@ -1079,6 +1077,7 @@ function OpenCommandPaletteDialog(props: {
 
   const {
     threadItems: allThreadItems,
+    itemByValue: threadItemByValue,
     threadMessageItems,
     now: searchNow,
     isSearchPending: isThreadSearchPending,
@@ -2042,6 +2041,7 @@ function OpenCommandPaletteDialog(props: {
                   hiddenKeys,
                   hidingAnywhere,
                 ),
+                listedItems: threadItemByValue,
                 query: linkedThreadSearch.query,
                 icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
                 runThread: async (thread) => {

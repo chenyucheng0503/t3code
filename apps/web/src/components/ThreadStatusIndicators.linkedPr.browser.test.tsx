@@ -4,13 +4,12 @@ import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../test/render";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { makeThreadFixture } from "../test-fixtures";
-import { ThreadRowLeadingStatus } from "./ThreadStatusIndicators";
+import { ThreadSearchPullRequestNumber } from "./ThreadStatusIndicators";
 
 const environmentId = EnvironmentId.make("environment-test");
 
 vi.mock(import("../state/entities"), async (original) => ({
   ...(await original()),
-  useProject: () => null,
   useServerConfigs: (() =>
     new Map([
       [environmentId, { environment: { capabilities: { threadPullRequests: true } } }],
@@ -38,7 +37,8 @@ it("updates palette PR status from linked snapshots without a legacy link or bra
   };
   const row = (pullRequest: ThreadPullRequestLink) => (
     <AppAtomRegistryProvider>
-      <ThreadRowLeadingStatus
+      <ThreadSearchPullRequestNumber
+        query="#7"
         thread={makeThreadFixture({
           environmentId,
           linkedPullRequest: null,

@@ -13,77 +13,19 @@ import {
   rankMessageMatches,
 } from "@t3tools/shared/paletteSearch";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
-import { MessageSquareIcon } from "lucide-react";
-import { createContext, use, useState } from "react";
-import { useGT, useMessages } from "gt-react";
+import { useState } from "react";
 
-import {
-  applyProviderInstanceSettings,
-  deriveProviderInstanceEntries,
-  type ProviderInstanceEntry,
-} from "../providerInstances";
 import { useDelegatedUnderParent, useVisibleThreadShells } from "../state/entities";
-import {
-  useEnvironmentProviders,
-  useEnvironments,
-  usePrimaryEnvironmentId,
-} from "../state/environments";
+import { useEnvironments } from "../state/environments";
 import { useThreadSearch } from "../state/queries";
-import { primaryServerProvidersAtom } from "../state/server";
 import { threadEnvironment } from "../state/threads";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useAtomCommand } from "../state/use-atom-command";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { formatRelativeTimeLabel } from "../timestampFormat";
 import type { SidebarThreadSummary } from "../types";
-import { buildThreadActionItems, ITEM_ICON_CLASS } from "./CommandPalette.logic";
+import { buildThreadActionItems } from "./CommandPalette.logic";
 import { useEnvironmentLookups, useProjectLookups } from "./CommandPaletteLookups";
-import { ThreadCommandSubtitle } from "./ThreadCommandSubtitle";
-import {
-  ThreadRowLeadingStatus,
-  ThreadRowTrailingStatus,
-  ThreadSearchPullRequestNumber,
-} from "./ThreadStatusIndicators";
-
-function useProviderEntryByEnvironmentAndInstanceId() {
-  const { environments } = useEnvironments();
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const providers = useAtomValue(primaryServerProvidersAtom);
-  const providersByEnvironment = useEnvironmentProviders();
-  return new Map<string, ProviderInstanceEntry>(
-    environments.flatMap((environment) => {
-      const serverConfig = environment.serverConfig;
-      const derived = deriveProviderInstanceEntries(
-        providersByEnvironment.get(environment.environmentId) ??
-          (environment.environmentId === primaryEnvironmentId ? providers : []),
-      );
-      const entries = serverConfig
-        ? applyProviderInstanceSettings(derived, serverConfig.settings, null)
-        : derived;
-      return entries.map(
-        (entry) => [`${environment.environmentId}:${entry.instanceId}`, entry] as const,
-      );
-    }),
-  );
-}
-
-/**
- * The query thread rows match a pull request number against. A context, so typing re-renders
- * only the number, not every thread row.
- */
-export const CommandPaletteThreadQueryContext = createContext("");
-
-function PaletteThreadPullRequestNumber({ thread }: { thread: SidebarThreadSummary }) {
-  return (
-    <ThreadSearchPullRequestNumber
-      thread={thread}
-      query={use(CommandPaletteThreadQueryContext)}
-      settled={thread.settledOverride === "settled"}
-    />
-  );
-}
 
 function useConnectedThreadSearch(query: string) {
   const { environments } = useEnvironments();
@@ -116,70 +58,29 @@ type PaletteActiveThread = { readonly environmentId: EnvironmentId; readonly id:
  */
 function useThreadActionItems(input: {
   readonly activeThread: PaletteActiveThread | null;
+  readonly openedAt: string;
   readonly runThread: (thread: SidebarThreadSummary) => Promise<void>;
 }) {
   const { activeThread, runThread } = input;
-  const messages = useMessages();
-  const gt = useGT();
   const threads = useVisibleThreadShells();
   const delegatedUnderParent = useDelegatedUnderParent();
   const { environments } = useEnvironments();
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
-  const providerEntryByEnvironmentAndInstanceId = useProviderEntryByEnvironmentAndInstanceId();
   const { projectByKey } = useProjectLookups();
-  return buildThreadActionItems(
-    {
-      threads,
-      delegatedUnderParent,
-      ...(environments.length > 1
-        ? {
-            environmentLabelOf: (thread: (typeof threads)[number]) =>
-              projectEnvironmentLocationById.get(thread.environmentId)?.label ?? null,
-          }
-        : {}),
-      ...(activeThread ? { activeThread } : {}),
-      projectByKey,
-      icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
-      renderLeadingContent: (thread) => <ThreadRowLeadingStatus thread={thread} />,
-      renderTrailingContent: (thread) => (
-        <>
-          <PaletteThreadPullRequestNumber thread={thread} />
-          <ThreadRowTrailingStatus thread={thread} />
-        </>
-      ),
-      renderDescription: (thread, { projectTitle }) => {
-        const modelInstanceId =
-          thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
-        const providerEntry =
-          providerEntryByEnvironmentAndInstanceId.get(
-            `${thread.environmentId}:${modelInstanceId}`,
-          ) ?? null;
-        return (
-          <ThreadCommandSubtitle
-            project={projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null}
-            projectTitle={projectTitle ?? null}
-            environmentLabel={
-              projectEnvironmentLocationById.get(thread.environmentId)?.label ??
-              gt({ context: "machine location" })`Remote`
-            }
-            branch={thread.branch}
-            worktreePath={thread.worktreePath}
-            isCurrent={
-              thread.id === activeThread?.id && thread.environmentId === activeThread.environmentId
-            }
-            driverKind={providerEntry?.driverKind ?? null}
-            providerDisplayName={
-              thread.runtime?.providerName ?? providerEntry?.displayName ?? modelInstanceId
-            }
-            acpRegistryAgentId={providerEntry?.acpRegistryAgentId}
-            acpRegistryIconUrl={providerEntry?.acpRegistryIconUrl}
-          />
-        );
-      },
-      runThread,
-    },
-    messages,
-  );
+  return buildThreadActionItems({
+    threads,
+    delegatedUnderParent,
+    ...(environments.length > 1
+      ? {
+          environmentLabelOf: (thread: (typeof threads)[number]) =>
+            projectEnvironmentLocationById.get(thread.environmentId)?.label ?? null,
+        }
+      : {}),
+    ...(activeThread ? { activeThread } : {}),
+    projectByKey,
+    openedAt: input.openedAt,
+    runThread,
+  });
 }
 
 /**
@@ -191,7 +92,6 @@ export function useCommandPaletteThreadItems(input: {
   readonly threadSearchQuery: string;
 }) {
   const { activeThread, threadSearchQuery } = input;
-  const messages = useMessages();
   const navigate = useNavigate();
   const messageSearch = useConnectedThreadSearch(threadSearchQuery);
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
@@ -229,7 +129,11 @@ export function useCommandPaletteThreadItems(input: {
       params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
     });
   });
-  const threadItems = useThreadActionItems({ activeThread, runThread });
+  const threadItems = useThreadActionItems({
+    activeThread,
+    runThread,
+    openedAt: new Date(now).toISOString(),
+  });
 
   const itemByValue = new Map(threadItems.map((item) => [item.value, item]));
   const itemForMatch = (match: EnvironmentThreadSearchMatch) =>
@@ -243,16 +147,11 @@ export function useCommandPaletteThreadItems(input: {
   ).flatMap((match) => {
     const item = itemForMatch(match);
     if (!item) return [];
-    // The snippet replaces the project line, so a message row is as tall as a title row.
-    const { description: _description, ...rest } = item;
     return [
       {
-        ...rest,
-        // When the matching message was written, not when the thread last moved.
-        ...(match.messageCreatedAt
-          ? { timestamp: formatRelativeTimeLabel(match.messageCreatedAt, undefined, messages) }
-          : {}),
+        ...item,
         threadContentMatch: {
+          ...(match.messageCreatedAt ? { messageCreatedAt: match.messageCreatedAt } : {}),
           source: match.source,
           snippet: match.snippet,
           query: messageSearch.query,
@@ -283,6 +182,7 @@ export function useCommandPaletteThreadItems(input: {
 
   return {
     threadItems,
+    itemByValue,
     threadMessageItems,
     now,
     isSearchPending: messageSearch.isPending,

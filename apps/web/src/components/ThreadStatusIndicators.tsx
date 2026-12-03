@@ -1,16 +1,9 @@
 import { changeRequestTermKind, type ChangeRequestTermKind } from "./pullRequest/changeRequestTerm";
-import {
-  scopeProjectRef,
-  scopedThreadKey,
-  scopeThreadRef,
-} from "@t3tools/client-runtime/environment";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
-import { useStableCallback } from "~/hooks/useStableCallback";
 
 import { pullRequestDetailToVcsStatus } from "@t3tools/client-runtime/state/pull-requests";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
-  resolveEnvironmentMachineKind,
   type EnvironmentId,
   type ProjectId,
   type PullRequestSummary,
@@ -22,9 +15,6 @@ import {
 import { msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
 import { FolderGit2Icon, TerminalIcon } from "lucide-react";
 import { m, type MessageResolver } from "../i18n/messages";
-import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
-import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
-import { useProject } from "../state/entities";
 import {
   isThreadPullRequestDismissed,
   pullRequestListLines,
@@ -51,18 +41,8 @@ import {
   useSharedPullRequestSummary,
   useSharedThreadPullRequestBadge,
 } from "../state/pullRequests";
-import { useThreadRunningTerminalIds } from "../state/terminalSessions";
-import { vcsEnvironment } from "../state/vcs";
-import { useUiStateStore } from "../uiStateStore";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import {
-  pullRequestMatchesSearchQuery,
-  resolveThreadLastVisitedAt,
-  resolveThreadStatusPill,
-  type ThreadStatusPill,
-  useRetainedValue,
-  useSidebarRowSubscriptionLease,
-} from "./Sidebar.logic";
+import { pullRequestMatchesSearchQuery } from "./Sidebar.logic";
 
 import type { SidebarThreadSummary } from "../types";
 import { formatWorktreePathForDisplay } from "../worktreeCleanup";
@@ -860,16 +840,6 @@ export function ChangeRequestStatusIcon({
   return <presentation.Icon className={className} />;
 }
 
-function PrStatusTooltipContent({ status }: { status: PrStatusIndicator }) {
-  return (
-    <span className="flex max-w-[min(34rem,calc(100vw-2rem))] items-stretch overflow-hidden whitespace-nowrap">
-      <span className="shrink-0 pr-2 font-medium">{status.tooltipLead}</span>
-      <span className="min-h-4 shrink-0 border-border/70 border-l" aria-hidden="true" />
-      <span className="min-w-0 truncate pl-2">{status.tooltipTitle}</span>
-    </span>
-  );
-}
-
 export function resolveDisplayedThreadPr(input: {
   threadBranch: string | null;
   gitStatus: VcsStatusResult | null;
@@ -1018,224 +988,6 @@ export function ThreadWorktreeIndicator({
     >
       <FolderGit2Icon className="size-3.5 shrink-0 text-icon-muted" />
     </SharedTooltipTrigger>
-  );
-}
-
-function ThreadStatusLabel({
-  status,
-  compact = false,
-}: {
-  status: ThreadStatusPill;
-  compact?: boolean;
-}) {
-  const m = useMessages();
-  const label = m(status.label);
-  if (compact) {
-    return (
-      <SharedTooltipTrigger
-        render={
-          <span
-            role="img"
-            aria-label={label}
-            className={`inline-flex size-3.5 shrink-0 items-center justify-center ${status.colorClass}`}
-          />
-        }
-        label={label}
-      >
-        <span
-          className={`size-[9px] rounded-full ${status.dotClass} ${
-            status.pulse ? "motion-safe:animate-status-pulse" : ""
-          }`}
-        />
-      </SharedTooltipTrigger>
-    );
-  }
-
-  return (
-    <SharedTooltipTrigger
-      render={
-        <span
-          role="img"
-          aria-label={label}
-          className={`inline-flex items-center gap-1 text-3xs ${status.colorClass}`}
-        />
-      }
-      label={label}
-    >
-      <span
-        className={`h-1.5 w-1.5 rounded-full ${status.dotClass} ${
-          status.pulse ? "motion-safe:animate-status-pulse" : ""
-        }`}
-      />
-      <span className="hidden md:inline">{label}</span>
-    </SharedTooltipTrigger>
-  );
-}
-
-export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummary }) {
-  const gt = useGT();
-  const m = useMessages();
-  const { leaseLiveStatus, rowRef } = useSidebarRowSubscriptionLease(false);
-  // A new ref callback would detach and reattach the row, and each reattach sets lease state.
-  const statusRef = useStableCallback((node: HTMLSpanElement | null) =>
-    rowRef(node?.parentElement ?? null),
-  );
-  const threadRef = scopeThreadRef(thread.environmentId, thread.id);
-  const localLastVisitedAt = useUiStateStore(
-    (state) => state.threadLastVisitedAtById[scopedThreadKey(threadRef)],
-  );
-  const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt);
-  const threadProject = useProject(scopeProjectRef(thread.environmentId, thread.projectId));
-  const threadProjectCwd = threadProject?.workspaceRoot ?? null;
-  const gitCwd = thread.worktreePath ?? threadProjectCwd;
-  const linkedPullRequest = useLinkedThreadPullRequest(
-    thread.environmentId,
-    thread.linkedPullRequest,
-    leaseLiveStatus,
-    thread.pullRequests,
-    thread.branchPullRequest,
-    thread.projectId,
-  );
-  const gitStatus = useEnvironmentQuery(
-    leaseLiveStatus &&
-      thread.linkedPullRequest == null &&
-      (thread.branch != null || thread.worktreePath !== null) &&
-      gitCwd !== null
-      ? vcsEnvironment.status({
-          environmentId: thread.environmentId,
-          input: { cwd: gitCwd, includeRemote: false },
-        })
-      : null,
-  );
-  const visibleGitStatus = useRetainedValue(
-    JSON.stringify([thread.environmentId, gitCwd]),
-    gitStatus.data,
-  );
-  const displayedPrInput = {
-    threadBranch: thread.branch,
-    gitStatus: visibleGitStatus,
-    linkedPullRequest: thread.linkedPullRequest,
-    linkedPullRequestStatus: linkedPullRequest,
-    pullRequests: thread.pullRequests,
-  };
-  const pr = linkedPullRequest?.pr ?? resolveDisplayedThreadPr(displayedPrInput);
-  const prStatus = prStatusIndicator(
-    pr,
-    linkedPullRequest?.sourceControlProvider ?? resolveDisplayedThreadPrProvider(displayedPrInput),
-    m,
-  );
-  const threadStatus = resolveThreadStatusPill({
-    thread: {
-      ...thread,
-      lastVisitedAt,
-    },
-  });
-
-  const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);
-  const pendingLink =
-    pr === null && supportsMultiplePullRequests
-      ? resolveThreadCurrentPullRequestLink(thread.pullRequests)
-      : null;
-
-  return (
-    <span
-      ref={statusRef}
-      className={
-        prStatus || threadStatus ? "inline-flex shrink-0 items-center gap-1.5" : "contents"
-      }
-    >
-      {prStatus && pr ? (
-        <SharedTooltipTrigger
-          render={
-            <span
-              aria-label={prStatus.tooltip}
-              className={`inline-flex items-center justify-center ${prStatus.colorClass}`}
-            />
-          }
-          label={
-            <>
-              <PrStatusTooltipContent status={prStatus} />
-            </>
-          }
-        >
-          <ChangeRequestStatusIcon state={pr.state} isDraft={pr.isDraft} className="size-3" />
-        </SharedTooltipTrigger>
-      ) : null}
-      {pendingLink ? (
-        <PullRequestGlyph.pullRequest
-          className="size-3 text-muted-foreground"
-          aria-label={gt`${select(
-            { term: changeRequestTermKind(changeRequestTerminologyForUrl(pendingLink.url)) },
-            {
-              mr: "MR",
-              cr: "change request",
-              other: "PR",
-            },
-          )} #${{ number: pendingLink.number }}, status pending`}
-        />
-      ) : null}
-      {threadStatus ? <ThreadStatusLabel status={threadStatus} /> : null}
-    </span>
-  );
-}
-
-export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSummary }) {
-  const gt = useGT();
-  const m = useMessages();
-  const runningTerminalIds = useThreadRunningTerminalIds({
-    environmentId: thread.environmentId,
-    threadId: thread.id,
-  });
-  const environment = useEnvironment(thread.environmentId);
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const isRemoteThread = thread.environmentId !== primaryEnvironmentId;
-  const remoteEnvLabel = environment?.label ?? null;
-  const threadEnvironmentLabel = isRemoteThread
-    ? (remoteEnvLabel ?? gt({ context: "machine location" })`Remote`)
-    : null;
-  const remoteMachine = resolveEnvironmentMachineKind(environment?.serverConfig ?? null);
-  const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds, m);
-
-  if (!terminalStatus && !isRemoteThread) {
-    return null;
-  }
-
-  return (
-    <span className="inline-flex shrink-0 items-center gap-1.5">
-      {terminalStatus ? (
-        <SharedTooltipTrigger
-          render={
-            <span
-              role="img"
-              aria-label={terminalStatus.label}
-              className={`inline-flex items-center justify-center ${terminalStatus.colorClass}`}
-            />
-          }
-          label={terminalStatus.label}
-        >
-          <TerminalIcon
-            className={`size-3 ${terminalStatus.pulse ? "motion-safe:animate-status-pulse" : ""}`}
-            onAnimationStart={synchronizeTerminalPulse}
-          />
-        </SharedTooltipTrigger>
-      ) : null}
-      {isRemoteThread ? (
-        <SharedTooltipTrigger
-          render={
-            <span
-              aria-label={threadEnvironmentLabel ?? gt({ context: "machine location" })`Remote`}
-              className="inline-flex items-center justify-center"
-            />
-          }
-          label={threadEnvironmentLabel}
-        >
-          <EnvironmentMachineIcon
-            kind={remoteMachine}
-            className="size-3 text-muted-foreground/60"
-          />
-        </SharedTooltipTrigger>
-      ) : null}
-    </span>
   );
 }
 

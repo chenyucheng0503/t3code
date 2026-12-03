@@ -36,7 +36,7 @@ import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import { type ReactNode } from "react";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
-import { formatRelativeTimeLabel } from "../timestampFormat";
+import type { ProjectFaviconProject } from "./ProjectFavicon";
 import { type Project, type SidebarThreadSummary, type Thread } from "../types";
 
 export const RECENT_THREAD_LIMIT = 20;
@@ -46,23 +46,31 @@ export const ADDON_ICON_CLASS = "size-4";
 
 export function buildLinkedThreadActionItems(
   input: CommandPaletteLinkedThreads & {
+    listedItems?: ReadonlyMap<string, CommandPaletteActionItem>;
     query: string;
     icon: ReactNode;
     runThread: (thread: Pick<SidebarThreadSummary, "environmentId" | "id">) => Promise<void>;
   },
   resolve: MessageResolver = m,
 ): CommandPaletteActionItem[] {
-  return input.threads.map((thread) => ({
-    kind: "action",
-    value: `thread:${input.environmentId}:${thread.id}`,
-    threadRef: { environmentId: input.environmentId, threadId: thread.id },
-    title: thread.title || resolve(msg("Untitled thread")),
-    description:
-      thread.archivedAt === null ? resolve(msg("Linked thread")) : resolve(msg("Archived thread")),
-    searchTerms: [input.query, thread.title],
-    icon: input.icon,
-    run: () => input.runThread({ environmentId: input.environmentId, id: thread.id }),
-  }));
+  return input.threads.map((thread) => {
+    const value = `thread:${input.environmentId}:${thread.id}`;
+    const threadRow = input.listedItems?.get(value)?.threadRow;
+    return {
+      kind: "action",
+      value,
+      ...(threadRow ? { threadRow } : {}),
+      threadRef: { environmentId: input.environmentId, threadId: thread.id },
+      title: thread.title || resolve(msg("Untitled thread")),
+      description:
+        thread.archivedAt === null
+          ? resolve(msg("Linked thread"))
+          : resolve(msg("Archived thread")),
+      searchTerms: [input.query, thread.title],
+      icon: input.icon,
+      run: () => input.runThread({ environmentId: input.environmentId, id: thread.id }),
+    };
+  });
 }
 
 export function browseInputEndPaddingClass(input: {
@@ -210,6 +218,7 @@ export function resolveAddProjectEntry(
 export interface CommandPaletteThreadContentMatch {
   readonly source: "user" | "assistant";
   readonly snippet: string;
+  readonly messageCreatedAt?: string;
   readonly query: string;
 }
 
@@ -222,7 +231,12 @@ export interface CommandPaletteItem {
   readonly searchTitle?: string;
   readonly description?: ReactNode;
   readonly threadContentMatch?: CommandPaletteThreadContentMatch;
-  readonly timestamp?: string;
+  readonly threadRow?: {
+    readonly thread: SidebarThreadSummary;
+    readonly project: ProjectFaviconProject | null;
+    readonly current: boolean;
+    readonly openedAt: string;
+  };
   /** Thread rows rank by this, with use history, instead of by `searchTerms`. */
   readonly threadSearch?: ThreadSearchSubject;
   readonly threadRef?: ScopedThreadRef;
@@ -230,7 +244,6 @@ export interface CommandPaletteItem {
   readonly matchHint?: SearchMatchHint;
   readonly icon: ReactNode;
   readonly disabled?: boolean;
-  readonly titleLeadingContent?: ReactNode;
   readonly titleTrailingContent?: ReactNode;
   readonly shortcutCommand?: KeybindingCommand;
   readonly secondary?: boolean;
@@ -436,46 +449,17 @@ export function buildProjectActionItems(input: {
   });
 }
 
-export type BuildThreadActionItemsThread = Pick<
-  SidebarThreadSummary,
-  | "archivedAt"
-  | "branch"
-  | "createdAt"
-  | "environmentId"
-  | "id"
-  | "lineage"
-  | "modelSelection"
-  | "projectId"
-  | "runtime"
-  | "title"
-  | "worktreePath"
-> &
-  Partial<
-    Pick<
-      SidebarThreadSummary,
-      "pullRequests" | "linkedPullRequest" | "branchPullRequest" | "opens" | "latestUserMessageAt"
-    >
-  > & {
-    updatedAt: string;
-  };
-
-export function buildThreadActionItems<TThread extends BuildThreadActionItemsThread>(
-  input: {
-    threads: ReadonlyArray<TThread>;
-    activeThread?: Pick<Thread, "environmentId" | "id">;
-    projectByKey: ReadonlyMap<string, Pick<Project, "title">>;
-    icon: ReactNode;
-    renderLeadingContent?: (thread: TThread) => ReactNode;
-    renderTrailingContent?: (thread: TThread) => ReactNode;
-    renderDescription?: (thread: TThread, meta: { projectTitle: string | undefined }) => ReactNode;
-    runThread: (thread: TThread) => Promise<void>;
-    /** Makes the environment searchable; pass it only with two or more environments. */
-    environmentLabelOf?: (thread: TThread) => string | null;
-    /** Tasks linked environments run for a listed thread; they open from under that thread. */
-    delegatedUnderParent?: ReadonlySet<string>;
-  },
-  resolve: MessageResolver = m,
-): CommandPaletteActionItem[] {
+export function buildThreadActionItems(input: {
+  threads: ReadonlyArray<SidebarThreadSummary>;
+  activeThread?: Pick<Thread, "environmentId" | "id">;
+  projectByKey: ReadonlyMap<string, ProjectFaviconProject>;
+  openedAt: string;
+  runThread: (thread: SidebarThreadSummary) => Promise<void>;
+  /** Makes the environment searchable; pass it only with two or more environments. */
+  environmentLabelOf?: (thread: SidebarThreadSummary) => string | null;
+  /** Tasks linked environments run for a listed thread; they open from under that thread. */
+  delegatedUnderParent?: ReadonlySet<string>;
+}): CommandPaletteActionItem[] {
   const delegatedUnderParent = input.delegatedUnderParent ?? NO_THREAD_KEYS;
   // Callers order these: recents by last use, search results by rank.
   const visibleThreads = input.threads.filter(
@@ -489,64 +473,22 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
   );
 
   return visibleThreads.map((thread) => {
-    const projectTitle = input.projectByKey.get(
-      `${thread.environmentId}:${thread.projectId}`,
-    )?.title;
-    const descriptionParts: string[] = [];
-
-    if (projectTitle) {
-      descriptionParts.push(projectTitle);
-    }
-    if (thread.branch) {
-      descriptionParts.push(`#${thread.branch}`);
-    }
-    const isCurrent =
+    const project = input.projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null;
+    const current =
       thread.id === input.activeThread?.id &&
       thread.environmentId === input.activeThread.environmentId;
-    if (isCurrent) {
-      descriptionParts.push(resolve(msg("Current thread")));
-    }
-
-    const leadingContent = input.renderLeadingContent?.(thread);
-    const trailingContent = input.renderTrailingContent?.(thread);
-    const description = input.renderDescription
-      ? input.renderDescription(thread, { projectTitle })
-      : descriptionParts.join(` · `);
-
-    return Object.assign(
-      {
-        kind: "action" as const,
-        value: `thread:${thread.environmentId}:${thread.id}`,
-        threadRef: { environmentId: thread.environmentId, threadId: thread.id },
-        searchTerms: [thread.title],
-        threadSearch: threadSearchSubject(
-          {
-            ...thread,
-            latestUserMessageAt: thread.latestUserMessageAt ?? null,
-            opens: thread.opens ?? null,
-          },
-          projectTitle,
-          input.environmentLabelOf?.(thread),
-        ),
-        title: thread.title,
-        description,
-        timestamp: formatRelativeTimeLabel(
-          thread.latestUserMessageAt ?? thread.updatedAt ?? thread.createdAt,
-          undefined,
-          resolve,
-        ),
-        icon: input.icon,
-      },
-      leadingContent ? { titleLeadingContent: leadingContent } : {},
-      trailingContent ? { titleTrailingContent: trailingContent } : {},
-      // Last in its group: picking the thread already open does nothing.
-      isCurrent ? { secondary: true } : {},
-      {
-        run: async () => {
-          await input.runThread(thread);
-        },
-      },
-    );
+    return {
+      kind: "action",
+      value: `thread:${thread.environmentId}:${thread.id}`,
+      threadRef: { environmentId: thread.environmentId, threadId: thread.id },
+      threadRow: { thread, project, current, openedAt: input.openedAt },
+      searchTerms: [thread.title],
+      threadSearch: threadSearchSubject(thread, project?.title, input.environmentLabelOf?.(thread)),
+      title: thread.title,
+      icon: null,
+      ...(current ? { secondary: true } : {}),
+      run: () => input.runThread(thread),
+    };
   });
 }
 

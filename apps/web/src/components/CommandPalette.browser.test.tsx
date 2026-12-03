@@ -1,15 +1,25 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
 import { act, render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
 import { dispatchCommandPalette, useCommandPaletteStore } from "../commandPaletteStore";
 import { LAST_USED_PROJECT_STORAGE_KEY } from "../hooks/useHandleNewThread";
 import { removeLocalStorageItem } from "../hooks/useLocalStorage";
+import { useThreadSearch } from "../state/queries";
 import { makeThreadFixture } from "../test-fixtures";
 import type { Project, Thread } from "../types";
+import { useUiStateStore } from "../uiStateStore";
 import { CommandPalette } from "./CommandPalette";
 
 const entities = vi.hoisted(() => ({
@@ -17,6 +27,10 @@ const entities = vi.hoisted(() => ({
   threads: [] as ReadonlyArray<Thread>,
   activeThread: undefined as Thread | undefined,
   delegatedUnderParent: new Set<string>() as ReadonlySet<string>,
+  environmentIdentities: [] as ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+  }>,
   handleNewThread: vi.fn(async () => undefined),
 }));
 vi.mock("../state/server", async (original) => {
@@ -51,6 +65,22 @@ vi.mock("../state/entities", async (original) => ({
   useDelegatedUnderParent: () => entities.delegatedUnderParent,
 }));
 
+vi.mock("../state/environments", async (original) => {
+  const actual = await original<typeof import("../state/environments")>();
+  return {
+    ...actual,
+    useEnvironmentIdentities: () =>
+      entities.environmentIdentities.length > 0
+        ? entities.environmentIdentities
+        : actual.useEnvironmentIdentities(),
+  };
+});
+
+vi.mock(import("../state/queries"), async (original) => {
+  const queries = await original();
+  return { ...queries, useThreadSearch: vi.fn(queries.useThreadSearch) };
+});
+
 function setup(state: Partial<typeof entities> = {}) {
   // Earlier browser test files share this origin's localStorage; a remembered project
   // that is not listed here hides the default "New thread in <project>" row.
@@ -60,7 +90,9 @@ function setup(state: Partial<typeof entities> = {}) {
   entities.threads = state.threads ?? [];
   entities.activeThread = state.activeThread;
   entities.delegatedUnderParent = state.delegatedUnderParent ?? new Set();
+  entities.environmentIdentities = state.environmentIdentities ?? [];
   entities.handleNewThread.mockClear();
+  vi.mocked(useThreadSearch).mockReset();
 }
 
 function makeProject(title: string): Project {
@@ -78,6 +110,174 @@ function makeProject(title: string): Project {
 }
 
 describe("CommandPalette open intents", () => {
+  it("renders empty-query recent threads with Ctrl+Tab statuses, subtitle, and active icon colors", async () => {
+    const project = makeProject("Palette project");
+    const workingThread = makeThreadFixture({
+      environmentId: project.environmentId,
+      projectId: project.id,
+      id: ThreadId.make("recent-working"),
+      title: "Deploy pipeline",
+      updatedAt: "2026-03-03T12:00:00.000Z",
+      latestUserMessageAt: "2026-03-03T12:00:00.000Z",
+      runtime: {
+        status: "running",
+        activeRunId: RunId.make("run-working"),
+        activityStartedAt: "2026-03-03T11:59:00.000Z",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: null,
+        updatedAt: "2026-03-03T12:00:00.000Z",
+        lastError: null,
+      },
+    });
+    const doneThread = makeThreadFixture({
+      environmentId: project.environmentId,
+      projectId: project.id,
+      id: ThreadId.make("recent-done"),
+      title: "Completed task",
+      updatedAt: "2026-03-03T11:00:00.000Z",
+      latestUserMessageAt: "2026-03-03T11:00:00.000Z",
+      lastVisitedAt: "2026-03-03T10:00:00.000Z",
+      runtime: null,
+      latestRun: {
+        runId: RunId.make("run-done"),
+        status: "completed",
+        assistantMessageId: null,
+        requestedAt: "2026-03-03T10:55:00.000Z",
+        startedAt: "2026-03-03T10:55:00.000Z",
+        completedAt: "2026-03-03T11:00:00.000Z",
+      },
+    });
+    const rtlThread = makeThreadFixture({
+      environmentId: project.environmentId,
+      projectId: project.id,
+      id: ThreadId.make("recent-rtl"),
+      title: "مرحبا",
+      updatedAt: "2026-03-03T10:00:00.000Z",
+      latestUserMessageAt: "2026-03-03T10:00:00.000Z",
+      runtime: null,
+    });
+    setup({
+      projects: [project],
+      threads: [workingThread, doneThread, rtlThread],
+      environmentIdentities: [{ environmentId: project.environmentId, label: "Local" }],
+    });
+    await using _screen = await render(
+      <>
+        <CommandPalette>{null}</CommandPalette>
+        <span data-testid="probe-primary" className="text-primary" />
+        <span data-testid="probe-muted" className="text-muted-foreground" />
+        <span data-testid="probe-icon-muted" className="text-icon-muted" />
+      </>,
+    );
+
+    openCommandPalette({});
+    const workingRow = page.getByRole("option", { name: /Deploy pipeline/ });
+    const doneRow = page.getByRole("option", { name: /Completed task/ });
+    const rtlRow = page.getByRole("option", { name: /مرحبا/ });
+    await expect.element(workingRow).toHaveAttribute("data-active", "true");
+    await expect.element(workingRow.getByText(/^Working/)).toBeVisible();
+    await expect.element(workingRow.getByText("Palette project", { exact: true })).toBeVisible();
+    await expect.element(workingRow.getByText("Local", { exact: true })).toBeVisible();
+    await expect.element(doneRow.getByText("Done", { exact: true })).toBeVisible();
+    await expect.element(rtlRow.getByRole("time")).toBeVisible();
+
+    const primaryColor = getComputedStyle(page.getByTestId("probe-primary").element()).color;
+    const mutedColor = getComputedStyle(page.getByTestId("probe-muted").element()).color;
+    const iconMutedColor = getComputedStyle(page.getByTestId("probe-icon-muted").element()).color;
+
+    const statusMeta = workingRow.element().querySelector('[data-slot="recent-thread-meta"]');
+    const statusLabel = statusMeta?.querySelector("span");
+    const statusSvg = statusMeta?.querySelector("svg");
+    const machineSvg = workingRow.element().querySelector("svg.text-icon-muted");
+    expect(statusLabel).not.toBeNull();
+    expect(statusSvg).not.toBeNull();
+    expect(machineSvg).not.toBeNull();
+    expect(getComputedStyle(statusSvg!).color).toBe(getComputedStyle(statusLabel!).color);
+    expect(getComputedStyle(statusSvg!).color).not.toBe(mutedColor);
+    expect(getComputedStyle(machineSvg!).color).toBe(iconMutedColor);
+    expect(getComputedStyle(machineSvg!).color).not.toBe(primaryColor);
+
+    const rtlRowRect = rtlRow.element().getBoundingClientRect();
+    const rtlTitleRect = rtlRow.getByText("مرحبا", { exact: true }).element().getBoundingClientRect();
+    expect(rtlTitleRect.left - rtlRowRect.left).toBeLessThan(80);
+  });
+
+  it("keeps the search hint while a local visit clears the current thread's Woke status", async () => {
+    const project = makeProject("Palette project");
+    const thread = makeThreadFixture({
+      environmentId: project.environmentId,
+      projectId: project.id,
+      id: ThreadId.make("woke-search-result"),
+      title: "Follow up",
+      branch: "review-layout",
+      snoozedUntil: "2026-01-02T00:00:00.000Z",
+    });
+    setup({ projects: [project], threads: [thread], activeThread: thread });
+    const visits = useUiStateStore.getState().threadLastVisitedAtById;
+    using _restore = {
+      [Symbol.dispose]: () => useUiStateStore.setState({ threadLastVisitedAtById: visits }),
+    };
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ query: "review-layout" });
+    const row = page.getByRole("option", { name: /Follow up/ });
+    await expect.element(row.getByText("Woke", { exact: true })).toBeVisible();
+    await expect.element(row.getByText("Branch:", { exact: true })).toBeVisible();
+
+    const titleRect = row.getByText("Follow up", { exact: true }).element().getBoundingClientRect();
+    const contextRect = row
+      .getByText("Palette project", { exact: true })
+      .element()
+      .getBoundingClientRect();
+    const metaRect = row
+      .element()
+      .querySelector('[data-slot="recent-thread-meta"]')!
+      .getBoundingClientRect();
+    expect(contextRect.left).toBeGreaterThanOrEqual(titleRect.right);
+    expect(metaRect.left - contextRect.right).toBeGreaterThan(20);
+
+    await act(() =>
+      useUiStateStore
+        .getState()
+        .markThreadVisited(
+          scopedThreadKey({ environmentId: thread.environmentId, threadId: thread.id }),
+          "2026-01-03T00:00:00.000Z",
+        ),
+    );
+    await expect.element(row.getByText("Current", { exact: true })).toBeVisible();
+    await expect.element(row.getByText("Woke", { exact: true })).not.toBeInTheDocument();
+    await expect.element(row.getByText("review-layout", { exact: true })).toBeVisible();
+  });
+
+  it("shows the matched message time and excerpt alongside a thread needing approval", async () => {
+    const thread = makeThreadFixture({ title: "Release notes", hasPendingApprovals: true });
+    const query = "migration";
+    const messageCreatedAt = "2025-03-14T08:00:00.000Z";
+    setup({ threads: [thread] });
+    vi.mocked(useThreadSearch).mockReturnValue({
+      matches: [
+        {
+          environmentId: thread.environmentId,
+          projectId: thread.projectId,
+          threadId: thread.id,
+          source: "assistant",
+          snippet: "Check the migration",
+          messageCreatedAt,
+        },
+      ],
+      query,
+      failed: false,
+      isPending: false,
+    });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ query });
+    const row = page.getByRole("option", { name: /Release notes/ });
+    await expect.element(row.getByText("Approval", { exact: true })).toBeVisible();
+    await expect.element(row.getByText("migration", { exact: true })).toBeVisible();
+    await expect.element(row.getByRole("time")).toHaveAttribute("datetime", messageCreatedAt);
+  });
+
   it("drags a searched thread into the current composer without navigating", async () => {
     const environmentId = EnvironmentId.make("remote");
     const threadId = ThreadId.make("dragged-thread");

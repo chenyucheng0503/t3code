@@ -42,8 +42,7 @@ function CommandDialogBackdrop({ className, ...props }: CommandDialogPrimitive.B
   );
 }
 
-const COMMAND_POPUP_CLASS =
-  "pointer-events-auto max-h-[min(42rem,82vh)] max-w-2xl text-foreground";
+const COMMAND_POPUP_CLASS = "pointer-events-auto max-h-[min(42rem,82vh)] max-w-2xl text-foreground";
 
 const COMMAND_VIEWPORT_CLASS =
   "pointer-events-none fixed inset-0 z-50 flex flex-col items-center px-4 [-webkit-app-region:no-drag] pt-[max(--spacing(4),4vh,calc(var(--command-titlebar-height)+--spacing(2)))] pb-[max(--spacing(4),4vh)] sm:pt-[max(min(14vh,calc(92vh-42rem)),6vh,calc(var(--command-titlebar-height)+--spacing(2)))] sm:pb-[6vh]";
@@ -276,8 +275,9 @@ function CommandCollection({ ...props }: React.ComponentProps<typeof Autocomplet
 function CommandItem({
   className,
   active,
+  threadRow,
   ...props
-}: React.ComponentProps<typeof AutocompleteItem> & { active?: boolean }) {
+}: React.ComponentProps<typeof AutocompleteItem> & { active?: boolean; threadRow?: boolean }) {
   return (
     <AutocompleteItem
       className={cn(
@@ -285,9 +285,11 @@ function CommandItem({
         active === undefined
           ? "data-selected:bg-foreground/[0.06] data-highlighted:bg-primary/14 dark:data-highlighted:bg-primary/22 data-highlighted:text-foreground data-highlighted:ring-1 data-highlighted:ring-inset data-highlighted:ring-primary/55 dark:data-highlighted:ring-primary/65 data-highlighted:before:bg-primary [&[data-highlighted][data-selected]]:bg-primary/14 dark:[&[data-highlighted][data-selected]]:bg-primary/22 [&[data-highlighted][data-selected]]:text-foreground [&[data-highlighted][data-selected]]:ring-1 [&[data-highlighted][data-selected]]:ring-inset [&[data-highlighted][data-selected]]:ring-primary/55 dark:[&[data-highlighted][data-selected]]:ring-primary/65 [&[data-highlighted][data-selected]]:before:bg-primary"
           : "cursor-pointer hover:bg-transparent hover:text-inherit data-highlighted:bg-transparent data-highlighted:text-inherit data-selected:bg-transparent data-selected:text-inherit [&[data-highlighted][data-selected]]:bg-transparent [&[data-highlighted][data-selected]]:text-inherit",
+        threadRow && "[&_svg:not([class*='text-'])]:text-inherit",
         active && [
           COMMAND_ACTIVE_ROW_CLASS,
-          "[&_svg.text-icon-muted]:text-primary [&_[data-slot=command-item-title]]:font-medium [&_[data-slot=command-item-timestamp]]:text-foreground/85",
+          !threadRow &&
+            "[&_svg.text-icon-muted]:text-primary [&_[data-slot=command-item-title]]:font-medium",
         ],
         className,
       )}

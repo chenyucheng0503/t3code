@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import {
   parseScopedThreadKey,
   scopedThreadKey,
@@ -9,13 +8,11 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import { threadSearchRecency } from "@t3tools/client-runtime/state/thread-search";
-import { threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
-import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
-import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { useRouter, type AnyRouter } from "@tanstack/react-router";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT } from "gt-react";
 import { useEffect, useId, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -23,31 +20,15 @@ import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { registerCommands } from "../../shortcuts/dispatcher";
 import { useVisibleThreadShells } from "../../state/entities";
-import { useEnvironmentIdentities, useEnvironmentMachines } from "../../state/environments";
 import { environmentThreadShells } from "../../state/threads";
 import {
   buildThreadRouteParams,
   isThreadRoutePathname,
   resolveThreadRouteRef,
 } from "../../threadRoutes";
-import { useUiStateStore } from "../../uiStateStore";
 import { useProjectLookups } from "../CommandPaletteLookups";
-import { ProjectFavicon } from "../ProjectFavicon";
-import {
-  hasUnseenCompletion,
-  isSidebarThreadWoke,
-  resolveSidebarRowStatus,
-  resolveSidebarTopStatus,
-  resolveThreadLastVisitedAt,
-  threadShortcutContext,
-} from "../Sidebar.logic";
-import { RelativeTimeLabel, SidebarProviderStack } from "../sidebar/SidebarThreadRow";
-import {
-  EMPTY_PROVIDER_ENTRIES,
-  sidebarProviderEntriesAtom,
-  type SidebarProviderEntry,
-} from "../sidebar/sidebarProviderEntries";
-import { ThreadTopStatusLabel } from "../sidebar/ThreadTopStatus";
+import { threadShortcutContext } from "../Sidebar.logic";
+import { RecentThreadRowBody, useRecentThreadRowDetails } from "./RecentThreadRowBody";
 import {
   COMMAND_ACTIVE_ROW_CLASS,
   COMMAND_ROW_INDICATOR_CLASS,
@@ -57,7 +38,6 @@ import {
 } from "../ui/command";
 import { cn } from "~/lib/utils";
 import { Kbd, KbdGroup } from "../ui/kbd";
-import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import {
   openSwitcher,
   switcherKeyEvent,
@@ -262,11 +242,6 @@ function RecentThreadList(props: {
   const headingId = useId();
   const threads = useVisibleThreadShells();
   const { projectByKey } = useProjectLookups();
-  const providerEntriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
-  const environmentMachineById = useEnvironmentMachines();
-  const environmentLabelById = new Map(
-    useEnvironmentIdentities().map((environment) => [environment.environmentId, environment.label]),
-  );
   const threadByKey = new Map(threads.map((thread) => [threadKeyOf(thread), thread]));
 
   return (
@@ -306,11 +281,6 @@ function RecentThreadList(props: {
                   index={index}
                   count={open.order.length}
                   selected={index === open.highlight}
-                  environmentLabel={environmentLabelById.get(thread.environmentId) ?? null}
-                  environmentMachine={environmentMachineById.get(thread.environmentId) ?? "server"}
-                  providerEntryByInstanceId={
-                    providerEntriesByEnvironment.get(thread.environmentId) ?? EMPTY_PROVIDER_ENTRIES
-                  }
                   liveRegion={props.liveRegion}
                   dispatch={props.dispatch}
                 />
@@ -347,38 +317,17 @@ function RecentThreadRow(props: {
   readonly index: number;
   readonly count: number;
   readonly selected: boolean;
-  readonly environmentLabel: string | null;
-  readonly environmentMachine: EnvironmentMachineKind;
-  readonly providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   readonly liveRegion: HTMLElement | null;
   readonly dispatch: Dispatch;
 }) {
   const { thread, project, index, selected, dispatch } = props;
   const gt = useGT();
-  const m = useMessages();
-  const localLastVisitedAt = useUiStateStore(
-    (state) => state.threadLastVisitedAtById[threadKeyOf(thread)],
-  );
-  const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt);
-  const status = resolveSidebarRowStatus({ ...thread, lastVisitedAt });
-  const topStatus = resolveSidebarTopStatus(
-    {
-      status,
-      goalActive: thread.goal?.status === "active",
-      isWoke: isSidebarThreadWoke({
-        wokeAt: threadWokeAt(thread, { now: props.now }),
-        lastVisitedAt,
-        settledOverride: thread.settledOverride,
-      }),
-      isUnread: hasUnseenCompletion({ ...thread, lastVisitedAt }),
-    },
-    m,
-  );
+  const details = useRecentThreadRowDetails(thread, props.now);
   const spoken = [
     thread.title,
     project?.title,
-    props.environmentLabel,
-    topStatus?.label,
+    details.environmentLabel,
+    details.topStatus?.label,
     props.current ? gt({ context: "the thread you are on now" })`current` : null,
     gt`${{ position: index + 1 }} of ${{ count: props.count }}`,
   ]
@@ -392,12 +341,9 @@ function RecentThreadRow(props: {
       aria-selected={selected}
       aria-label={spoken}
       className={cn(
-        "flex cursor-default select-none items-center gap-2.5 text-sm",
+        "flex cursor-default select-none items-center",
         COMMAND_ROW_INDICATOR_CLASS,
-        selected && [
-          COMMAND_ACTIVE_ROW_CLASS,
-          "[&_[data-slot=recent-thread-meta]]:text-foreground/85",
-        ],
+        selected && COMMAND_ACTIVE_ROW_CLASS,
       )}
       onClick={() => dispatch({ type: "choose", index })}
       // On macOS a primary click with Ctrl held, as the list is, is a context menu.
@@ -407,53 +353,15 @@ function RecentThreadRow(props: {
         dispatch({ type: "choose", index });
       }}
     >
-      {project ? <ProjectFavicon project={project} className="size-4 shrink-0" /> : null}
-      <span aria-hidden="true" className="flex min-w-0 flex-1 flex-col">
-        <span className="flex h-5 min-w-0 items-center gap-1.5">
-          <span
-            className={cn(
-              "min-w-0 flex-1 truncate",
-              selected ? "font-medium text-foreground" : "font-normal text-foreground/90",
-            )}
-          >
-            {thread.title}
-          </span>
-          <span
-            className="flex shrink-0 items-center text-muted-foreground text-xs tabular-nums"
-            data-slot="recent-thread-meta"
-          >
-            {topStatus ? (
-              <ThreadTopStatusLabel topStatus={topStatus} status={status} thread={thread} />
-            ) : props.current ? (
-              gt({ context: "the thread you are on now" })`Current`
-            ) : (
-              <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
-            )}
-          </span>
-        </span>
-        <span className="flex h-4 min-w-0 items-center gap-1.5 text-secondary-label text-xs">
-          {project ? <span className="max-w-[40%] shrink-0 truncate">{project.title}</span> : null}
-          {props.environmentLabel !== null ? (
-            <>
-              {project ? <span className="shrink-0 text-muted-foreground/70">·</span> : null}
-              <EnvironmentMachineIcon
-                aria-hidden
-                kind={props.environmentMachine}
-                className="size-3.5 shrink-0 text-icon-muted"
-              />
-              <span className="min-w-0 flex-1 truncate">{props.environmentLabel}</span>
-            </>
-          ) : (
-            <span className="flex-1" />
-          )}
-          <span className="inline-flex shrink-0 items-center gap-1">
-            <SidebarProviderStack
-              thread={thread}
-              providerEntryByInstanceId={props.providerEntryByInstanceId}
-            />
-          </span>
-        </span>
-      </span>
+      <RecentThreadRowBody
+        thread={thread}
+        title={thread.title}
+        project={project}
+        active={selected}
+        current={props.current}
+        details={details}
+        ariaHidden
+      />
       {selected && props.liveRegion ? createPortal(spoken, props.liveRegion) : null}
     </div>
   );

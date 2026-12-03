@@ -13,7 +13,6 @@ import {
 } from "./CommandPalette.logic";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { ProjectFavicon } from "./ProjectFavicon";
-import { COMMAND_PALETTE_META_ICON_CLASS, CommandPaletteMetaDot } from "./ThreadCommandSubtitle";
 
 export interface CommandPaletteProjectLocation {
   readonly kind: "local" | "remote";
@@ -102,6 +101,10 @@ export function buildNewThreadInProjectItems(
   });
 }
 
+function CommandPaletteMetaDot() {
+  return <span className="shrink-0 text-muted-foreground/50">·</span>;
+}
+
 function ProjectLocationDescription(props: {
   readonly location: CommandPaletteProjectLocation | undefined;
   readonly workspaceRoot: string;
@@ -128,7 +131,7 @@ function ProjectLocationDescription(props: {
           <EnvironmentMachineIcon
             aria-hidden
             kind={location.machine}
-            className={COMMAND_PALETTE_META_ICON_CLASS}
+            className="size-3 shrink-0 text-muted-foreground/70"
           />
         ) : null}
         <span className="truncate">{location.label}</span>

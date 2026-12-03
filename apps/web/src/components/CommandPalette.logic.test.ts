@@ -58,6 +58,57 @@ describe("linked pull request thread navigation", () => {
     await items[0]?.run();
     expect(runThread).toHaveBeenCalledWith({ environmentId, id });
   });
+
+  it("reuses threadRow metadata from listedItems for active linked threads while keeping archived fallback", () => {
+    const environmentId = EnvironmentId.make("remote");
+    const projectId = ProjectId.make("project");
+    const activeId = ThreadId.make("active-linked");
+    const archivedId = ThreadId.make("archived-linked");
+    const activeThread = makeThreadFixture({
+      environmentId,
+      projectId,
+      id: activeId,
+      title: "Active PR thread",
+    });
+    const project = {
+      id: projectId,
+      environmentId,
+      title: "Web App",
+      workspaceRoot: "/work/web",
+      repositoryIdentity: null,
+      defaultModelSelection: null,
+      createdAt: "2026-03-01T00:00:00.000Z",
+      updatedAt: "2026-03-01T00:00:00.000Z",
+      scripts: [],
+    };
+    const [listedActive] = buildThreadActionItems({
+      threads: [activeThread],
+      projectByKey: new Map([[`${environmentId}:${projectId}`, project]]),
+      openedAt: "2026-03-01T00:00:00.000Z",
+      runThread: vi.fn(async () => {}),
+    });
+    const listedItems = new Map([[listedActive!.value, listedActive!]]);
+    const items = buildLinkedThreadActionItems({
+      environmentId,
+      listedItems,
+      query: "#42",
+      icon: null,
+      runThread: vi.fn(async () => {}),
+      threads: [
+        { id: activeId, projectId, title: "Active PR thread", archivedAt: null },
+        {
+          id: archivedId,
+          projectId,
+          title: "Archived PR thread",
+          archivedAt: "2026-09-01T00:00:00.000Z",
+        },
+      ],
+    });
+    expect(items[0]?.threadRow).toBe(listedActive?.threadRow);
+    expect(items[0]?.description).toBe("Linked thread");
+    expect(items[1]?.threadRow).toBeUndefined();
+    expect(items[1]?.description).toBe("Archived thread");
+  });
 });
 
 describe("reduceCommandPaletteUiState", () => {
@@ -185,14 +236,25 @@ describe("buildThreadActionItems", () => {
       threads: [local, remote],
       activeThread: remote,
       projectByKey: new Map([
-        [`${local.environmentId}:${local.projectId}`, { title: "Local project" }],
-        [`${remote.environmentId}:${remote.projectId}`, { title: "Remote project" }],
+        [
+          `${local.environmentId}:${local.projectId}`,
+          { title: "Local project", environmentId: local.environmentId, workspaceRoot: "/local" },
+        ],
+        [
+          `${remote.environmentId}:${remote.projectId}`,
+          {
+            title: "Remote project",
+            environmentId: remote.environmentId,
+            workspaceRoot: "/remote",
+          },
+        ],
       ]),
-      icon: null,
+      openedAt: "2026-03-20T00:00:00.000Z",
       runThread,
     });
     expect(new Set(items.map((item) => item.value)).size).toBe(2);
-    const remoteItem = items.find((item) => item.description === "Remote project · Current thread");
+    const remoteItem = items.find((item) => item.threadRow?.current);
+    expect(remoteItem?.threadRow?.project?.title).toBe("Remote project");
     await remoteItem?.run();
     expect(runThread).toHaveBeenCalledWith(remote);
   });
@@ -212,8 +274,13 @@ describe("buildThreadActionItems", () => {
           updatedAt: "2026-03-19T00:00:00.000Z",
         }),
       ],
-      projectByKey: new Map([[`${LOCAL_ENVIRONMENT_ID}:${PROJECT_ID}`, { title: "Project" }]]),
-      icon: null,
+      projectByKey: new Map([
+        [
+          `${LOCAL_ENVIRONMENT_ID}:${PROJECT_ID}`,
+          { title: "Project", environmentId: LOCAL_ENVIRONMENT_ID, workspaceRoot: "/project" },
+        ],
+      ]),
+      openedAt: "2026-03-20T00:00:00.000Z",
       runThread: async (_thread) => undefined,
     });
 
@@ -268,7 +335,7 @@ describe("buildThreadActionItems", () => {
           ...buildThreadActionItems({
             threads: [makeThread({ title: "Thread about t3code" })],
             projectByKey: new Map(),
-            icon: null,
+            openedAt: "2026-03-20T00:00:00.000Z",
             runThread: async () => undefined,
           }),
         ],
@@ -291,7 +358,7 @@ describe("buildThreadActionItems", () => {
     const items = buildThreadActionItems({
       threads,
       projectByKey: new Map(),
-      icon: null,
+      openedAt: "2026-03-20T00:00:00.000Z",
       runThread: async () => undefined,
     });
     const filter = (threadMessageItems: typeof items) =>
@@ -332,7 +399,7 @@ describe("buildThreadActionItems", () => {
         }),
       ],
       projectByKey: new Map(),
-      icon: null,
+      openedAt: "2026-03-20T00:00:00.000Z",
       runThread: async () => undefined,
     });
     const firstGroup = (query: string) =>
@@ -368,7 +435,7 @@ describe("buildThreadActionItems", () => {
     const threadSearchItems = buildThreadActionItems({
       threads: [makeThread({ title: "Upgrade to pnpm 12" })],
       projectByKey: new Map(),
-      icon: null,
+      openedAt: "2026-03-20T00:00:00.000Z",
       runThread: async () => undefined,
     });
     const labels = (query: string) =>
@@ -426,7 +493,7 @@ describe("buildThreadActionItems", () => {
       threads,
       activeThread: threads[1]!,
       projectByKey: new Map(),
-      icon: null,
+      openedAt: "2026-03-20T00:00:00.000Z",
       runThread: async () => undefined,
     });
     const groups = filterCommandPaletteGroups({
@@ -459,7 +526,7 @@ describe("buildThreadActionItems", () => {
     const threadSearchItems = buildThreadActionItems({
       threads: [makeThread({ title: "Lakebed performance gains" })],
       projectByKey: new Map(),
-      icon: null,
+      openedAt: "2026-03-20T00:00:00.000Z",
       runThread: async () => undefined,
     });
     const projectSearchItems = [
@@ -495,7 +562,7 @@ describe("buildThreadActionItems", () => {
         }),
       ],
       projectByKey: new Map(),
-      icon: null,
+      openedAt: "2026-03-20T00:00:00.000Z",
       runThread: async () => undefined,
     });
     const groups = filterCommandPaletteGroups({
@@ -660,8 +727,13 @@ describe("buildThreadActionItems", () => {
     });
     const items = buildThreadActionItems({
       threads: [idThread, titleThread],
-      projectByKey: new Map([[`${LOCAL_ENVIRONMENT_ID}:${PROJECT_ID}`, { title: "T3 Code" }]]),
-      icon: null,
+      projectByKey: new Map([
+        [
+          `${LOCAL_ENVIRONMENT_ID}:${PROJECT_ID}`,
+          { title: "T3 Code", environmentId: LOCAL_ENVIRONMENT_ID, workspaceRoot: "/project" },
+        ],
+      ]),
+      openedAt: "2026-03-20T00:00:00.000Z",
       runThread: async (_thread) => undefined,
     });
 
@@ -710,7 +782,7 @@ describe("buildThreadActionItems", () => {
         threadKey({ environmentId: LOCAL_ENVIRONMENT_ID, threadId: delegatedId }),
       ]),
       projectByKey: new Map(),
-      icon: null,
+      openedAt: "2026-03-20T00:00:00.000Z",
       runThread: async () => undefined,
     });
 
@@ -741,7 +813,7 @@ describe("buildThreadActionItems", () => {
         }),
       ],
       projectByKey: new Map(),
-      icon: null,
+      openedAt: "2026-03-20T00:00:00.000Z",
       runThread: async () => undefined,
     });
 
@@ -777,7 +849,7 @@ describe("buildThreadActionItems", () => {
         }),
       ],
       projectByKey: new Map(),
-      icon: null,
+      openedAt: "2026-03-20T00:00:00.000Z",
       runThread: async () => undefined,
     });
 
@@ -863,7 +935,7 @@ it.each([
       makeThread({ id: ThreadId.make("unrelated"), title: "Other work" }),
     ],
     projectByKey: new Map(),
-    icon: null,
+    openedAt: "2026-03-20T00:00:00.000Z",
     runThread: async () => undefined,
   });
   const groups = filterCommandPaletteGroups({

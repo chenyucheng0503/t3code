@@ -9,7 +9,6 @@ import {
 import { ProviderDriverKind } from "@t3tools/contracts";
 import {
   AnthropicIcon,
-  AntigravityIcon,
   ClaudeAI,
   Icon,
   OllamaIcon,
@@ -18,6 +17,7 @@ import {
   TraeIcon,
 } from "../Icons";
 
+import antigravityLogo from "~/assets/antigravity-provider.png";
 import { cn } from "~/lib/utils";
 import { providerClients } from "../settings/providerDriverMeta";
 import { ProviderPackageIcon } from "./ProviderPackageIcon";
@@ -30,7 +30,6 @@ import {
 const PROVIDER_ICON_BY_PROVIDER: Partial<Record<ProviderDriverKind, Icon>> = {
   [ProviderDriverKind.make("codex")]: OpenAI,
   [ProviderDriverKind.make("claudeAgent")]: ClaudeAI,
-  [ProviderDriverKind.make("antigravity")]: AntigravityIcon,
   // Text generators, by the service they reach (see textGeneratorBrand).
   [ProviderDriverKind.make("openai")]: OpenAI,
   [ProviderDriverKind.make("anthropic")]: AnthropicIcon,
@@ -132,7 +131,13 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
       style={accentStyle}
       data-provider-accent-color={accentColor}
     >
-      {isTrae ? (
+      {props.driverKind === "antigravity" ? (
+        <img
+          src={antigravityLogo}
+          alt=""
+          className={cn("size-5 shrink-0 object-contain", iconClassName)}
+        />
+      ) : isTrae ? (
         <TraeIcon className={cn("size-5 shrink-0", iconClassName)} aria-hidden />
       ) : isAcpRegistry ? (
         <AcpRegistryAgentIcon

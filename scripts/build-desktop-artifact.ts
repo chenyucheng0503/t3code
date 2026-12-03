@@ -2819,7 +2819,13 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   wslRuntimeBundled = false,
   arch?: typeof BuildArch.Type,
 ) {
+  const localCustomSigning =
+    platform === "mac" &&
+    !signed &&
+    version.includes("-custom.") &&
+    !(yield* Config.Boolean("CI").pipe(Config.withDefault(false)));
   const buildConfig: Record<string, unknown> = {
+    ...(localCustomSigning ? { forceCodeSigning: true } : {}),
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
     appId: DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
@@ -2830,7 +2836,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     electronFuses: {
       enableNodeCliInspectArguments: false,
       // Nothing signs an unsigned macOS build after the flip, which voids its ad hoc signature.
-      resetAdHocDarwinSignature: platform === "mac" && !signed,
+      resetAdHocDarwinSignature: platform === "mac" && !signed && !localCustomSigning,
     },
     files: [
       ...DESKTOP_FILE_EXCLUSIONS,
@@ -2886,6 +2892,16 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     const repoRoot = yield* RepoRoot;
     buildConfig.mac = {
       target: target === "dmg" ? [target, "zip"] : [target],
+      ...(localCustomSigning
+        ? {
+            identity: yield* Config.String("T3CODE_CUSTOM_SIGNING_IDENTITY").pipe(
+              Config.withDefault("T3 Code Custom Local Signing"),
+            ),
+            preAutoEntitlements: false,
+            notarize: false,
+            timestamp: "none",
+          }
+        : {}),
       icon: "icon.icns",
       category: "public.app-category.developer-tools",
       extendInfo: {

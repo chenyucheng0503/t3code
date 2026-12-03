@@ -1,4 +1,8 @@
-import type { GitStatusEntry } from "@pierre/trees";
+import type {
+  FileTreeRowDecoration,
+  FileTreeRowDecorationContext,
+  GitStatusEntry,
+} from "@pierre/trees";
 import { FileTree, useFileTree } from "@pierre/trees/react";
 import { T, useGT } from "gt-react";
 import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
@@ -13,6 +17,7 @@ import {
   titleClippedPierreTreeRow,
 } from "~/pierre-tree-theme";
 
+import { formatCompactDiffCount } from "../chat/DiffStatLabel";
 import {
   areAllDirectoriesExpanded,
   setAllDirectoriesExpanded,
@@ -25,11 +30,33 @@ import {
   collectDirectoryPaths,
   diffFileTreeModel,
   type DiffFileTreeEntry,
+  type DiffFileTreeLineStat,
 } from "./diffFileTree.logic";
 import { diffFileTreePositions } from "@t3tools/client-runtime/diff-file-order";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export type { DiffFileTreeEntry } from "./diffFileTree.logic";
+
+const DIFF_FILE_TREE_UNSAFE_CSS = `
+  ${PIERRE_TREE_UNSAFE_CSS}
+  [data-item-section='content'] {
+    flex: 1 1 0;
+  }
+  [data-item-section='decoration'] {
+    flex: 0 0 auto;
+    padding-inline-start: 6px;
+  }
+  [data-item-section='decoration'] > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+  }
+`;
 
 interface DiffFileTreeProps {
   readonly entries: ReadonlyArray<DiffFileTreeEntry>;
@@ -69,6 +96,40 @@ export function DiffFileTree({
       },
     };
   });
+  const [rowStats] = useState(() => {
+    let currentStats: ReadonlyMap<string, DiffFileTreeLineStat> = new Map();
+    return {
+      renderDecoration: ({ row }: FileTreeRowDecorationContext): FileTreeRowDecoration | null => {
+        if (row.kind !== "file") return null;
+        const stat = currentStats.get(row.path);
+        if (stat === undefined) return null;
+        const added = `+${formatCompactDiffCount(stat.additions)}`;
+        const removed = `-${formatCompactDiffCount(stat.deletions)}`;
+        return {
+          text: `${added} ${removed}`,
+          title: `+${stat.additions} -${stat.deletions}`,
+          parts: [
+            { text: added, color: "var(--diff-addition-foreground)" },
+            { text: removed, color: "var(--diff-deletion-foreground)" },
+          ],
+        };
+      },
+      update: (nextStats: ReadonlyMap<string, DiffFileTreeLineStat>) => {
+        currentStats = nextStats;
+      },
+    };
+  });
+  const statsByModelPath = new Map<string, DiffFileTreeLineStat>();
+  for (const entry of entries) {
+    if (entry.additions === undefined && entry.deletions === undefined) continue;
+    statsByModelPath.set(presented.modelPath(entry.path), {
+      additions: entry.additions ?? 0,
+      deletions: entry.deletions ?? 0,
+    });
+  }
+  const statsSignature = entries
+    .map((entry) => `${entry.path}:${entry.additions ?? ""},${entry.deletions ?? ""}`)
+    .join("\u0000");
   const gitStatus: ReadonlyArray<GitStatusEntry> = entries.map((entry) => ({
     path: presented.modelPath(entry.path),
     status: entry.status,
@@ -96,9 +157,10 @@ export function DiffFileTree({
     icons,
     onSelectionChange: handleSelectionChange,
     paths: [],
+    renderRowDecoration: rowStats.renderDecoration,
     search: false,
     sort: ordering.sort,
-    unsafeCSS: PIERRE_TREE_UNSAFE_CSS,
+    unsafeCSS: DIFF_FILE_TREE_UNSAFE_CSS,
   });
   const allDirectoriesExpanded = useSyncExternalStore(
     (listener) => subscribeOncePerTask(model, listener),
@@ -109,6 +171,15 @@ export function DiffFileTree({
   useEffect(() => {
     model.setIcons(icons);
   }, [icons, model]);
+
+  const lastStatsSignatureRef = useRef<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes row line-stat decorations when counts change without path changes
+  useEffect(() => {
+    rowStats.update(statsByModelPath);
+    if (lastStatsSignatureRef.current === statsSignature) return;
+    lastStatsSignatureRef.current = statsSignature;
+    model.setLabels(undefined);
+  }, [model, rowStats, statsByModelPath, statsSignature]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies path updates, ordering and git status to the imperative Pierre file tree model
   useEffect(() => {

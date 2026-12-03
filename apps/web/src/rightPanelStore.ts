@@ -980,7 +980,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             const surface = pullRequestSurface(target);
-            const next = upsertSurface(current, surface);
+            const next = { ...upsertSurface(current, surface), maximized: true as const };
             const { url, revealUrl } = target;
             if (!url && !revealUrl) return next;
             return {
@@ -1287,11 +1287,11 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       closeAllSurfaces: (ref) =>
         set((state) =>
-          closeAction(state, scopedThreadKey(ref), (current) =>
-            current.surfaces.length === 0
-              ? current
-              : { ...current, isOpen: false, surfaces: [], activeSurfaceId: null },
-          ),
+          closeAction(state, scopedThreadKey(ref), (current) => {
+            if (current.surfaces.length === 0) return current;
+            const { maximized: _maximized, ...rest } = current;
+            return { ...rest, isOpen: false, surfaces: [], activeSurfaceId: null };
+          }),
         ),
       moveSurface: (ref, surfaceId, toIndex) =>
         set((state) =>
@@ -1384,9 +1384,11 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       close: (ref) =>
         set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) =>
-            current.isOpen ? { ...current, isOpen: false } : current,
-          ),
+          userAction(state, scopedThreadKey(ref), (current) => {
+            if (!current.isOpen) return current;
+            const { maximized: _maximized, ...rest } = current;
+            return { ...rest, isOpen: false };
+          }),
         ),
       setMaximized: (ref, maximized) =>
         set((state) =>

@@ -1121,9 +1121,9 @@ export function PullRequestsPage() {
   );
   const rightPanelAvailable = selectedPullRequestSurface !== null;
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
-  const [maximized, setMaximized] = useState(false);
+  const [maximized, setMaximized] = useState(true);
   const rightPanelMaximized = rightPanelState.isOpen && maximized;
-  if (!rightPanelState.isOpen && maximized) setMaximized(false);
+  if (!rightPanelState.isOpen && !maximized) setMaximized(true);
   const toggleRightPanelMaximized = () => {
     if (rightPanelState.isOpen) {
       setMaximized((value) => !value);

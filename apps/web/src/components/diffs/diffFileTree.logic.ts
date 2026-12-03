@@ -9,9 +9,16 @@ import type {
 import { resolveFileDiffPath } from "~/lib/diffRendering";
 import { basenameOfPath, resolvePierreIconForEntry, T3_PIERRE_ICONS } from "~/pierre-icons";
 
+export interface DiffFileTreeLineStat {
+  readonly additions: number;
+  readonly deletions: number;
+}
+
 export interface DiffFileTreeEntry {
   readonly path: string;
   readonly status: GitStatus;
+  readonly additions?: number;
+  readonly deletions?: number;
 }
 
 function toGitStatus(file: FileDiffMetadata): GitStatus {
@@ -28,17 +35,56 @@ function toGitStatus(file: FileDiffMetadata): GitStatus {
   }
 }
 
+function fileDiffLineCounts(file: FileDiffMetadata): DiffFileTreeLineStat | null {
+  if (!Array.isArray(file.hunks) || file.hunks.length === 0) return null;
+  let additions = 0;
+  let deletions = 0;
+  for (const hunk of file.hunks) {
+    additions += hunk.additionLines;
+    deletions += hunk.deletionLines;
+  }
+  return { additions, deletions };
+}
+
 export function diffFileTreeEntries(
   files: ReadonlyArray<FileDiffMetadata>,
+  fallbackStatsByPath?: ReadonlyMap<string, DiffFileTreeLineStat>,
 ): ReadonlyArray<DiffFileTreeEntry> {
-  const statusByPath = new Map<string, GitStatus>();
+  const entriesByPath = new Map<
+    string,
+    { status: GitStatus; additions?: number; deletions?: number }
+  >();
   for (const file of files) {
     const path = resolveFileDiffPath(file);
     const status = toGitStatus(file);
-    const previous = statusByPath.get(path);
-    statusByPath.set(path, previous === undefined || previous === status ? status : "modified");
+    const counts = fileDiffLineCounts(file) ?? fallbackStatsByPath?.get(path) ?? null;
+    const previous = entriesByPath.get(path);
+    if (previous === undefined) {
+      entriesByPath.set(
+        path,
+        counts === null
+          ? { status }
+          : { status, additions: counts.additions, deletions: counts.deletions },
+      );
+      continue;
+    }
+    const nextStatus = previous.status === status ? status : "modified";
+    if (counts === null) {
+      entriesByPath.set(path, { ...previous, status: nextStatus });
+    } else {
+      entriesByPath.set(path, {
+        status: nextStatus,
+        additions: (previous.additions ?? 0) + counts.additions,
+        deletions: (previous.deletions ?? 0) + counts.deletions,
+      });
+    }
   }
-  return [...statusByPath].map(([path, status]) => ({ path, status }));
+  return [...entriesByPath].map(([path, entry]) => ({
+    path,
+    status: entry.status,
+    ...(entry.additions !== undefined ? { additions: entry.additions } : {}),
+    ...(entry.deletions !== undefined ? { deletions: entry.deletions } : {}),
+  }));
 }
 
 // Pierre cannot store a file and a directory at the same path. Give only those

@@ -498,6 +498,29 @@ describe("rightPanelStore", () => {
     expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe("diff");
   });
 
+  it("opens pull requests maximized by default and clears maximized on close", () => {
+    const store = useRightPanelStore.getState();
+    store.openPullRequest(refA, linkedPullRequest);
+    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).maximized).toBe(
+      true,
+    );
+
+    store.setMaximized(refA, false);
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).maximized,
+    ).toBeUndefined();
+
+    store.openPullRequest(refA, { ...linkedPullRequest, number: 45 });
+    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).maximized).toBe(
+      true,
+    );
+
+    store.close(refA);
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).maximized,
+    ).toBeUndefined();
+  });
+
   it("keeps a maximized panel per thread without counting it as a manual choice", () => {
     const store = useRightPanelStore.getState();
     store.open(refA, "preview");

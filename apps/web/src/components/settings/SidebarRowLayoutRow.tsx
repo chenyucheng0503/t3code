@@ -49,8 +49,8 @@ import {
   usePrimaryEnvironmentId,
 } from "../../state/environments";
 import { projectGroupsSpanEnvironments } from "../../sidebarProjectGrouping";
-import { sidebarProviderEntriesAtom } from "../Sidebar";
 import { SidebarPointerSensor } from "../Sidebar.pointer";
+import { sidebarProviderEntriesAtom } from "../sidebar/sidebarProviderEntries";
 import { SidebarThreadRow } from "../sidebar/SidebarThreadRow";
 import { previewThreads } from "./sidebarRowPreviewThreads";
 

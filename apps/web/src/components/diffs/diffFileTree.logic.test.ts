@@ -22,6 +22,32 @@ describe("diffFileTreeEntries", () => {
       { path: "docs/new.md", status: "added" },
     ]);
   });
+
+  it("collects per-file addition and deletion counts from hunks and fallback stats", () => {
+    const withHunks = (
+      type: FileDiffMetadata["type"],
+      name: string,
+      hunks: ReadonlyArray<{ additionLines: number; deletionLines: number }>,
+    ) => ({ type, name, prevName: name, hunks }) as unknown as FileDiffMetadata;
+    const fallback = new Map([["big.ts", { additions: 120, deletions: 45 }]]);
+    expect(
+      diffFileTreeEntries(
+        [
+          withHunks("change", "src/a.ts", [
+            { additionLines: 4, deletionLines: 2 },
+            { additionLines: 3, deletionLines: 4 },
+          ]),
+          withHunks("new", "src/b.ts", [{ additionLines: 87, deletionLines: 0 }]),
+          withHunks("change", "big.ts", []),
+        ],
+        fallback,
+      ),
+    ).toEqual([
+      { path: "src/a.ts", status: "modified", additions: 7, deletions: 6 },
+      { path: "src/b.ts", status: "added", additions: 87, deletions: 0 },
+      { path: "big.ts", status: "modified", additions: 120, deletions: 45 },
+    ]);
+  });
 });
 
 describe("buildDiffFileTreeUpdates", () => {

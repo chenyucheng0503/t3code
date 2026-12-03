@@ -835,7 +835,7 @@ function PullRequestCodeTab({
       slice.omittedFileStats.map((file) => [file.path, file] as const),
     ),
   );
-  const fileTreeEntries = diffFileTreeEntries(files);
+  const fileTreeEntries = diffFileTreeEntries(files, omittedFileStats);
   const threadsByPath = reviewThreadsByPath(detail.reviewThreads);
   // File membership does not guarantee a rendered hunk for the thread.
   const placedThreadIds = (() => {

@@ -81,6 +81,7 @@ The last matching rule in `keybindings.json` wins, even across different command
 ## Commands with special behavior
 
 - `thread.stop`: Interrupts the running turn (unbound by default).
+- `thread.rename` (`mod+shift+r`): Selects the current thread title for editing. Press Enter to save or Escape to cancel.
 - `thread.regenerateTitle`: Regenerates the focused thread's title (unbound by default).
 - `thread.undo` (`mod+z`): Undoes recent sidebar actions (unpin, settle, snooze, archive, discard draft) within 5 seconds, including consecutive actions of the same kind.
 - `navigation.back` (`mod+[`) / `navigation.forward` (`mod+]`): Moves through visited pages.

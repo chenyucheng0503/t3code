@@ -836,8 +836,10 @@ function ScheduledTaskRow({
     if (action === "delete") {
       const message = `${gt`Delete "${{ title: task.title }}"?`}\n${gt`This cannot be undone.`}`;
       const confirmed =
-        (await requestConfirmDialog(message, { variant: "destructive" })) ??
-        window.confirm(message);
+        (await requestConfirmDialog(message, {
+          variant: "destructive",
+          initialFocus: "confirm",
+        })) ?? window.confirm(message);
       if (!confirmed) return;
     }
     setBusy(true);

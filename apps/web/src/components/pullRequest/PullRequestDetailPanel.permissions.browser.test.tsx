@@ -143,21 +143,23 @@ const detail: PullRequestDetailView = {
 
 const environmentId = EnvironmentId.make("environment");
 const draftId = DraftId.make("conflicts-draft");
+const getShortcutContext = () => ({
+  terminalFocus: false,
+  terminalOpen: false,
+  previewFocus: false,
+  previewOpen: false,
+  isWeb: true,
+  isDesktop: false,
+});
 const panel = (attach = false, reference = detail, shortcutsEnabled = false, tabOnPage = false) => (
   <PullRequestDetailPanel
     environmentId={environmentId}
     reference={reference}
+    initialTab={tabOnPage ? undefined : "summary"}
     context="page"
     tabOnPage={tabOnPage}
     shortcutsEnabled={shortcutsEnabled}
-    getShortcutContext={() => ({
-      terminalFocus: false,
-      terminalOpen: false,
-      previewFocus: false,
-      previewOpen: false,
-      isWeb: true,
-      isDesktop: false,
-    })}
+    getShortcutContext={getShortcutContext}
     {...(attach ? { composerDraftTarget: draftId } : {})}
   />
 );
@@ -357,6 +359,40 @@ it("leaves the copy-number shortcut alone in background threads and keybinding c
   expect(received).toEqual([false, false]);
 });
 
+it("opens the thread panel on Code, respects explicit tabs and falls back when diff is unavailable", async () => {
+  setup();
+  const view = (initialTab?: "summary" | "timeline", revealUrl?: string) => (
+    <PullRequestDetailPanel
+      environmentId={environmentId}
+      reference={detail}
+      getShortcutContext={getShortcutContext}
+      context="thread"
+      initialTab={initialTab}
+      revealUrl={revealUrl}
+      key={revealUrl ?? "detail"}
+      onTabChange={() => {}}
+      shortcutsEnabled={false}
+    />
+  );
+  await using screen = await render(view());
+  const selected = (name: string) =>
+    expect
+      .element(screen.getByRole("button", { name, exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
+  await selected("Code");
+  await screen.rerender(view("summary"));
+  await selected("Summary");
+  await screen.rerender(view("timeline"));
+  await selected("Timeline");
+  await screen.rerender(view(undefined, detail.url + "/checks"));
+  await selected("Summary");
+  await screen.rerender(view(undefined, detail.url + "/commits"));
+  await selected("Timeline");
+  shown.detail = { ...detail, capabilities: { ...detail.capabilities, diff: false } };
+  await screen.rerender(view());
+  await selected("Summary");
+});
+
 it("keeps each pull request's selected detail tab when switching pull requests on the page", async () => {
   setup();
   const pr1: PullRequestDetailView = { ...detail, number: 101 };
@@ -369,17 +405,17 @@ it("keeps each pull request's selected detail tab when switching pull requests o
   await using screen = await render(show(pr1));
   const tabButton = (name: "Summary" | "Timeline" | "Code") =>
     screen.getByRole("button", { name, exact: true });
-  await expect.element(tabButton("Summary")).toHaveAttribute("aria-pressed", "true");
-  await tabButton("Code").click();
   await expect.element(tabButton("Code")).toHaveAttribute("aria-pressed", "true");
+  await tabButton("Summary").click();
+  await expect.element(tabButton("Summary")).toHaveAttribute("aria-pressed", "true");
 
   await screen.rerender(show(pr2));
-  await expect.element(tabButton("Summary")).toHaveAttribute("aria-pressed", "true");
+  await expect.element(tabButton("Code")).toHaveAttribute("aria-pressed", "true");
   await tabButton("Timeline").click();
   await expect.element(tabButton("Timeline")).toHaveAttribute("aria-pressed", "true");
 
   await screen.rerender(show(pr1));
-  await expect.element(tabButton("Code")).toHaveAttribute("aria-pressed", "true");
+  await expect.element(tabButton("Summary")).toHaveAttribute("aria-pressed", "true");
 
   await screen.rerender(show(pr2));
   await expect.element(tabButton("Timeline")).toHaveAttribute("aria-pressed", "true");

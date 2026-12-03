@@ -501,9 +501,9 @@ describe("rightPanelStore", () => {
   it("opens pull requests maximized by default and clears maximized on close", () => {
     const store = useRightPanelStore.getState();
     store.openPullRequest(refA, linkedPullRequest);
-    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).maximized).toBe(
-      true,
-    );
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).maximized,
+    ).toBe(true);
 
     store.setMaximized(refA, false);
     expect(
@@ -511,9 +511,9 @@ describe("rightPanelStore", () => {
     ).toBeUndefined();
 
     store.openPullRequest(refA, { ...linkedPullRequest, number: 45 });
-    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).maximized).toBe(
-      true,
-    );
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).maximized,
+    ).toBe(true);
 
     store.close(refA);
     expect(
@@ -1259,7 +1259,10 @@ describe("rightPanelStore", () => {
     const store = useRightPanelStore.getState();
     for (const [ref, reference, tab] of selections) {
       store.openPullRequest(ref, reference);
-      store.setPullRequestDetailTab(ref, pullRequestSurfaceId(reference), "guide");
+      store.openPullRequest(ref, { ...reference, detailTab: "guide" });
+      expect(
+        selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, ref),
+      ).toMatchObject({ detailTab: "guide" });
       store.setPullRequestDetailTab(ref, pullRequestSurfaceId(reference), tab);
     }
 
@@ -1286,7 +1289,7 @@ describe("rightPanelStore", () => {
       });
       const active = selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, ref);
       expect(active?.id).toBe(pullRequestSurfaceId(reference));
-      expect(active?.kind === "pull-request" && (active.detailTab ?? "summary")).toBe(tab);
+      expect(active?.kind === "pull-request" && (active.detailTab ?? "code")).toBe(tab);
       store.closeSurface(ref, active!.id);
       await reopenClosedView(useClosedViewStore.getState().entries[0]!, {
         workspaceAvailable: true,
@@ -1298,7 +1301,7 @@ describe("rightPanelStore", () => {
         useRightPanelStore.getState().byThreadKey,
         ref,
       );
-      expect(reopened?.kind === "pull-request" && (reopened.detailTab ?? "summary")).toBe(tab);
+      expect(reopened?.kind === "pull-request" && (reopened.detailTab ?? "code")).toBe(tab);
     }
   });
 

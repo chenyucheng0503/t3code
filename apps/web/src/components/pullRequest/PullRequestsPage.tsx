@@ -1672,6 +1672,7 @@ export function PullRequestsPage() {
               getShortcutContext={getShortcutContext}
               shortcutsEnabled={activePullRequestSurface?.id === renderedPullRequestSurface.id}
               key={renderedPullRequestSurface.id}
+              initialTab={renderedPullRequestSurface.detailTab}
               revealUrl={renderedPullRequestSurface.revealUrl}
               onRevealSettled={(revealUrl) => {
                 if (rightPanelRef === null) return;

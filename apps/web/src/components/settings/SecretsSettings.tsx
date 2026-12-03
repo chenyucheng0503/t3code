@@ -9,6 +9,7 @@ import { useEnvironmentSessionState } from "../../state/session";
 import { OnePasswordIcon, type Icon } from "../Icons";
 import {
   AlertDialog,
+  AlertDialogAction,
   AlertDialogClose,
   AlertDialogDescription,
   AlertDialogFooter,
@@ -231,7 +232,7 @@ function RemoveSecretProviderButton({
             <AlertDialogClose render={<Button variant="outline" />}>
               <T>Cancel</T>
             </AlertDialogClose>
-            <Button
+            <AlertDialogAction
               variant="destructive"
               onClick={() => {
                 setOpen(false);
@@ -239,7 +240,7 @@ function RemoveSecretProviderButton({
               }}
             >
               <T>Remove provider</T>
-            </Button>
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogPopup>
       </AlertDialog>

@@ -102,6 +102,7 @@ export interface ThreadActionMenuState {
   readonly canFind?: boolean;
   /** False where no inline title editor is rendered, such as sidebar search results. */
   readonly canRename?: boolean;
+  readonly renameShortcut?: string | null;
   readonly branch: string | null;
   readonly projectFilter: {
     readonly label: string;
@@ -232,6 +233,7 @@ export function buildThreadActionMenuItems(
     {
       id: "rename",
       label: resolve(msg("Rename thread")),
+      ...(state.renameShortcut ? { detail: state.renameShortcut } : {}),
       icon: "pencil",
       disabled: state.canRename === false,
       separatorBefore: true,

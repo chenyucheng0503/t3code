@@ -13,7 +13,7 @@ import {
 } from "react";
 import { cn } from "~/lib/utils";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
-import { Button, type ButtonSize, type ButtonVariant } from "~/components/ui/button";
+import { Button, type ButtonSize } from "~/components/ui/button";
 import {
   DIALOG_BACKDROP_CLASS,
   DIALOG_MEDIA_BACKDROP_CLASS,
@@ -54,13 +54,12 @@ function Dialog<Payload>(props: DialogPrimitive.Root.Props<Payload>) {
 function useDialogActionInitialFocus() {
   const popupRef = useRef<HTMLDivElement>(null);
   const initialFocus = (openType: string) => {
-    // Match Base UI: touch opens focus the popup to avoid opening the virtual keyboard.
-    if (openType === "touch") return popupRef.current;
-    return (
-      popupRef.current?.querySelector<HTMLElement>(
-        '[data-slot="dialog-action"]:not(:disabled):not([aria-disabled="true"])',
-      ) ?? true
+    const action = popupRef.current?.querySelector<HTMLElement>(
+      '[data-slot="dialog-action"]:not(:disabled):not([aria-disabled="true"])',
     );
+    if (openType === "touch" && !action?.hasAttribute("data-delete-action"))
+      return popupRef.current;
+    return action ?? true;
   };
   return { popupRef, initialFocus };
 }
@@ -181,12 +180,14 @@ function DialogPopup({
   );
 }
 
-type DialogActionProps = Omit<React.ComponentProps<typeof Button>, "variant"> & {
-  variant?: Exclude<ButtonVariant, `${string}destructive${string}`>;
-};
-
-function DialogAction(props: DialogActionProps) {
-  return <Button data-slot="dialog-action" {...props} />;
+function DialogAction(props: React.ComponentProps<typeof Button>) {
+  return (
+    <Button
+      data-slot="dialog-action"
+      data-delete-action={props.variant === "destructive" ? "" : undefined}
+      {...props}
+    />
+  );
 }
 
 function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {

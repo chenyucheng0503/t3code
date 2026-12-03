@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useRelayEnvironmentDiscovery } from "../../state/environments";
 import {
   AlertDialog,
+  AlertDialogAction,
   AlertDialogClose,
   AlertDialogDescription,
   AlertDialogFooter,
@@ -92,9 +93,9 @@ export function RemoveT3ConnectEnvironmentDialog({
             <AlertDialogClose render={<Button variant="outline" />}>
               <T>Cancel</T>
             </AlertDialogClose>
-            <Button variant="destructive" onClick={onConfirm}>
+            <AlertDialogAction variant="destructive" onClick={onConfirm}>
               <T>Remove from this device</T>
-            </Button>
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogPopup>
       </AlertDialog>

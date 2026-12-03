@@ -33,6 +33,7 @@ import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useComposerMenuState } from "./chat/useComposerMenuState";
 import {
   AlertDialog,
+  AlertDialogAction,
   AlertDialogClose,
   AlertDialogDescription,
   AlertDialogFooter,
@@ -242,7 +243,7 @@ export function ProjectScriptEditorDialog({
             <AlertDialogClose render={<Button variant="outline" />}>
               <T>Cancel</T>
             </AlertDialogClose>
-            <Button
+            <AlertDialogAction
               variant="destructive"
               disabled={!canEditActions}
               onClick={() => {
@@ -257,7 +258,7 @@ export function ProjectScriptEditorDialog({
               }}
             >
               <T>Delete action</T>
-            </Button>
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogPopup>
       </AlertDialog>

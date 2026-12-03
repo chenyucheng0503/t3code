@@ -77,7 +77,7 @@ export function EnvironmentRoutesList({
         ? gt`Remove ${{ route: connectionRouteLabelText(route, messages) }} route?`
         : gt`Remove ${{ route: connectionRouteLabelText(route, messages) }} route?
 ${{ address }}`,
-      { variant: "destructive" },
+      { variant: "destructive", initialFocus: "confirm" },
     );
     if (confirmed !== true) return;
     await removeRoute({

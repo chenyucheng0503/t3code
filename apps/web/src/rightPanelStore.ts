@@ -36,6 +36,7 @@ const RIGHT_PANEL_KINDS = [
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
+export const DEFAULT_PULL_REQUEST_DETAIL_TAB = "code";
 export type PullRequestDetailTab = "summary" | "guide" | "timeline" | "code";
 
 export interface DeviceTabTarget {
@@ -982,7 +983,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             const surface = pullRequestSurface(target);
             const next = { ...upsertSurface(current, surface), maximized: true as const };
             const { url, revealUrl } = target;
-            if (!url && !revealUrl) return next;
+            if (!url && !revealUrl && target.detailTab === undefined) return next;
             return {
               ...next,
               surfaces: next.surfaces.map((entry) => {
@@ -1040,7 +1041,10 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           const existing = state.byThreadKey[threadKey]?.surfaces.find(
             (surface) => surface.id === surfaceId,
           );
-          if (existing?.kind !== "pull-request" || (existing.detailTab ?? "summary") === detailTab)
+          if (
+            existing?.kind !== "pull-request" ||
+            (existing.detailTab ?? DEFAULT_PULL_REQUEST_DETAIL_TAB) === detailTab
+          )
             return state;
           return automaticUpdate(state, threadKey, (current) => ({
             ...current,

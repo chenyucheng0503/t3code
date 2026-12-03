@@ -3,6 +3,7 @@ import { useState } from "react";
 
 import {
   AlertDialog,
+  AlertDialogAction,
   AlertDialogClose,
   AlertDialogDescription,
   AlertDialogFooter,
@@ -107,10 +108,10 @@ function RevokeConnectDeviceDialogPopup({
         <AlertDialogClose disabled={busy} render={<Button variant="outline" disabled={busy} />}>
           <T>Cancel</T>
         </AlertDialogClose>
-        <Button variant="destructive" disabled={busy} onClick={() => void confirm()}>
+        <AlertDialogAction variant="destructive" disabled={busy} onClick={() => void confirm()}>
           {busy && <Spinner size="sm" />}
           <T>Revoke</T>
-        </Button>
+        </AlertDialogAction>
       </AlertDialogFooter>
     </AlertDialogPopup>
   );

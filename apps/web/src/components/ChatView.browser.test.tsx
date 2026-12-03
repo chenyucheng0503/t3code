@@ -17,6 +17,7 @@ import {
   type ProviderUploadFeedbackInput,
   type ThreadIssueLink,
 } from "@t3tools/contracts";
+import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -819,7 +820,9 @@ it("a file picked after the phone composer collapses still attaches", async () =
 
 it("opens the thread actions menu for an older settled thread the shell leaves out", async () => {
   const thread = { ...threadWithHistory("older-settled", 1), olderSettled: true as const };
-  using _environment = installFakeEnvironment([thread]);
+  using _environment = installFakeEnvironment([thread], {
+    keybindings: compileResolvedKeybindingsConfig([{ command: "thread.rename", key: "f2" }]),
+  });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -836,10 +839,15 @@ it("opens the thread actions menu for an older settled thread the shell leaves o
   await expect.element(page.getByText("older-settled: question 0")).toBeVisible();
 
   await page.getByRole("button", { name: `Thread actions for ${thread.title}` }).click();
-  // Without a bound the poll runs to the test deadline and reports a bare timeout.
-  await expect
-    .element(page.getByRole("menuitem", { name: "Rename thread" }), { timeout: 5_000 })
-    .toBeVisible();
+  const rename = page.getByRole("menuitem", { name: /Rename thread/ });
+  await expect.element(rename.getByText("F2", { exact: true })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await page.getByTestId("composer-editor").click();
+  await userEvent.keyboard("{F2}");
+  const editor = page.getByRole("textbox", { name: "Thread title" });
+  await expect.element(editor).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(editor).not.toBeInTheDocument();
 });
 
 it("retains each thread's diff selection when returning from another thread or Settings", async () => {

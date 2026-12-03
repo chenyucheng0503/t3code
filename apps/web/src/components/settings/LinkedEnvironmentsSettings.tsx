@@ -660,7 +660,7 @@ export function useForgetPeerLink(environmentId: EnvironmentId, link: PeerLinkSu
   const forget = async () => {
     const confirmed = await (requestConfirmDialog(
       gt`Forget ${{ label: link.label }}? Agents here stop working there, and their session on ${{ label: link.label }} ends too if it answers.`,
-      { variant: "destructive" },
+      { variant: "destructive", initialFocus: "confirm" },
     ) ?? Promise.resolve(false));
     if (!confirmed) return;
     setBusy(true);

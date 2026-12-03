@@ -164,6 +164,14 @@ it("keeps the active provider's grant when editing its key", async () => {
     async (screen) => {
       await screen.getByRole("button", { name: "Manage key" }).click();
       const dialog = page.getByRole("dialog");
+      await dialog.getByRole("button", { name: "Remove key…" }).click();
+      await expect
+        .element(dialog.getByRole("button", { name: "Remove key", exact: true }))
+        .toHaveFocus();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(dialog).not.toBeInTheDocument();
+      expect(writes).toEqual([]);
+      await screen.getByRole("button", { name: "Manage key" }).click();
       await dialog.getByLabelText("OpenAI API key", { exact: true }).fill("replacement");
       await userEvent.keyboard("{Enter}");
       await expect.element(dialog).not.toBeInTheDocument();

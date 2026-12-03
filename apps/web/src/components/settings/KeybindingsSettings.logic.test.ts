@@ -127,6 +127,22 @@ describe("KeybindingsSettings.logic", () => {
     expect(unassigned.find((row) => row.key === "f8")?.defaultKey).toBe("mod+n");
   });
 
+  it("offers one default rename shortcut and keeps its reset target after rebinding", () => {
+    const defaults = buildKeybindingRows(mergeWithDefaultKeybindings([]));
+    expect(defaults.filter((row) => row.key === "mod+shift+r").map((row) => row.command)).toEqual([
+      "thread.rename",
+    ]);
+    const custom = buildKeybindingRows(
+      mergeWithDefaultKeybindings(
+        compileResolvedKeybindingsConfig([{ command: "thread.rename", key: "f2" }]),
+      ),
+    );
+    expect(custom.find((row) => row.command === "thread.rename")).toMatchObject({
+      key: "f2",
+      defaultKey: "mod+shift+r",
+    });
+  });
+
   it("gives every built-in command a translatable label", () => {
     const translated = (() => "translated") as unknown as MessageResolver;
     expect(

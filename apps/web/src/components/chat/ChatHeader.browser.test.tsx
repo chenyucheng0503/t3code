@@ -21,6 +21,8 @@ vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
   useThreadActionMenu: () => ({ openMenu, closeMenu: () => {}, readMenu: () => null }),
 }));
 
+import { isMacPlatform } from "~/lib/utils";
+import { BackgroundThreadContext } from "./backgroundThread";
 import { render, stubGlobal } from "../../../test/render";
 import { ChatHeader } from "./ChatHeader";
 
@@ -31,6 +33,7 @@ function header(title: string) {
         activeThreadEnvironmentId={EnvironmentId.make("environment")}
         activeThreadId={ThreadId.make("thread")}
         activeThreadTitle={title}
+        getShortcutContext={() => ({})}
         isServerThread
         activeProject={null}
         parentThreadLink={null}
@@ -70,6 +73,33 @@ it.each(["blur", "Enter"] as const)(
       .element(screen.getByRole("textbox", { name: "Thread title" }))
       .not.toBeInTheDocument();
     expect(persisted.title).toBe("My edited title");
+  },
+);
+
+it.each(["composer", "terminal"] as const)(
+  "renames the foreground thread with focus in the %s",
+  async (source) => {
+    persisted.title = "Original";
+    await using screen = await render(
+      <>
+        {header(persisted.title)}
+        <BackgroundThreadContext value>{header("Background")}</BackgroundThreadContext>
+        <textarea
+          aria-label={source}
+          data-terminal-owner={source === "terminal" ? "drawer" : undefined}
+          onKeyDown={(event) => event.stopPropagation()}
+        />
+      </>,
+    );
+    await screen.getByRole("textbox", { name: source }).click();
+    const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+    await userEvent.keyboard(`{${mod}>}{Shift>}r{/Shift}{/${mod}}`);
+    const editor = screen.getByRole("textbox", { name: "Thread title" });
+    await expect.element(editor).toHaveFocus();
+    const input = editor.element() as HTMLInputElement;
+    expect(input.value.slice(input.selectionStart!, input.selectionEnd!)).toBe("Original");
+    await userEvent.keyboard("Edited{Enter}");
+    expect(persisted.title).toBe("Edited");
   },
 );
 

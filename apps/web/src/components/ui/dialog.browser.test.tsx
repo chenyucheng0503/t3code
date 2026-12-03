@@ -1,5 +1,13 @@
 import { createRef } from "react";
-import { describe, expect, it } from "vite-plus/test";
+import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogClose,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "./alert-dialog";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { requestConfirmDialog, resetConfirmDialogForTests } from "~/confirmDialog";
@@ -21,8 +29,8 @@ describe("dialog initial focus", () => {
     {
       label: "destructive opt-in",
       options: { variant: "destructive", initialFocus: "confirm" },
-      focused: "Cancel",
-      confirmed: false,
+      focused: "Confirm",
+      confirmed: true,
     },
     { label: "opt-in", options: { initialFocus: "confirm" }, focused: "Confirm", confirmed: true },
   ] as const)(
@@ -38,6 +46,35 @@ describe("dialog initial focus", () => {
       await expect.element(page.getByRole("button", { name: focused, exact: true })).toHaveFocus();
       await userEvent.keyboard("{Enter}");
       await expect(confirmation).resolves.toBe(confirmed);
+    },
+  );
+
+  it.each(["pointer", "keyboard"] as const)(
+    "focuses Delete on %s open and cancels with Escape",
+    async (source) => {
+      const remove = vi.fn();
+      await using screen = await render(
+        <AlertDialog>
+          <AlertDialogPrimitive.Trigger>Remove project</AlertDialogPrimitive.Trigger>
+          <AlertDialogPopup>
+            <AlertDialogTitle>Delete project?</AlertDialogTitle>
+            <AlertDialogClose>Cancel</AlertDialogClose>
+            <AlertDialogAction variant="destructive" onClick={remove}>
+              Delete
+            </AlertDialogAction>
+          </AlertDialogPopup>
+        </AlertDialog>,
+      );
+      const trigger = screen.getByRole("button", { name: "Remove project" });
+      if (source === "pointer") await trigger.click();
+      else {
+        await act(() => trigger.element().focus());
+        await userEvent.keyboard("{Enter}");
+      }
+      await expect.element(page.getByRole("button", { name: "Delete", exact: true })).toHaveFocus();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+      expect(remove).not.toHaveBeenCalled();
     },
   );
 

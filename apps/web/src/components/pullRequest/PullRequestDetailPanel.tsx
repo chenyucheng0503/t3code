@@ -53,7 +53,11 @@ import { msg, T, useGT, useMessages, Var, select, plural, part, type Msg } from 
 import { m } from "~/i18n/messages";
 
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
-import { type PullRequestDetailTab, useRightPanelStore } from "~/rightPanelStore";
+import {
+  DEFAULT_PULL_REQUEST_DETAIL_TAB,
+  type PullRequestDetailTab,
+  useRightPanelStore,
+} from "~/rightPanelStore";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
@@ -395,7 +399,7 @@ export function PullRequestDetailPanel({
   onGuideShown,
   revealUrl,
   onRevealSettled,
-  initialTab = "summary",
+  initialTab,
   onTabChange,
 }: {
   environmentId: EnvironmentId;
@@ -425,7 +429,7 @@ export function PullRequestDetailPanel({
   revealUrl?: string | undefined;
   /** Reports the link it was given shown or missing, so a newer link stays pending. */
   onRevealSettled?: ((revealUrl: string) => void) | undefined;
-  initialTab?: PullRequestDetailTab;
+  initialTab?: PullRequestDetailTab | undefined;
   onTabChange?: ((tab: PullRequestDetailTab) => void) | undefined;
 }) {
   const gt = useGT();
@@ -486,7 +490,7 @@ export function PullRequestDetailPanel({
   } = usePullRequestDetail(environmentId, reference, matchingListEntry);
   const revealAnchor = parsePullRequestAnchor(revealUrl);
   const [selectedTab, setTab] = useState<PullRequestDetailTab>(
-    () => linkedTab(revealAnchor) ?? initialTab,
+    () => linkedTab(revealAnchor) ?? initialTab ?? DEFAULT_PULL_REQUEST_DETAIL_TAB,
   );
   const reviewGuidesEnabled = useEnvironmentSettings(
     environmentId,
@@ -496,7 +500,8 @@ export function PullRequestDetailPanel({
   const pageTab = useGuideRunStore((state) =>
     tabOnPage ? (state.pageDetailTabs[guideKey] ?? null) : null,
   );
-  const requestedTab = tabOnPage ? (pageTab ?? initialTab) : selectedTab;
+  const savedTab = tabOnPage ? pageTab : onTabChange && initialTab;
+  const requestedTab = savedTab ?? selectedTab;
   const isTabAvailable = (value: PullRequestDetailTab) =>
     (value !== "code" || detail === null || detail.capabilities.diff) &&
     (value !== "guide" || reviewGuidesEnabled);
@@ -504,7 +509,7 @@ export function PullRequestDetailPanel({
   const tab = isTabAvailable(requestedTab) ? requestedTab : "summary";
   const selectTab = (next: PullRequestDetailTab) => {
     if (tabOnPage) useGuideRunStore.getState().showPageDetailTab(guideKey, next);
-    else setTab(next);
+    else if (!onTabChange) setTab(next);
     onTabChange?.(next);
   };
   const [timelineOrder, setTimelineOrder] = useState<"newest" | "oldest">("newest");
@@ -1566,7 +1571,7 @@ export function PullRequestDetailPanel({
           msg`This deletes ${{ branch: detail.headBranch }} from ${{ repository: detail.headRepositoryNameWithOwner ?? detail.repository }}. Local branches and worktrees are not changed.`,
         ),
       ].join("\n"),
-      { variant: "destructive" },
+      { variant: "destructive", initialFocus: "confirm" },
     );
     if (confirmed) void perform("delete-branch");
   };

@@ -30,6 +30,7 @@ import {
 } from "../../themePalette";
 import {
   AlertDialog,
+  AlertDialogAction,
   AlertDialogClose,
   AlertDialogDescription,
   AlertDialogFooter,
@@ -1028,7 +1029,7 @@ export function ThemeLibrary({
             <AlertDialogClose render={<Button variant="outline" />}>
               <T>Cancel</T>
             </AlertDialogClose>
-            <Button
+            <AlertDialogAction
               disabled={themeIdsToRemove.length === 0}
               variant="destructive"
               onClick={handleConfirmRemoveTheme}
@@ -1038,7 +1039,7 @@ export function ThemeLibrary({
                   ? gt`Remove selected (${{ count: themeIdsToRemove.length }})`
                   : gt`Remove selected`
                 : gt`Remove theme`}
-            </Button>
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogPopup>
       </AlertDialog>

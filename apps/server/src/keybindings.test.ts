@@ -283,7 +283,12 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         );
 
         for (const defaultRule of SharedKeybindings.DEFAULT_KEYBINDINGS) {
-          assert.isTrue(byCommand.has(defaultRule.command), `expected ${defaultRule.command}`);
+          // The user's test script already owns the rename chord.
+          assert.equal(
+            byCommand.has(defaultRule.command),
+            defaultRule.command !== "thread.rename",
+            `unexpected startup binding for ${defaultRule.command}`,
+          );
         }
         assert.isTrue(byCommand.has("script.run-tests.run"));
 

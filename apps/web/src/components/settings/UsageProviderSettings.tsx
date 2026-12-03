@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import {
   AlertDialog,
+  AlertDialogAction,
   AlertDialogClose,
   AlertDialogDescription,
   AlertDialogFooter,
@@ -130,7 +131,7 @@ function RemoveUsageProviderButton({
             <AlertDialogClose render={<Button variant="outline" />}>
               <T>Cancel</T>
             </AlertDialogClose>
-            <Button
+            <AlertDialogAction
               variant="destructive"
               onClick={() => {
                 setOpen(false);
@@ -138,7 +139,7 @@ function RemoveUsageProviderButton({
               }}
             >
               <T>Remove</T>
-            </Button>
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogPopup>
       </AlertDialog>

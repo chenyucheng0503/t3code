@@ -34,6 +34,7 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import {
   AlertDialog,
+  AlertDialogAction,
   AlertDialogClose,
   AlertDialogDescription,
   AlertDialogFooter,
@@ -228,7 +229,7 @@ export function TextGeneratorsSettings({
             <AlertDialogClose render={<Button variant="outline" />}>
               <T>Cancel</T>
             </AlertDialogClose>
-            <Button
+            <AlertDialogAction
               variant="destructive"
               onClick={() => {
                 if (removing !== null) updateSettings({ textGenerators: { [removing]: null } });
@@ -236,7 +237,7 @@ export function TextGeneratorsSettings({
               }}
             >
               <T>Remove</T>
-            </Button>
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogPopup>
       </AlertDialog>

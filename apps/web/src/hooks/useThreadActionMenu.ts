@@ -71,6 +71,7 @@ function failureToast(title: string, error: unknown) {
 export function useThreadActionMenu(input: {
   readonly threadRef: ScopedThreadRef | null;
   readonly projectCwd: string | null;
+  readonly renameShortcut?: string | null;
   /** Omitted where no inline title editor is rendered; the rename item is then disabled. */
   readonly onStartRename?: (() => void) | undefined;
   readonly onFind?: ((threadRef: ScopedThreadRef) => void) | undefined;
@@ -142,6 +143,7 @@ export function useThreadActionMenu(input: {
       canTriage: threadTriagePermitted(threadRef.environmentId),
       canFind: onFind !== undefined,
       canRename: onStartRename !== undefined,
+      renameShortcut: input.renameShortcut ?? null,
       branch: thread.branch ?? null,
       projectFilter: null,
       isPinned: thread.pinnedAt != null,
@@ -364,7 +366,7 @@ export function useThreadActionMenu(input: {
                   m(msg`Delete thread "${{ title: thread.title }}"?`),
                   m(msg("This permanently clears conversation history for this thread.")),
                 ].join("\n"),
-                { variant: "destructive" },
+                { variant: "destructive", initialFocus: "confirm" },
               ),
             );
             if (confirmed._tag === "Failure" || !confirmed.value) return;

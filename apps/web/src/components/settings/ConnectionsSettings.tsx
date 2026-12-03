@@ -787,7 +787,7 @@ function ConnectionsSettingsContent({
     const confirmed = await requestConfirmDialog(
       gt`Remove ${{ environment: environment.label }} from this device?
 This forgets its pairing, credentials, and cached threads here. Switch it off instead to keep it saved.`,
-      { variant: "destructive" },
+      { variant: "destructive", initialFocus: "confirm" },
     );
     if (confirmed === true) await removeSavedBackend(environment);
   };

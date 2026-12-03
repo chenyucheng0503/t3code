@@ -38,6 +38,7 @@ import {
 } from "./pullRequestPresentation";
 import { resolveFilterOptions } from "./pullRequestListOptions";
 
+import { DEFAULT_PULL_REQUEST_DETAIL_TAB } from "~/rightPanelStore";
 import { changeRequestTermKind } from "./changeRequestTerm";
 
 export function GhostBar({ className }: { className?: string | undefined }) {
@@ -88,7 +89,7 @@ export function PullRequestDetailGhost({
   actions,
   checkoutCommand,
   tabs: requestedTabs,
-  activeTab,
+  activeTab = DEFAULT_PULL_REQUEST_DETAIL_TAB,
   number,
   onBack,
   onClose,
@@ -100,7 +101,7 @@ export function PullRequestDetailGhost({
   actions?: ReactNode;
   checkoutCommand?: string | null;
   tabs?: ReadonlyArray<{ value: string; label: string }>;
-  activeTab?: string;
+  activeTab?: string | undefined;
   number?: number;
   onBack?: (() => void) | undefined;
   onClose?: (() => void) | undefined;

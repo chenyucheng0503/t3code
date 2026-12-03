@@ -265,7 +265,7 @@ function InstanceSessionManagement(
       return;
     const confirmed = await ensureLocalApi().dialogs.confirm(
       gt`Permanently delete native ACP session "${{ session: session.title ?? session.sessionId }}"?`,
-      { variant: "destructive" },
+      { variant: "destructive", initialFocus: "confirm" },
     );
     if (
       generation !== projectGeneration.current ||

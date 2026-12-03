@@ -471,6 +471,8 @@ export function CloudVoiceConfiguration({
           {connected &&
             (remove ? (
               <Button
+                key="remove-key"
+                autoFocus
                 type="button"
                 size="sm"
                 variant="destructive"

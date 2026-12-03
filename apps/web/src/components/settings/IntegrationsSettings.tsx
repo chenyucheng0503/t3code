@@ -79,6 +79,7 @@ import { readLocalApi } from "~/localApi";
 import { toastManager } from "../ui/toast";
 import {
   AlertDialog,
+  AlertDialogAction,
   AlertDialogClose,
   AlertDialogDescription,
   AlertDialogFooter,
@@ -1589,7 +1590,7 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
             >
               <T>Cancel</T>
             </AlertDialogClose>
-            <Button
+            <AlertDialogAction
               variant="destructive"
               disabled={profileRemovalInFlight || !settingsHydrated || !removalAvailable}
               onClick={() => {
@@ -1599,7 +1600,7 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
               }}
             >
               {profileRemovalInFlight ? gt`Removing…` : gt`Remove profile`}
-            </Button>
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogPopup>
       </AlertDialog>
@@ -1626,7 +1627,7 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
             <AlertDialogClose render={<Button variant="outline" />}>
               <T>Cancel</T>
             </AlertDialogClose>
-            <Button
+            <AlertDialogAction
               variant="destructive"
               onClick={() => {
                 if (profilePendingClear)
@@ -1635,7 +1636,7 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
               }}
             >
               <T>Clear data</T>
-            </Button>
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogPopup>
       </AlertDialog>

@@ -151,7 +151,7 @@ async function confirmProviderInstanceRemoval(
 ): Promise<boolean> {
   const message = `${question}\n${resolveNow(msg("Its saved settings, including any custom binary path, will be removed."))}${consequence}`;
   const confirmed = await settlePromise(() =>
-    ensureLocalApi().dialogs.confirm(message, { variant: "destructive" }),
+    ensureLocalApi().dialogs.confirm(message, { variant: "destructive", initialFocus: "confirm" }),
   );
   return confirmed._tag === "Success" && confirmed.value;
 }

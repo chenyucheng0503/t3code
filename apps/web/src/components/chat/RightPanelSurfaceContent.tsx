@@ -127,7 +127,8 @@ export function RightPanelSurfaceContent(props: {
       );
     case "pull-request": {
       const pullRequest = props.pullRequest;
-      if (!pullRequest.capabilityKnown) return <PullRequestDetailGhost />;
+      if (!pullRequest.capabilityKnown)
+        return <PullRequestDetailGhost activeTab={surface.detailTab} />;
       if (!pullRequest.supported) {
         return (
           <PullRequestsUnavailableState
@@ -162,7 +163,7 @@ export function RightPanelSurfaceContent(props: {
             repository: surface.repository,
             number: surface.number,
           }}
-          initialTab={surface.detailTab ?? "summary"}
+          initialTab={surface.detailTab}
           revealUrl={surface.revealUrl}
           onRevealSettled={(revealUrl) => {
             useRightPanelStore.getState().settlePullRequestReveal(threadRef, surface.id, revealUrl);

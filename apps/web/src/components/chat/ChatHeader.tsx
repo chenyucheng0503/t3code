@@ -15,13 +15,20 @@ import { T, useGT, Var } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
 import {
   memo,
+  use,
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import { flushSync } from "react-dom";
+import { BackgroundThreadContext } from "./backgroundThread";
+import { primaryServerKeybindingsAtom } from "~/state/server";
+import { type ShortcutMatchContext, shortcutLabelForCommand } from "~/keybindings";
+import { registerCommands } from "~/shortcuts/dispatcher";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
 import { Badge } from "../ui/badge";
 import { MiddleTruncate } from "../ui/middle-truncate";
@@ -53,6 +60,7 @@ interface ChatHeaderProps {
   activeThreadTitle: string;
   activeThreadLinkOrigin?: string | null | undefined;
   isServerThread: boolean;
+  getShortcutContext: () => Partial<ShortcutMatchContext>;
   activeProject: EnvironmentProject | null;
   parentThreadLink: { threadId: ThreadId; title: string } | null;
   onOpenThread: (threadId: ThreadId) => void;
@@ -78,6 +86,7 @@ export const ChatHeader = memo(function ChatHeader({
   activeThreadTitle,
   activeThreadLinkOrigin,
   isServerThread,
+  getShortcutContext,
   activeProject,
   parentThreadLink,
   onOpenThread,
@@ -176,6 +185,34 @@ export const ChatHeader = memo(function ChatHeader({
       title: activeThreadTitle,
     });
   };
+  const background = use(BackgroundThreadContext);
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const renameFromShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (
+      event.isComposing ||
+      (event.target instanceof Element && event.target.closest('[role="dialog"]'))
+    )
+      return false;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat && !isRenamingTitle) {
+      if (titleButtonRef.current?.closest("[inert]")) {
+        useRightPanelStore.getState().setMaximized(activeThreadRef, false);
+      }
+      startRename();
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the foreground header before a focused terminal can consume the shortcut
+  useEffect(() => {
+    if (background || !isServerThread || !canOperateThread) return;
+    return registerCommands(
+      { "thread.rename": (event) => renameFromShortcut(event) },
+      {
+        capture: true,
+        context: getShortcutContext,
+      },
+    );
+  }, [background, isServerThread, canOperateThread, getShortcutContext]);
   const commitRename = (title: string) => {
     setRenaming(null);
     if (!readEnvironmentScope(activeThreadEnvironmentId, AuthOrchestrationOperateScope)) return;
@@ -206,6 +243,7 @@ export const ChatHeader = memo(function ChatHeader({
     threadRef: isServerThread ? activeThreadRef : null,
     projectCwd: activeProjectCwd,
     onStartRename: startRename,
+    renameShortcut: shortcutLabelForCommand(keybindings, "thread.rename"),
     onFind: onFindInThread,
     canShareWithGuest,
   });

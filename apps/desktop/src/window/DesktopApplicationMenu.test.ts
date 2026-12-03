@@ -386,6 +386,9 @@ describe("DesktopApplicationMenu", () => {
         throw new Error("Expected View menu submenu to be an array.");
       }
       const reload = viewMenu.submenu.find((item) => item.label === "Reload");
+      const forceReload = viewMenu.submenu.find((item) => item.label === "Force Reload");
+      assert.isDefined(forceReload);
+      assert.isUndefined(forceReload.accelerator);
       assert.equal(reload?.accelerator, "CmdOrCtrl+R");
       if (typeof reload?.click !== "function") {
         throw new Error("Expected Reload menu item to have a click handler.");

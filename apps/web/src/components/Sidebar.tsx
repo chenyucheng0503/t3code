@@ -2574,7 +2574,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               )}`,
               gt`This permanently clears conversation history for these threads.`,
             ].join("\n"),
-            { variant: "destructive" },
+            { variant: "destructive", initialFocus: "confirm" },
           ),
         );
         if (confirmed._tag === "Failure" || !confirmed.value) return;
@@ -2757,6 +2757,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 readCanMoveThreads(threadRef.environmentId),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
               canRename: !fromSearch,
+              renameShortcut:
+                !fromSearch && routeThreadKey === scopedThreadKey(threadRef)
+                  ? shortcutLabelForCommand(keybindings, "thread.rename")
+                  : null,
               supports: {
                 settlement: configLoaded,
                 autoSettleOptOut: supportsAutoSettleOptOut,
@@ -2969,7 +2973,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     gt`Delete thread "${{ title: thread.title }}"?`,
                     gt`This permanently clears conversation history for this thread.`,
                   ].join("\n"),
-                  { variant: "destructive" },
+                  { variant: "destructive", initialFocus: "confirm" },
                 ),
               );
               if (confirmed._tag === "Failure" || !confirmed.value) return;

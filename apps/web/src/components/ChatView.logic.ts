@@ -100,7 +100,7 @@ import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/compose
 import type { DraftThreadEnvMode } from "../composerDraftStore";
 import { type ComposerSubmissionIntent } from "../composer-logic";
 import type { ReviewCommentContext } from "../reviewCommentContext";
-import { derivePhase, type TimelineEntry } from "../session-logic";
+import { derivePhase, findRevertCheckpoint, type TimelineEntry } from "../session-logic";
 import type { PreviewMiniPlayerSource } from "../previewMiniPlayerStore";
 import type { DesktopPreviewOverlay } from "../previewStateStore";
 import type { RightPanelSurface } from "../rightPanelStore";
@@ -948,6 +948,106 @@ export function getStartedThreadModelChangeBlockReason(
       msg("This thread does not support switching providers after it has started."),
     ),
   };
+}
+
+export function canCaptureThreadStartCheckpoint(
+  projection: Pick<ThreadStructure, "runs" | "checkpointScopes"> | null,
+) {
+  return (
+    projection?.checkpointScopes.some((scope) => typeof scope.repositoryPath !== "string") ===
+      true &&
+    projection.runs.some(
+      (run) => run.status === "starting" || run.status === "running" || run.status === "waiting",
+    )
+  );
+}
+
+function hasUnsettledRun(projection: Pick<ThreadStructure, "runs"> | null) {
+  return (
+    projection?.runs.some(
+      (run) =>
+        run.status === "preparing" ||
+        run.status === "starting" ||
+        run.status === "running" ||
+        run.status === "waiting",
+    ) === true
+  );
+}
+
+function rewindThreadIsActive(
+  projection: Pick<ThreadStructure, "runs" | "providerThreads"> | null,
+) {
+  return (
+    hasUnsettledRun(projection) ||
+    projection?.providerThreads.some((thread) => thread.status === "active") === true
+  );
+}
+
+export async function prepareThreadForRewind(
+  threadRef: ScopedThreadRef,
+  turnCount: number,
+  phase: SessionPhase,
+  sendBusy: boolean,
+  interrupt: () => Promise<boolean | void>,
+) {
+  const threadAtom = environmentThreadDetails.stateAtom(threadRef);
+  const projection = Option.getOrNull(appAtomRegistry.get(threadAtom).data);
+  if (phase === "running" || phase === "connecting" || rewindThreadIsActive(projection)) {
+    const continued = await interrupt();
+    if (continued === false) return null;
+    return waitForThreadSettledForRewind(threadRef, turnCount);
+  }
+  if (sendBusy) throw new Error(m(msg("Wait for the message to finish sending before undoing.")));
+  const checkpoint = findRevertCheckpoint(projection, turnCount);
+  if (!checkpoint)
+    throw new Error(m(msg("The thread has changed. Select a message to rewind again.")));
+  return checkpoint;
+}
+
+function waitForThreadSettledForRewind(threadRef: ScopedThreadRef, turnCount: number) {
+  const threadAtom = environmentThreadDetails.stateAtom(threadRef);
+  return new Promise<NonNullable<ReturnType<typeof findRevertCheckpoint>>>((resolve, reject) => {
+    const inspect = () => {
+      const projection = Option.getOrNull(appAtomRegistry.get(threadAtom).data);
+      if (projection === null) {
+        cleanup();
+        reject(new Error(m(msg("The thread has changed. Select a message to rewind again."))));
+        return;
+      }
+      const checkpoint = findRevertCheckpoint(projection, turnCount);
+      if (
+        checkpoint &&
+        !rewindThreadIsActive(projection) &&
+        projection.runs.some(
+          (run) =>
+            run.ordinal > turnCount &&
+            (run.status === "completed" ||
+              run.status === "interrupted" ||
+              run.status === "failed" ||
+              run.status === "cancelled"),
+        )
+      ) {
+        cleanup();
+        resolve(checkpoint);
+      }
+    };
+    const unsubscribe = appAtomRegistry.subscribe(threadAtom, inspect);
+    const timeout = globalThis.setTimeout(() => {
+      cleanup();
+      reject(
+        new Error(
+          m(
+            msg("Timed out waiting for the thread to stop and its checkpoint to become available."),
+          ),
+        ),
+      );
+    }, 30_000);
+    function cleanup() {
+      globalThis.clearTimeout(timeout);
+      unsubscribe();
+    }
+    inspect();
+  });
 }
 
 export async function waitForRevertedMessage(

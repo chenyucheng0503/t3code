@@ -2340,38 +2340,43 @@ describe("MessagesTimeline automation prompts", () => {
     );
   });
 
-  it("shows edit-from-here once an automation prompt is expanded", async () => {
-    setup();
-    const runId = RunId.make("run-1");
-    await using screen = await renderTimeline(
-      [
-        message(
-          AUTOMATION_PROMPT,
-          { scheduledTaskId: TASK_ID, runId, inputIntent: "turn_start" },
-          "user-1",
-        ),
-        message("Done", { role: "assistant", runId }, "assistant-1"),
-      ],
-      {
-        supportsConversationRollback: true,
-        threadStartCheckpointAvailable: true,
-        turnDiffSummaries: [
-          {
-            runId,
-            checkpointTurnCount: 1,
-            checkpointRef: "checkpoint-1" as never,
-            status: "ready",
-            files: [],
-            assistantMessageId: MessageId.make("assistant-1"),
-            completedAt: CREATED_AT,
-          },
+  it.each([false, true])(
+    "shows undo on expanded working automation prompts (rewinding %s)",
+    async (rewinding) => {
+      setup();
+      const runId = RunId.make("run-1");
+      await using screen = await renderTimeline(
+        [
+          message(
+            AUTOMATION_PROMPT,
+            { scheduledTaskId: TASK_ID, runId, inputIntent: "turn_start" },
+            "user-1",
+          ),
+          message("Done", { role: "assistant", runId }, "assistant-1"),
         ],
-      },
-    );
-    expect(screen.buttons("Edit from here")).toHaveLength(0);
-    await click(screen.button(/^Automation/));
-    expect(screen.buttons("Edit from here")).toHaveLength(1);
-  });
+        {
+          isWorking: true,
+          isRevertingCheckpoint: rewinding,
+          supportsConversationRollback: true,
+          threadStartCheckpointAvailable: true,
+          turnDiffSummaries: [
+            {
+              runId,
+              checkpointTurnCount: 1,
+              checkpointRef: "checkpoint-1" as never,
+              status: "ready",
+              files: [],
+              assistantMessageId: MessageId.make("assistant-1"),
+              completedAt: CREATED_AT,
+            },
+          ],
+        },
+      );
+      expect(screen.buttons("Undo to this point")).toHaveLength(0);
+      await click(screen.button(/^Automation/));
+      expect(screen.button("Undo to this point").hasAttribute("disabled")).toBe(rewinding);
+    },
+  );
 });
 
 const SENDER_THREAD_ID = ThreadId.make("thread-sender");

@@ -2370,7 +2370,7 @@ export function MaintenanceSettingsPanel() {
           {...setting("continue-threads-after-server-update")}
           serverScoped
           settingKeys={["continueThreadsAfterServerUpdate"]}
-          description={gt`Automatically resume interrupted threads after an update, crash, or machine restart on the selected environments.`}
+          description={gt`Automatically resume interrupted threads after quitting and reopening the app, an update, crash, or machine restart on the selected environments.`}
           status={
             !hasServerTargets
               ? gt`All selected connected environments must support restart continuation.`

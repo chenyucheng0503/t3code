@@ -6394,7 +6394,9 @@
   ],
   "145baffff9aafcf6": "Démarrez une nouvelle discussion pour changer de fournisseur",
   "7b703205a4518826": "Ce fil ne permet pas de changer de fournisseur une fois commencé.",
+  "6f09ac1f2d834e95": "Wait for the message to finish sending before undoing.",
   "7b4c5b2f6a7cacd3": "Le fil a changé. Sélectionnez un message pour revenir en arrière à nouveau.",
+  "9003fd63fa088fdd": "Timed out waiting for the thread to stop and its checkpoint to become available.",
   "b4166372ce095fd6": "Délai dépassé en attendant le retour en arrière du fil.",
   "2913733011424704": [["reason"], " Démarrez un nouveau fil pour utiliser ce modèle."],
   "34fd3a406e968395": ["Revue : ", ["label"]],
@@ -6442,7 +6444,6 @@
   "0c4dbea074aef39c": "Fil associé",
   "8000324897b0612e": "Fil archivé",
   "ca2d1b0ec390a5b5": "Distant",
-  "85d5e261e96d9d94": "Fil actuel",
   "c3d067503b300cdb": "Suggestions",
   "ecba5df38e97ffdd": "Projets",
   "5c9546c1890c92e4": "Paramètres",
@@ -7783,7 +7784,6 @@
     }
   ],
   "4f55be1fe16f685e": "Sur une autre machine, l’agent de cette machine ne peut donc pas le lire. Retirez-le ou revenez en arrière pour envoyer.",
-  "5bbac0e5afeec779": "Fil actuel",
   "1f5e04895bb5ed00": ["Fil, ", ["title"]],
   "06bdcfa05cbfd906": "Choisir un fil",
   "113f80410a1d881b": "Rechercher des fils ou des projets...",
@@ -9275,12 +9275,6 @@
   ],
   "2ce5b965862599cc": "Vous avez des modifications non commitées. Elles seront reportées sur l’autre branche, ou bloqueront le changement en cas de conflit.",
   "c4280e2f9ff0e319": "Changer de branche",
-  "2369e92930d2d529": "Modifier à partir d’ici ?",
-  "987f9aa263ef7cfd": "Ramène la discussion avant ce message. Votre prompt et vos pièces jointes reviennent dans la zone de saisie. « Annuler aussi les dépôts » annule également vos propres modifications dans les worktrees de dépôt de ce fil. Les fichiers du dossier du projet lui-même restent tels quels.",
-  "2028c02df18f2ccd": "Ramène la discussion avant ce message. Votre prompt et vos pièces jointes reviennent dans la zone de saisie. « Annuler aussi les fichiers » annule également vos propres modifications.",
-  "cf29d70fe35f9529": "Annuler aussi les dépôts",
-  "95021203628e2378": "Annuler aussi les fichiers",
-  "c1c9ebabaa960f8c": "Revenir en arrière en gardant les modifications",
   "a1aa5adb2216d8b8": ["Approbation de ", ["title"]],
   "a78c8455ab1af621": "Échec de l’envoi de la décision d’approbation.",
   "3c3c80c2618f768d": [
@@ -10696,7 +10690,7 @@
   "ad7ed8b0d622f0f2": "A réorienté le tour actif",
   "5661986afecc9e5e": "Réorientation · en attente de lecture",
   "7aed2deab99c1f43": "Réorientation",
-  "6e597eeb80483dda": "Modifier à partir d’ici",
+  "3fc393452d5e0776": "Undo to this point",
   "5b30ae788fdc4fd0": "Envoi…",
   "835b802a3c6cb7ef": [
     "Télécharger ",
@@ -10705,7 +10699,7 @@
       "v": "v"
     }
   ],
-  "31c5a7eb89641aba": "Modifier à partir d’ici",
+  "d41954e672f05456": "Undo to this point",
   "918cd5477d0c0e9b": "Afficher le message complet",
   "b11d48e47593e6a3": ["Entrée de l’outil\n", ["input"]],
   "7a9c5b35707022e9": [
@@ -11442,7 +11436,7 @@
     ["environment"],
     " avant de restaurer des points de contrôle."
   ],
-  "994ab7ae7bbd56f2": "Interrompez le tour en cours avant de restaurer des points de contrôle.",
+  "96466dec5133eaff": "Failed to rewind the thread.",
   "6742616f8bdf1698": ["Fork de ", ["title"]],
   "fdf333d770d205eb": "Impossible de créer un fork depuis cette réponse.",
   "9c6f5ea8d239c0b5": "Le fork a été créé, mais les données de son fil ne sont pas parvenues à ce client. Reconnectez-vous et essayez de l’ouvrir depuis la barre latérale.",
@@ -18829,7 +18823,7 @@
   "c509b1f3f867965e": "Vérifie si des versions plus récentes des CLI de fournisseurs installées sont disponibles et récupère les mises à jour du catalogue de modèles. Désactivé, les nouveaux modèles peuvent ne pas apparaître.",
   "0f07e21a024523ec": "Réinitialiser la vérification des mises à jour des fournisseurs à la valeur par défaut",
   "be59e72e2dd9153b": "Vérifier les versions des fournisseurs",
-  "300f34b1fe2a3b6a": "Reprend automatiquement les fils interrompus après une mise à jour, un plantage ou un redémarrage de la machine dans les environnements sélectionnés.",
+  "537468b94cc52306": "Automatically resume interrupted threads after quitting and reopening the app, an update, crash, or machine restart on the selected environments.",
   "e65136ce506339f5": "Tous les environnements connectés sélectionnés doivent prendre en charge la reprise après redémarrage.",
   "2bcccc63d8bf9734": "Réinitialiser la reprise des fils après un redémarrage à la valeur par défaut",
   "648e1a87627b7bf8": "Empêche l’ordinateur de se mettre en veille pendant que les agents travaillent, puis le laisse se mettre en veille quand ils ont terminé. Fermer le capot d’un portable le met quand même en veille.",

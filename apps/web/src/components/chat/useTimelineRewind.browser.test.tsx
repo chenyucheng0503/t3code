@@ -44,7 +44,6 @@ function ForkButton({ onFinished }: { onFinished: () => void }) {
     routeThreadKey,
     currentRouteThreadKeyRef,
     activeThread: makeThreadFixture({ ...routeThreadRef, title: "Source chat" }),
-    serverProjection: null,
     timelineMessages: [],
     phase: "ready",
     isSendBusy: false,

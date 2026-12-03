@@ -18,7 +18,7 @@ Threads from the retired Grok Build ACP integration remain readable in T3 Code. 
 
 ## Capabilities and limits
 
-- Supports streaming text, reasoning, tool activity, plans, image attachments, mid-turn text steering (steers with attachments or mode changes restart the run), and **Edit from here** / checkpoint rewind (rewinding to the first message starts a fresh session).
+- Supports streaming text, reasoning, tool activity, plans, image attachments, mid-turn text steering (steers with attachments or mode changes restart the run), and **Undo to this point** / checkpoint rewind (rewinding to the first message starts a fresh session).
 - **Subagents**: `task` subagents appear as read-only child threads; message the parent thread to interact.
 - **Forking**: Uses a [portable handoff](./portable-handoffs.md) into a fresh Grok Build session.
 - **Cloud agents**: Not yet supported—runs operate locally in your T3 Code workspace.

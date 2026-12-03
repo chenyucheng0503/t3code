@@ -44,7 +44,7 @@ import {
   MessagesSquareIcon,
   MonitorUpIcon,
   Redo2Icon,
-  PencilIcon,
+  Undo2Icon,
   LinkIcon,
 } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
@@ -419,10 +419,10 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
               alwaysVisible
             />
             <div className="flex items-center gap-0.5">
+              <MessageCopyButton text={text} variant="ghost" />
               {typeof revertTurnCount === "number" && (
                 <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
               )}
-              <MessageCopyButton text={text} variant="ghost" />
               {promptLink !== null && (
                 <MessageCopyButton
                   text={promptLink}
@@ -931,9 +931,6 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         )}
       </SharedTooltipTrigger>
       <div className={cn("flex items-center gap-0.5", floatActions && "flex-wrap justify-end")}>
-        {typeof revertTurnCount === "number" && (
-          <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
-        )}
         {copyText && (
           <MessageCopyButton
             text={contextClipboardFragment ? copyText : plainText}
@@ -946,6 +943,9 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
               : {})}
             variant="ghost"
           />
+        )}
+        {typeof revertTurnCount === "number" && (
+          <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
         )}
         {promptLink !== null && (
           <MessageCopyButton
@@ -1246,18 +1246,18 @@ function RevertUserMessageButton({
           type="button"
           size="xs"
           variant="ghost"
-          disabled={activity.isRevertingCheckpoint || activity.isWorking}
+          disabled={activity.isRevertingCheckpoint}
           onClick={() => ctx.onRevertToTurnCount(turnCount, messageId)}
-          aria-label={gt`Edit from here`}
+          aria-label={gt`Undo to this point`}
         />
       }
       label={
         <>
-          <T>Edit from here</T>
+          <T>Undo to this point</T>
         </>
       }
     >
-      <PencilIcon className="size-3" />
+      <Undo2Icon className="size-3" />
     </SharedTooltipTrigger>
   );
 }

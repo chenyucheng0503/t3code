@@ -6,6 +6,9 @@ on:
     branches: [main]
     paths:
       - "apps/web/**"
+      - "apps/server/**"
+      - "apps/desktop/**"
+      - "packages/**"
       - ".github/workflows/build-custom-mac.yml"
 
 permissions:

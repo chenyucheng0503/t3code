@@ -1,7 +1,7 @@
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
-import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { ComposerThreadTarget } from "../../composerDraftStore";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { SessionPhase } from "../../types";
@@ -21,27 +21,24 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { readLocalApi } from "../../localApi";
-import { findRevertCheckpoint } from "../../session-logic";
 import { type ChatMessage } from "../../types";
 import { newThreadId } from "~/lib/utils";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { threadEnvironment } from "../../state/threads";
 import { waitForThreadShell } from "../../state/entities";
-import { openRevertConfirm } from "./ChatOverlayHosts";
 import { assetEnvironment } from "../../state/assets";
 import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { rewindToMessage } from "./chatViewSend";
-import { makeThreadErrorSetter } from "../ChatView.logic";
+import { makeThreadErrorSetter, prepareThreadForRewind } from "../ChatView.logic";
 interface TimelineRewindInput {
   readonly environmentId: EnvironmentId;
   readonly routeThreadRef: ScopedThreadRef;
   readonly routeThreadKey: string;
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
-  readonly serverProjection: ThreadStructure | null;
   readonly activeThread: EnvironmentThreadShell | undefined;
   readonly timelineMessages: ReadonlyArray<ChatMessage>;
   readonly phase: SessionPhase;
@@ -66,7 +63,6 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     routeThreadRef,
     routeThreadKey,
     currentRouteThreadKeyRef,
-    serverProjection,
     activeThread,
     timelineMessages,
     phase,
@@ -87,6 +83,9 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     refresh: true,
   });
 
+  const interruptThreadTurn = useOrchestrationCommand(threadEnvironment.interruptTurn, {
+    reportFailure: false,
+  });
   const revertThreadCheckpoint = useOrchestrationCommand(threadEnvironment.revertCheckpoint, {
     reportFailure: false,
   });
@@ -94,16 +93,13 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     reportFailure: false,
   });
 
-  const onRevertToTurnCount = async (
-    turnCount: number,
-    messageId: MessageId,
-    restoreFiles?: boolean,
-  ) => {
+  const onRevertToTurnCount = async (turnCount: number, messageId: MessageId) => {
     const localApi = readLocalApi();
     if (
       !localApi ||
       !activeThread ||
       isRevertingCheckpoint ||
+      useComposerDraftStore.getState().rewindingThreadKeys.has(routeThreadKey) ||
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
     )
       return;
@@ -121,45 +117,58 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       );
       return;
     }
-    if (activeEnvironmentUnavailable && activeEnvironmentUnavailableLabel) {
+    if (activeEnvironmentUnavailable) {
       setThreadError(
         activeThread.id,
-        m(
-          msg`Reconnect ${{ environment: activeEnvironmentUnavailableLabel }} before reverting checkpoints.`,
-        ),
+        activeEnvironmentUnavailableLabel === null
+          ? m(msg("The environment is not connected."))
+          : m(
+              msg`Reconnect ${{ environment: activeEnvironmentUnavailableLabel }} before reverting checkpoints.`,
+            ),
       );
       return;
     }
-    if (phase === "running" || isSendBusy) {
-      setThreadError(
-        activeThread.id,
-        m(msg("Interrupt the current turn before reverting checkpoints.")),
-      );
-      return;
-    }
-    if (restoreFiles === undefined) {
-      openRevertConfirm(routeThreadKey, { turnCount, messageId });
-      return;
-    }
-
     useComposerDraftStore.setState((store) => ({
       rewindingThreadKeys: new Set(store.rewindingThreadKeys).add(routeThreadKey),
     }));
     setThreadError(activeThread.id, null);
-    const rewind = await rewindToMessage({
-      message,
-      environmentId,
+    const rewind = await prepareThreadForRewind(
       routeThreadRef,
-      threadId: activeThread.id,
       turnCount,
-      restoreFiles,
-      // Keep the live checkpoint identity when command context refetches a bounded window.
-      checkpoint: findRevertCheckpoint(serverProjection, turnCount),
-      draftTarget: composerDraftTarget,
-      composerHasPendingAttachments: composerRef.current?.hasPendingAttachments() === true,
-      createAssetUrl: createAttachmentAssetUrl,
-      revertThreadCheckpoint,
-    });
+      phase,
+      isSendBusy,
+      async () => {
+        const result = await interruptThreadTurn({
+          environmentId,
+          input: { threadId: activeThread.id },
+        });
+        if (result._tag === "Failure") {
+          if (isAtomCommandInterrupted(result)) return false;
+          throw squashAtomCommandFailure(result);
+        }
+        return true;
+      },
+    )
+      .then(async (checkpoint) =>
+        checkpoint === null
+          ? ({ error: null, prompt: null } as const)
+          : rewindToMessage({
+              message,
+              environmentId,
+              routeThreadRef,
+              threadId: activeThread.id,
+              turnCount,
+              restoreFiles: false,
+              checkpoint,
+              draftTarget: composerDraftTarget,
+              composerHasPendingAttachments: composerRef.current?.hasPendingAttachments() === true,
+              createAssetUrl: createAttachmentAssetUrl,
+              revertThreadCheckpoint,
+            }),
+      )
+      .catch((error: unknown) => ({
+        error: thrownErrorMessage(error, m) ?? m(msg("Failed to rewind the thread.")),
+      }));
     useComposerDraftStore.setState((store) => {
       const remaining = new Set(store.rewindingThreadKeys);
       remaining.delete(routeThreadKey);
@@ -169,6 +178,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       setThreadError(activeThread.id, rewind.error);
       return;
     }
+    if (rewind.prompt === null) return;
     if (currentRouteThreadKeyRef.current === routeThreadKey) {
       const nextPrompt = rewind.prompt;
       promptRef.current = nextPrompt;
@@ -179,11 +189,6 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     }
   };
   const onRevertToTurnCountStable = useStableCallback(onRevertToTurnCount);
-  const onConfirmRevert = (turnCount: number, messageId: MessageId, restoreFiles: boolean) => {
-    void onRevertToTurnCount(turnCount, messageId, restoreFiles);
-  };
-  const onConfirmRevertStable = useStableCallback(onConfirmRevert);
-
   const onForkFromRun = async (input: {
     readonly sourceThreadId: ThreadId;
     readonly runId: RunId;
@@ -236,7 +241,6 @@ export function useTimelineRewind(input: TimelineRewindInput) {
   };
   const onRevertTimelineTurnStable = useStableCallback(onRevertTimelineTurn);
   return {
-    onConfirmRevertStable,
     onForkFromRunStable,
     onRevertTimelineTurnStable,
   };

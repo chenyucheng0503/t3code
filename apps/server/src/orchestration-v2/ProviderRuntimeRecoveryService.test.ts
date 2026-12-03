@@ -564,6 +564,11 @@ it.effect.each([
   "starting-scheduled",
   "starting-steered",
   "running",
+  "running-clean-shutdown",
+  "running-disabled",
+  "running-user-capped",
+  "running-user-snoozed",
+  "running-user-stopped",
   "running-delegated",
   "running-delegated-capped",
   "running-delegated-snoozed",
@@ -575,7 +580,14 @@ it.effect.each([
     : scenario.startsWith("running")
       ? "running"
       : scenario;
-  const resent = scenario === "starting-scheduled" || scenario === "running-delegated";
+  const resent = [
+    "starting",
+    "running",
+    "starting-other-request",
+    "running-clean-shutdown",
+    "starting-scheduled",
+    "running-delegated",
+  ].includes(scenario);
   const terminalized =
     status === "preparing" ||
     scenario === "starting-own-request" ||
@@ -599,16 +611,15 @@ it.effect.each([
   let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
     null;
   const written: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
-  const projection = {
+  let projection = {
     thread: {
       id: threadId,
       archivedAt: null,
       deletedAt: null,
       settledOverride: null,
-      snoozedUntil:
-        scenario === "running-delegated-snoozed"
-          ? DateTime.makeUnsafe("2099-07-25T09:00:00.000Z")
-          : null,
+      snoozedUntil: scenario.endsWith("-snoozed")
+        ? DateTime.makeUnsafe("2099-07-25T09:00:00.000Z")
+        : null,
       lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
       forkedFrom: null,
       ...(scenario === "running-resume"
@@ -712,32 +723,35 @@ it.effect.each([
             },
           ]
         : [],
-    turnItems:
-      scenario === "running-delegated-stopped"
+    turnItems: scenario.endsWith("-stopped")
+      ? [
+          {
+            id: TurnItemId.make("turn_item_queued_restart_stop"),
+            type: "run_interrupt_request",
+            runId,
+            nodeId: rootNodeId,
+            status: "completed",
+          },
+        ]
+      : scenario.endsWith("-request")
         ? [
             {
-              id: TurnItemId.make("turn_item_queued_restart_stop"),
-              type: "run_interrupt_request",
-              runId,
-              nodeId: rootNodeId,
-              status: "completed",
+              id: TurnItemId.make("pending-recovery-question"),
+              type: "user_input_request",
+              requestId: pendingRequestId,
+              runId: scenario === "starting-own-request" ? runId : RunId.make("earlier-run"),
+              nodeId: pendingRequestNodeId,
+              status: "waiting",
             },
           ]
-        : scenario.endsWith("-request")
-          ? [
-              {
-                id: TurnItemId.make("pending-recovery-question"),
-                type: "user_input_request",
-                requestId: pendingRequestId,
-                runId: scenario === "starting-own-request" ? runId : RunId.make("earlier-run"),
-                nodeId: pendingRequestNodeId,
-                status: "waiting",
-              },
-            ]
-          : [],
+        : [],
   } as unknown as OrchestrationV2ThreadProjection;
   const layer = ProviderRuntimeRecovery.layer.pipe(
-    Layer.provide(ServerSettings.layerTest()),
+    Layer.provide(
+      ServerSettings.layerTest({
+        continueThreadsAfterServerUpdate: scenario !== "running-disabled",
+      }),
+    ),
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
@@ -778,7 +792,7 @@ it.effect.each([
           // Three earlier restarts each cut a resend the worker had claimed.
           listByCommandId: () =>
             Effect.succeed(
-              scenario === "running-delegated-capped"
+              scenario.endsWith("-capped")
                 ? ([1, 1, 1].map((attemptCount) => ({ attemptCount })) as never)
                 : [],
             ),
@@ -789,8 +803,16 @@ it.effect.each([
   );
 
   return Effect.gen(function* () {
-    const summary =
-      yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService).reconcile("startup");
+    const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+    if (scenario === "running-clean-shutdown") {
+      yield* recovery.reconcile("shutdown");
+      assert.isEmpty(written);
+      const shutdownRun = committedInput?.events.find((event) => event.type === "run.updated");
+      assert.deepInclude(shutdownRun?.payload, { status: "starting", startedAt: null });
+      if (shutdownRun?.type !== "run.updated") throw new Error("Expected recoverable run");
+      projection = { ...projection, runs: [shutdownRun.payload] };
+    }
+    const summary = yield* recovery.reconcile("startup");
     assert.equal(summary.terminalizedRuns, terminalized ? 1 : 0);
     const command = committedInput;
     assert.isNotNull(command);

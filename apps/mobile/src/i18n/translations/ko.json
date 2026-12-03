@@ -9250,7 +9250,7 @@
   "7baeba88b961ec4c": "환경 전체 설정입니다. 변경하려면 모든 프로젝트를 선택하세요.",
   "a3835242b9d3f31e": "설치된 제공자 CLI의 새 버전을 확인하고 모델 카탈로그 업데이트를 가져옵니다. 끄면 새 모델이 표시되지 않을 수 있습니다.",
   "c215cdcdd8d10f69": "다시 시작 후 계속",
-  "cc219dda86f357ab": "업데이트나 다시 시작 후 중단된 스레드를 재개합니다.",
+  "537468b94cc52306": "Automatically resume interrupted threads after quitting and reopening the app, an update, crash, or machine restart on the selected environments.",
   "ed2b58aa84b4ca1c": "에이전트 작업 중 절전 방지",
   "6422aaf10e826a7a": "에이전트가 작업하는 동안 컴퓨터가 절전 모드로 전환되지 않게 합니다. 노트북 덮개를 닫으면 여전히 절전 모드로 전환됩니다.",
   "5debd2174f396089": "선택한 프로젝트 체크아웃의 값이 서로 다릅니다",

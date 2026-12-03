@@ -9937,7 +9937,7 @@
   "7baeba88b961ec4c": "Configuração do ambiente inteiro. Selecione Todos os projetos para alterá-la.",
   "a3835242b9d3f31e": "Verifica se há versões mais novas dos CLIs de provedores instalados e busca atualizações do catálogo de modelos. Quando desativado, novos modelos podem não aparecer.",
   "c215cdcdd8d10f69": "Continuar após reiniciar",
-  "cc219dda86f357ab": "Retoma as threads interrompidas após uma atualização ou reinicialização.",
+  "537468b94cc52306": "Automatically resume interrupted threads after quitting and reopening the app, an update, crash, or machine restart on the selected environments.",
   "ed2b58aa84b4ca1c": "Manter ativo enquanto os agentes trabalham",
   "6422aaf10e826a7a": "Impede que o computador entre em repouso enquanto os agentes trabalham. Fechar a tampa do notebook ainda o coloca em repouso.",
   "5debd2174f396089": "Os checkouts de projeto selecionados usam valores diferentes",

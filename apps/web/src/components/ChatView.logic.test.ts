@@ -38,6 +38,9 @@ import {
   terminalContextReference,
 } from "../lib/composerContextRecords";
 import {
+  CheckpointId,
+  CheckpointRef,
+  NodeId,
   CheckpointScopeId,
   CommandId,
   EnvironmentId,
@@ -77,8 +80,10 @@ import {
   deriveCommittedServerUserMessageIds,
   deriveComposerSendState,
   deriveLockedProvider,
+  canCaptureThreadStartCheckpoint,
   hasCompactableConversation,
   hasServerAcknowledgedLocalDispatch,
+  prepareThreadForRewind,
   waitForRevertedMessage,
 } from "./ChatView.logic";
 
@@ -924,73 +929,169 @@ describe("waitForRevertedMessage", () => {
 
   afterEach(() => vi.restoreAllMocks());
 
-  it("restores the rewound message's thread and machine mentions beside the existing draft", async () => {
+  it.each([false, true])(
+    "undo restores the prompt and its references beside the existing draft (running %s)",
+    async (running) => {
+      const { state, projection } = projectionAtom();
+      vi.spyOn(session, "readPreparedConnection").mockReturnValue({
+        httpBaseUrl: "http://localhost",
+      } as never);
+      useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
+      const thread = (id: string, title: string) =>
+        threadContextRecord(
+          { environmentId: threadRef.environmentId, threadId: ThreadId.make(id) },
+          title,
+        );
+      const drafted = thread("drafted-thread", "Drafted thread");
+      const mentioned = thread("referenced-thread", "Other thread");
+      const machine = environmentContextRecord(EnvironmentId.make("env-2"), "Build box");
+      useComposerDraftStore.getState().addThreadContexts(threadRef, [drafted]);
+      const draftPrompt = useComposerDraftStore.getState().getComposerDraft(threadRef)!.prompt;
+      const sentPrompt = ensureInlineContextReferences("Review", [
+        threadContextReference(mentioned),
+        environmentContextReference(machine),
+      ]).trim();
+
+      const checkpoint = {
+        id: CheckpointId.make("rewind"),
+        scopeId: CheckpointScopeId.make("root"),
+        threadId: projection.thread.id,
+        runId: null,
+        nodeId: NodeId.make("root"),
+        parentCheckpointId: null,
+        ordinalWithinScope: 1,
+        appRunOrdinal: 1,
+        ref: CheckpointRef.make("refs/t3/rewind"),
+        status: "ready" as const,
+        files: [],
+        capturedAt: projection.updatedAt,
+      };
+      const settled = { ...projection, checkpoints: [checkpoint] };
+      appAtomRegistry.set(state, {
+        data: Option.some(
+          running
+            ? {
+                ...projection,
+                runs: projection.runs.map((run) => ({ ...run, status: "running" as const })),
+              }
+            : settled,
+        ),
+      });
+      const interrupt = vi.fn(async () => {});
+      const preparing = prepareThreadForRewind(threadRef, 1, "ready", running, interrupt);
+      if (running) {
+        await Promise.resolve();
+        appAtomRegistry.set(state, { data: Option.some(projection) });
+        await Promise.resolve();
+        appAtomRegistry.set(state, { data: Option.some(settled) });
+      }
+      const freshCheckpoint = await preparing;
+      expect(interrupt).toHaveBeenCalledTimes(running ? 1 : 0);
+      expect(freshCheckpoint).not.toBeNull();
+      const result = await rewindToMessage({
+        message: {
+          id: messageId,
+          role: "user",
+          runId: projection.messages[0]!.runId,
+          streaming: false,
+          createdAt: "2026-03-29T00:00:10.000Z",
+          updatedAt: "2026-03-29T00:00:10.000Z",
+          text: sentPrompt,
+          context: { version: 1, records: [mentioned, machine] },
+        },
+        environmentId: threadRef.environmentId,
+        routeThreadRef: threadRef,
+        threadId: threadRef.threadId,
+        turnCount: 1,
+        restoreFiles: false,
+        checkpoint: freshCheckpoint ?? undefined,
+        draftTarget: threadRef,
+        composerHasPendingAttachments: false,
+        createAssetUrl: async () => {
+          throw new Error("No attachment expected");
+        },
+        revertThreadCheckpoint: async ({ input }) => {
+          expect(input).toMatchObject({
+            restoreFiles: false,
+            checkpointId: checkpoint.id,
+            scopeId: checkpoint.scopeId,
+          });
+          appAtomRegistry.set(state, {
+            data: Option.some({
+              ...projection,
+              providerThreads: projection.providerThreads.map((providerThread) => ({
+                ...providerThread,
+                lastRunOrdinal: 1,
+              })),
+              runs: projection.runs.map((run) =>
+                run.ordinal > 1 ? { ...run, status: "rolled_back" as const } : run,
+              ),
+            }),
+          });
+          return AsyncResult.success(undefined);
+        },
+      });
+
+      const prompt = `${draftPrompt}\n\n${sentPrompt}`;
+      expect(result).toEqual({ error: null, prompt });
+      expect(useComposerDraftStore.getState().getComposerDraft(threadRef)).toMatchObject({
+        prompt,
+        threadContexts: [drafted, mentioned],
+        environmentContexts: [machine],
+      });
+    },
+  );
+
+  it("requires a root checkpoint scope and post-preparing run to offer thread-start undo while active", () => {
+    const { projection } = projectionAtom();
+    const rootScope = {
+      id: CheckpointScopeId.make("root"),
+      threadId: projection.thread.id,
+      runId: null,
+      nodeId: NodeId.make("root"),
+      parentScopeId: null,
+      providerThreadId: null,
+      kind: "root_run" as const,
+      ordinalWithinParent: 0,
+      advancesAppRunCount: true,
+      cwd: "/work",
+      createdAt: projection.updatedAt,
+    };
+    const runningRun = { ...projection.runs[0]!, status: "running" as const };
+    const preparingRun = { ...projection.runs[0]!, status: "preparing" as const };
+
+    expect(
+      canCaptureThreadStartCheckpoint({
+        checkpointScopes: [rootScope],
+        runs: [runningRun],
+      }),
+    ).toBe(true);
+    expect(
+      canCaptureThreadStartCheckpoint({
+        checkpointScopes: [rootScope],
+        runs: [preparingRun],
+      }),
+    ).toBe(false);
+    expect(
+      canCaptureThreadStartCheckpoint({
+        checkpointScopes: [{ ...rootScope, repositoryPath: "/work/repo" }],
+        runs: [runningRun],
+      }),
+    ).toBe(false);
+  });
+
+  it("aborts prepareThreadForRewind cleanly when interrupt returns false", async () => {
     const { state, projection } = projectionAtom();
-    vi.spyOn(session, "readPreparedConnection").mockReturnValue({
-      httpBaseUrl: "http://localhost",
-    } as never);
-    useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
-    const thread = (id: string, title: string) =>
-      threadContextRecord(
-        { environmentId: threadRef.environmentId, threadId: ThreadId.make(id) },
-        title,
-      );
-    const drafted = thread("drafted-thread", "Drafted thread");
-    const mentioned = thread("referenced-thread", "Other thread");
-    const machine = environmentContextRecord(EnvironmentId.make("env-2"), "Build box");
-    useComposerDraftStore.getState().addThreadContexts(threadRef, [drafted]);
-    const draftPrompt = useComposerDraftStore.getState().getComposerDraft(threadRef)!.prompt;
-    const sentPrompt = ensureInlineContextReferences("Review", [
-      threadContextReference(mentioned),
-      environmentContextReference(machine),
-    ]).trim();
-
-    const result = await rewindToMessage({
-      message: {
-        id: messageId,
-        role: "user",
-        runId: projection.messages[0]!.runId,
-        streaming: false,
-        createdAt: "2026-03-29T00:00:10.000Z",
-        updatedAt: "2026-03-29T00:00:10.000Z",
-        text: sentPrompt,
-        context: { version: 1, records: [mentioned, machine] },
-      },
-      environmentId: threadRef.environmentId,
-      routeThreadRef: threadRef,
-      threadId: threadRef.threadId,
-      turnCount: 1,
-      restoreFiles: false,
-      checkpoint: undefined,
-      draftTarget: threadRef,
-      composerHasPendingAttachments: false,
-      createAssetUrl: async () => {
-        throw new Error("No attachment expected");
-      },
-      revertThreadCheckpoint: async () => {
-        appAtomRegistry.set(state, {
-          data: Option.some({
-            ...projection,
-            providerThreads: projection.providerThreads.map((providerThread) => ({
-              ...providerThread,
-              lastRunOrdinal: 1,
-            })),
-            runs: projection.runs.map((run) =>
-              run.ordinal > 1 ? { ...run, status: "rolled_back" as const } : run,
-            ),
-          }),
-        });
-        return AsyncResult.success(undefined);
-      },
+    appAtomRegistry.set(state, {
+      data: Option.some({
+        ...projection,
+        runs: projection.runs.map((run) => ({ ...run, status: "running" as const })),
+      }),
     });
-
-    const prompt = `${draftPrompt}\n\n${sentPrompt}`;
-    expect(result).toEqual({ error: null, prompt });
-    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)).toMatchObject({
-      prompt,
-      threadContexts: [drafted, mentioned],
-      environmentContexts: [machine],
+    const checkpoint = await prepareThreadForRewind(threadRef, 1, "running", false, async () => {
+      return false;
     });
+    expect(checkpoint).toBeNull();
   });
 
   it("restores the rewound message's inline image chip pointing at the restored image", async () => {

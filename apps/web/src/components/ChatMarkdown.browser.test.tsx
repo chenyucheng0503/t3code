@@ -209,6 +209,18 @@ function buttonsLabelled(container: HTMLElement, label: string) {
 
 const USER_MESSAGE = { userMessage: true };
 
+it("keeps assistant ranges and bold text while striking double tildes", async () => {
+  setup();
+  await using screen = await renderText("5~9 轮，**15k~30k Token**，~~deleted~~");
+  await expect.element(screen.getByText("15k~30k Token", { exact: true })).toBeVisible();
+  const paragraph = screen.container.querySelector("p")!;
+  expect(paragraph.textContent).toBe("5~9 轮，15k~30k Token，deleted");
+  expect(paragraph.querySelector("strong")?.textContent).toBe("15k~30k Token");
+  expect([...paragraph.querySelectorAll("del")].map((node) => node.textContent)).toEqual([
+    "deleted",
+  ]);
+});
+
 it("keeps decimal markers in nested user lists while documents keep their counter styles", async () => {
   setup();
   const text = "1. Outer\n   1. Nested\n   7. Skipped\n      1. Deeper\n      4. Fourth";

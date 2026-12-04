@@ -114,6 +114,30 @@ describe("new thread model fallback", () => {
       }).selection,
     ).toEqual(selection);
   });
+  it("allows exhausted Codex plan windows when spendable credits remain", () => {
+    const codex = provider({
+      driver: ProviderDriverKind.make("codex"),
+      usageLimits: {
+        checkedAt: limited.checkedAt,
+        hasCredits: true,
+        windows: [{ ...window, id: "primary", usedPercent: 100 }],
+      },
+    });
+    expect(exhaustedUsageWindow(codex, now, "gpt-6-luna")).toBeUndefined();
+
+    const capHit = {
+      ...codex,
+      usageLimits: {
+        ...codex.usageLimits!,
+        windows: [
+          { ...window, id: "primary", usedPercent: 100 },
+          { ...window, id: "individual", usedPercent: 100 },
+        ],
+      },
+    };
+    expect(exhaustedUsageWindow(capHit, now, "gpt-6-luna")?.id).toBe("individual");
+  });
+
   it.each([undefined, "invalid"])("treats an unknown reset as exhausted: %s", (resetsAt) => {
     expect(
       exhaustedUsageWindow(

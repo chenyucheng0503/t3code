@@ -78,6 +78,87 @@ describe("codexRateLimitsToLimits", () => {
     ).toBeUndefined();
   });
 
+  it("keeps Codex usable past exhausted plan windows while spendable credits remain", () => {
+    const providerWithLimits = (usageLimits: ReturnType<typeof codexRateLimitsToLimits>) => ({
+      instanceId: ProviderInstanceId.make("codex"),
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready" as const,
+      auth: { status: "authenticated" as const },
+      checkedAt,
+      models: [],
+      slashCommands: [],
+      skills: [],
+      usageLimits,
+    });
+
+    const withCredits = codexRateLimitsToLimits({
+      checkedAt,
+      snapshot: {
+        limitId: "codex",
+        planType: "prolite",
+        primary: { usedPercent: 100, resetsAt: 1_796_889_062, windowDurationMins: 10080 },
+        secondary: null,
+        credits: { hasCredits: true, unlimited: false, balance: "58878.6023180000" },
+        spendControlReached: false,
+        individualLimit: null,
+      },
+    });
+    expect(withCredits.hasCredits).toBe(true);
+    expect(
+      exhaustedUsageWindow(providerWithLimits(withCredits), Date.parse(checkedAt), "gpt-6-luna"),
+    ).toBeUndefined();
+
+    const zeroBalance = codexRateLimitsToLimits({
+      checkedAt,
+      snapshot: {
+        limitId: "codex",
+        planType: "prolite",
+        primary: { usedPercent: 100, resetsAt: 1_796_889_062, windowDurationMins: 10080 },
+        credits: { hasCredits: true, unlimited: false, balance: "0" },
+        spendControlReached: false,
+      },
+    });
+    expect(zeroBalance.hasCredits).toBeUndefined();
+    expect(
+      exhaustedUsageWindow(providerWithLimits(zeroBalance), Date.parse(checkedAt), "gpt-6-luna")
+        ?.id,
+    ).toBe("primary");
+
+    const spendControlHit = codexRateLimitsToLimits({
+      checkedAt,
+      snapshot: {
+        limitId: "codex",
+        planType: "prolite",
+        primary: { usedPercent: 100, resetsAt: 1_796_889_062, windowDurationMins: 10080 },
+        credits: { hasCredits: true, unlimited: true, balance: "100" },
+        spendControlReached: true,
+      },
+    });
+    expect(spendControlHit.hasCredits).toBeUndefined();
+    expect(
+      exhaustedUsageWindow(providerWithLimits(spendControlHit), Date.parse(checkedAt), "gpt-6-luna")
+        ?.id,
+    ).toBe("primary");
+
+    const creditCapHit = codexRateLimitsToLimits({
+      checkedAt,
+      snapshot: {
+        limitId: "codex",
+        planType: "team",
+        primary: { usedPercent: 100, resetsAt: 1_796_889_062, windowDurationMins: 10080 },
+        credits: { hasCredits: true, unlimited: false, balance: "500" },
+        individualLimit: { remainingPercent: 0, resetsAt: 1_796_889_062 },
+      },
+    });
+    expect(
+      exhaustedUsageWindow(providerWithLimits(creditCapHit), Date.parse(checkedAt), "gpt-6-luna")
+        ?.id,
+    ).toBe("individual");
+  });
+
   it("maps primary and secondary onto the session and weekly windows", () => {
     expect(
       codexRateLimitsToLimits({

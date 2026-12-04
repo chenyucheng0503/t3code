@@ -104,6 +104,29 @@ describe("applyUsageLimitsUpdate", () => {
       zeroSpendCap: true,
     });
   });
+
+  it("updates and preserves spendable credits flags across streamed updates", () => {
+    const withCredits = applyUsageLimitsUpdate({
+      previous: published,
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      update: { windows: [], hasCredits: true },
+    });
+    expect(withCredits).toEqual({
+      ...published,
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      hasCredits: true,
+    });
+
+    const cleared = applyUsageLimitsUpdate({
+      previous: withCredits,
+      checkedAt: "2026-09-03T12:00:10.000Z",
+      update: { windows: [], hasCredits: false },
+    });
+    expect(cleared).toEqual({
+      ...published,
+      checkedAt: "2026-09-03T12:00:10.000Z",
+    });
+  });
 });
 
 describe("resolveUsageLimitsAfterProbe", () => {

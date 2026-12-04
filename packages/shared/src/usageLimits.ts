@@ -49,11 +49,18 @@ export function exhaustedUsageWindow(
       return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;
     }
     case "codex": {
-      // Seat-based plans spend credits only past their plan windows, so the credit cap blocks only plans without them.
+      // Seat-based plans spend credits only past their plan windows, so an exhausted plan window
+      // does not block requests while spendable credits remain and the credit cap is not hit.
       const hasPlanWindows = windows.some(
         (window) => window.id === "primary" || window.id === "secondary",
       );
-      return exhausted.find((window) => window.id !== "individual" || !hasPlanWindows);
+      const exhaustedPlanWindow = exhausted.find((window) => window.id !== "individual");
+      if (provider.usageLimits?.hasCredits === true) {
+        return !hasPlanWindows || exhaustedPlanWindow
+          ? exhausted.find((window) => window.id === "individual")
+          : undefined;
+      }
+      return exhaustedPlanWindow ?? (!hasPlanWindows ? exhausted[0] : undefined);
     }
     case "opencode":
       return exhausted.find(

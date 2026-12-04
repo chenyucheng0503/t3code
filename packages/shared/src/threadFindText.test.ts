@@ -96,6 +96,12 @@ it("excludes repeated legacy attachments containing literal context tags", () =>
 const assistantSegments = (text: string, cwd?: string) =>
   searchableMessageSegments({ role: "assistant", text, streaming: false }, cwd);
 
+it("indexes assistant ranges literally and drops double-tilde markup", () => {
+  expect(assistantSegments("5~9 轮，**15k~30k Token**，~~old~~")).toEqual([
+    "5~9 轮，15k~30k Token，old",
+  ]);
+});
+
 it("searches displayed prose and file-chip labels without hidden paths", () => {
   expect(
     assistantSegments("[important description](/tmp/actual.ts). `/tmp/inline-example.ts:42`"),

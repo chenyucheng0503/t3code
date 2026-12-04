@@ -175,8 +175,12 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<pre><code class="language-ts" data-code-meta="title=&#x22;a.ts&#x22;">const a = 1;\n</code></pre>',
   ],
   [
-    "Cost ~5 and ~~gone~~ in an answer.",
-    '<p dir="ltr">Cost ~5 and <del>gone</del> in an answer.</p>',
+    "Install ~/a and (~/b). ~one~ ~~gone~~ ~~删除。~~后续",
+    '<p dir="ltr">Install ~/a and (~/b). ~one~ <del>gone</del> <del>删除。</del>后续</p>',
+  ],
+  [
+    "如果前面聊了 5~9 轮 guideline（常见 15k~30k Token），乘以 6~10 次 ReAct 调工具，**单次会话就能直接省掉 80k~200k+ 输入 Token**",
+    '<p dir="ltr">如果前面聊了 5~9 轮 guideline（常见 15k~30k Token），乘以 6~10 次 ReAct 调工具，<strong>单次会话就能直接省掉 80k~200k+ 输入 Token</strong></p>',
   ],
   [
     "<details>\n<summary>More</summary>\n\nHidden **bold**\n\n</details>",
@@ -266,6 +270,11 @@ describe("wordsHast", () => {
     expect(wordsHtml(rawHtml, { breaks: true })).toBe(
       '<p align="center">\n  <img src="https://x.dev/a.png" width="400" data-standalone>\n</p>\n<ul dir="ltr">\n<li>\none\ntwo\n</li>\n</ul>',
     );
+  });
+
+  it("keeps single tildes in preview trees unless explicitly enabled", () => {
+    expect(toHtml(markdownTree("~one~ ~~two~~"))).toBe("<p>~one~ <del>two</del></p>");
+    expect(toHtml(markdownTree("~one~", { singleTilde: true }))).toBe("<p><del>one</del></p>");
   });
 
   it("keeps the composer's tildes and list numbers in user messages", () => {

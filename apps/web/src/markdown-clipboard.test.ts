@@ -30,8 +30,6 @@ const textOf = (node: ElementContent): string =>
       : "";
 const readBack = (markdown: string, options?: Parameters<typeof markdownTree>[1]) =>
   elementsOf(markdownTree(markdown, options))[0]!;
-// A user message's reading: a single `~` stays text.
-const readUserBack = (markdown: string) => readBack(markdown, { singleTilde: false });
 const inline = (node: ElementContent) =>
   node.type === "element" ? [node.tagName, textOf(node)] : [node.type, textOf(node)];
 
@@ -261,9 +259,17 @@ describe("serializeRenderedMarkdownFragment", () => {
     "a\n:---\nb\n---:",
   ])("copies prose that parses back unchanged: %s", (value) => {
     const container = new FakeElement("DIV").append(new FakeText(value));
-    const paragraph = readUserBack(serializeRenderedMarkdownFragment(asNode(container)));
+    const paragraph = readBack(serializeRenderedMarkdownFragment(asNode(container)));
     expect(paragraph.tagName).toBe("p");
     expect(paragraph.children.map(inline)).toEqual([["text", value]]);
+  });
+
+  it("escapes only double tildes when copying literal tilde spans", () => {
+    const value = "~single~ and ~~literal~~";
+    const container = new FakeElement("DIV").append(new FakeText(value));
+    const copied = serializeRenderedMarkdownFragment(asNode(container));
+    expect(copied).toBe(String.raw`~single~ and \~\~literal\~\~`);
+    expect(readBack(copied).children.map(inline)).toEqual([["text", value]]);
   });
 
   it.each(["Type &copy; for the sign", "Use &#35; or &amp; here"])(
@@ -324,7 +330,7 @@ describe("serializeRenderedMarkdownFragment", () => {
         ],
       ],
     ] as const) {
-      expect(readUserBack(copy(el("DIV", node))).children.map(inline)).toEqual(expected);
+      expect(readBack(copy(el("DIV", node))).children.map(inline)).toEqual(expected);
     }
 
     for (const [node, tag, children] of [
@@ -332,7 +338,7 @@ describe("serializeRenderedMarkdownFragment", () => {
       [el("BLOCKQUOTE", "- literal"), "blockquote", ["- literal"]],
       [el("BLOCKQUOTE", el("P", "# literal")), "blockquote", ["# literal"]],
     ] as const) {
-      const parsed = readUserBack(copy(el("DIV", node)));
+      const parsed = readBack(copy(el("DIV", node)));
       expect(parsed.tagName).toBe(tag);
       expect(elementsOf(parsed).map(textOf)).toEqual(children);
     }
@@ -374,7 +380,7 @@ describe("serializeRenderedMarkdownFragment", () => {
       new FakeText(edge),
       new FakeElement(tag).append(new FakeText(value)),
     );
-    const paragraph = readUserBack(serializeRenderedMarkdownFragment(asNode(container)));
+    const paragraph = readBack(serializeRenderedMarkdownFragment(asNode(container)));
     expect(paragraph.children.map(inline)).toEqual([
       ["text", edge],
       [tag.toLowerCase(), value],
@@ -445,7 +451,7 @@ describe("serializeRenderedMarkdownFragment", () => {
   ])("keeps the link label and destination: %s", (label, href) => {
     const anchor = new FakeElement("A", [], { href }).append(new FakeText(label));
     const container = new FakeElement("DIV").append(anchor);
-    const paragraph = readUserBack(serializeRenderedMarkdownFragment(asNode(container)));
+    const paragraph = readBack(serializeRenderedMarkdownFragment(asNode(container)));
     expect(
       paragraph.children.map((child) =>
         child.type === "element"

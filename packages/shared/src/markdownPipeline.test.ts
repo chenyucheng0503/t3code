@@ -1,7 +1,6 @@
 import { expect, it } from "vite-plus/test";
 import { type PluggableList, unified } from "unified";
 import rehypeRaw from "rehype-raw";
-import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import type { Link, Root, RootContent } from "mdast";
@@ -70,7 +69,7 @@ it.each([
     ["__https://x.com/dimasike__", `**${link("https://x.com/dimasike")}**`],
     ["~~https://example.com/name_~~", `~~${link("https://example.com/name_")}~~`],
     ["~~https://example.com/name~~", `~~${link("https://example.com/name")}~~`],
-    ["~https://example.com/name~", `~~${link("https://example.com/name")}~~`],
+    ["~https://example.com/name~", `~${link("https://example.com/name~")}`],
     ["*https://example.com/name~*", `*${link("https://example.com/name~")}*`],
     ["_https://example.com/name~_", `*${link("https://example.com/name~")}*`],
     ["[test](https://example.com/name~)", "[test](https://example.com/name~)"],
@@ -178,6 +177,20 @@ it.each([
       ],
     });
   }
+});
+
+it.each([
+  ["default", CHAT_MARKDOWN_REMARK_PLUGINS],
+  ["with breaks", CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS],
+] as const)("keeps single tildes literal alongside CJK strikethrough (%s)", (_, plugins) => {
+  const render = hastRenderer(plugins);
+  expect(
+    render("5~9 轮，15k~30k Token，~one~ ~~删除。~~后续").children?.[0]?.children,
+  ).toMatchObject([
+    { type: "text", value: "5~9 轮，15k~30k Token，~one~ " },
+    { tagName: "del", children: [{ value: "删除。" }] },
+    { type: "text", value: "后续" },
+  ]);
 });
 
 it("ends bare URLs at CJK and Arabic punctuation with source positions", () => {
@@ -803,10 +816,7 @@ const userMessage = hastRenderer([
   ...CHAT_USER_MARKDOWN_REMARK_PLUGINS,
 ]);
 // The user pipeline as it was before leading whitespace was kept.
-const commonMarkUserMessage = hastRenderer([
-  ...CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS,
-  [remarkGfm, { singleTilde: false }],
-]);
+const commonMarkUserMessage = hastRenderer(CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS);
 /** The tree with the restored indentation taken out, with the empty texts and positions it leaves. */
 const withoutRestoredWhitespace = ({
   position: _position,

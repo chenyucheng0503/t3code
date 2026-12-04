@@ -1,15 +1,16 @@
-import type {
-  CheckpointId,
-  MessageId,
-  NodeId,
-  OrchestrationV2Checkpoint,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2ContextHandoff,
-  OrchestrationV2StoredEvent,
-  OrchestrationV2Subagent,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2ThreadStreamItem,
-  OrchestrationV2TurnItem,
+import {
+  isContextHandoffDelivered,
+  type CheckpointId,
+  type MessageId,
+  type NodeId,
+  type OrchestrationV2Checkpoint,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ContextHandoff,
+  type OrchestrationV2StoredEvent,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadStreamItem,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import {
   dedupeSubagentBodies,
@@ -307,8 +308,12 @@ export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): Orchest
 export function projectContextHandoffForWire(
   handoff: OrchestrationV2ContextHandoff,
 ): OrchestrationV2ContextHandoff {
-  const { history: _history, delivery: _delivery, ...projected } = handoff;
-  return { ...projected, summaryText: "" };
+  const { history: _history, delivery: _delivery, delivered: _delivered, ...projected } = handoff;
+  return {
+    ...projected,
+    ...(isContextHandoffDelivered(handoff) ? { delivered: true } : {}),
+    summaryText: "",
+  };
 }
 
 export function projectThreadProjectionForWire(

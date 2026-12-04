@@ -901,7 +901,7 @@ export interface ProjectionStoreV2Shape {
     },
     ProjectionStoreV2Error
   >;
-  /** Context handoffs come without `history` and `delivery`; no window reader uses them. */
+  /** Context handoffs come without `history` and `delivery` (retaining `delivered`); no window reader uses them. */
   readonly getThreadSnapshotWindow: (
     threadId: ThreadId,
     options: {
@@ -4778,8 +4778,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE thread_id = ${threadId} ORDER BY rowid ASC
               `
               : sql<PayloadRow>`
-                -- Megabytes on a long thread, and projectContextHandoffForWire drops both.
-                SELECT json_remove(payload_json, '$.history', '$.delivery') AS payload_json
+                -- Megabytes on a long thread, and projectContextHandoffForWire drops both,
+                -- keeping only the boolean delivered flag needed on the wire.
+                SELECT
+                  CASE
+                    WHEN json_extract(payload_json, '$.delivery.status') IN ('injected', 'inline')
+                      OR (
+                        json_type(payload_json, '$.delivery') IS NULL
+                        AND json_type(payload_json, '$.delivered') = 'true'
+                      )
+                      THEN json_set(
+                        json_remove(payload_json, '$.history', '$.delivery'),
+                        '$.delivered',
+                        json('true')
+                      )
+                    ELSE json_remove(payload_json, '$.history', '$.delivery', '$.delivered')
+                  END AS payload_json
                 FROM orchestration_v2_projection_context_handoffs AS handoff
                 WHERE handoff.thread_id = ${threadId}
                   AND (

@@ -107,8 +107,24 @@ describe("handoff budget", () => {
     assert.equal(projected.summaryText, "");
     assert.isUndefined(projected.history);
     assert.isUndefined(projected.delivery);
+    assert.equal(projected.delivered, true);
+    assert.deepEqual(projectContextHandoffForWire(projected), projected);
     assert.equal(decodeHandoff(projected).id, handoff.id);
     assert.deepEqual(handoff.history?.messages, messages);
+
+    const pendingProjected = projectContextHandoffForWire({
+      ...handoff,
+      delivery: {
+        nativeThreadId: "native:target",
+        status: "pending",
+        itemIds: [messages[0]!.itemId],
+      },
+    });
+    assert.isUndefined(pendingProjected.delivery);
+    assert.isUndefined(pendingProjected.delivered);
+
+    const undeliveredProjected = projectContextHandoffForWire(handoff);
+    assert.isUndefined(undeliveredProjected.delivered);
   });
   it("carries command outcomes as attributed activity and excludes reasoning", () => {
     const base = {

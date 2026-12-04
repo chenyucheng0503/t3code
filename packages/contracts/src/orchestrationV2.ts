@@ -1426,6 +1426,8 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
       omittedItemIds: Schema.optional(Schema.Array(TurnItemId)),
     }),
   ),
+  /** True once `delivery` has settled (`injected`/`inline`); retained when wire snapshots omit `delivery`. */
+  delivered: Schema.optional(Schema.Boolean),
   detailInTurnItem: Schema.optional(Schema.Literal(true)),
   createdByProviderInstanceId: Schema.NullOr(ProviderInstanceId),
   createdAt: Schema.DateTimeUtc,
@@ -2489,6 +2491,14 @@ export const OrchestrationV2ThreadProjection = Schema.Struct({
 });
 export type OrchestrationV2ThreadProjection = typeof OrchestrationV2ThreadProjection.Type;
 
+export function isContextHandoffDelivered(
+  handoff: Pick<OrchestrationV2ContextHandoff, "delivery" | "delivered">,
+): boolean {
+  if (handoff.delivery !== undefined)
+    return handoff.delivery.status === "injected" || handoff.delivery.status === "inline";
+  return handoff.delivered === true;
+}
+
 export function sideChatPromotionBlocker(
   projection: Pick<
     OrchestrationV2ThreadProjection,
@@ -2521,7 +2531,7 @@ export function sideChatPromotionBlocker(
         handoff.strategy === "manual_context" &&
         handoff.transferId != null &&
         handoff.status !== "superseded" &&
-        (handoff.delivery === undefined || handoff.delivery.status === "pending"),
+        !isContextHandoffDelivered(handoff),
     )
   )
     return "handoff";

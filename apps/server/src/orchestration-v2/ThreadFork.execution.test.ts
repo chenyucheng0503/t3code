@@ -16,6 +16,7 @@ import {
   RunAttemptId,
   RunId,
   ScheduledTaskId,
+  sideChatPromotionBlocker,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -30,6 +31,7 @@ import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
 import { shellStreamItemFromThreadShell } from "./ShellStream.ts";
 import { applyToProjection } from "./ProjectionStore.ts";
+import { projectDomainEventForWire, projectThreadProjectionForWire } from "./WireProjection.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -973,41 +975,62 @@ it.effect.each([false, true])(
         String((yield* promote(child, "handoff").pipe(Effect.flip)).cause),
         "context to be delivered",
       );
-      yield* sink.write({
-        events: [
-          {
-            id: EventId.make("delivery"),
-            type: "context-handoff.updated",
-            threadId: child,
-            occurredAt: now,
-            payload: {
-              ...handoff,
-              delivery: {
-                status: "inline",
-                nativeThreadId: "native",
-                itemIds: [],
-                omittedItemIds: [],
-              },
-            },
+      const undeliveredWindow = yield* orchestrator.getThreadSnapshotWindow(child, {
+        rowLimit: 20,
+      });
+      assert.equal(
+        sideChatPromotionBlocker(
+          projectThreadProjectionForWire(undeliveredWindow.projection),
+          child,
+        ),
+        "handoff",
+      );
+      const deliveryEvent = {
+        id: EventId.make("delivery"),
+        type: "context-handoff.updated" as const,
+        threadId: child,
+        occurredAt: now,
+        payload: {
+          ...handoff,
+          delivery: {
+            status: "inline" as const,
+            nativeThreadId: "native",
+            itemIds: [],
+            omittedItemIds: [],
           },
-        ],
+        },
+      };
+      yield* sink.write({
+        events: [deliveryEvent],
       });
       assert.include(
         String((yield* promote(child, "transfer").pipe(Effect.flip)).cause),
         "context to be delivered",
       );
+      const consumeEvent = {
+        id: EventId.make("consume"),
+        type: "context-transfer.updated" as const,
+        threadId: child,
+        occurredAt: now,
+        payload: { ...started.contextTransfers[0]!, status: "consumed" as const },
+      };
       yield* sink.write({
-        events: [
-          {
-            id: EventId.make("consume"),
-            type: "context-transfer.updated",
-            threadId: child,
-            occurredAt: now,
-            payload: { ...started.contextTransfers[0]!, status: "consumed" },
-          },
-        ],
+        events: [consumeEvent],
       });
       const before = yield* orchestrator.getThreadProjection(child);
+      const readyWindow = yield* orchestrator.getThreadSnapshotWindow(child, { rowLimit: 20 });
+      assert.isNull(sideChatPromotionBlocker(projectThreadProjectionForWire(before), child));
+      assert.isNull(
+        sideChatPromotionBlocker(projectThreadProjectionForWire(readyWindow.projection), child),
+      );
+      const streamedWireProjection = applyToProjection(
+        applyToProjection(
+          projectThreadProjectionForWire(undeliveredWindow.projection),
+          projectDomainEventForWire(deliveryEvent),
+        ),
+        projectDomainEventForWire(consumeEvent),
+      );
+      assert.isNull(sideChatPromotionBlocker(streamedWireProjection, child));
       const page = () => orchestrator.getTimelinePage(child, { view: "messages", limit: 10 });
       const beforePage = yield* page();
       const remove = orchestrator.dispatch({

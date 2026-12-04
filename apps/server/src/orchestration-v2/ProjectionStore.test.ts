@@ -3856,7 +3856,11 @@ it.effect("SQL snapshot windows leave handoff bodies in SQLite without changing 
     });
     const providerThreadId = ProviderThreadId.make("provider-thread:handoff-window");
     const earlierItemId = TurnItemId.make("item:handoff-window:earlier");
-    const handoff = (id: string, status: "ready" | "superseded") => ({
+    const handoff = (
+      id: string,
+      status: "ready" | "superseded",
+      deliveryStatus: "injected" | "inline" | "pending" | null = "injected",
+    ) => ({
       id: ContextHandoffId.make(`handoff:handoff-window:${id}`),
       transferId: null,
       threadId,
@@ -3884,16 +3888,26 @@ it.effect("SQL snapshot windows leave handoff bodies in SQLite without changing 
         coverage: "full",
         omittedItems: 0,
       },
-      delivery: { nativeThreadId: "native", status: "injected" as const, itemIds: [earlierItemId] },
+      ...(deliveryStatus === null
+        ? {}
+        : {
+            delivery: {
+              nativeThreadId: "native",
+              status: deliveryStatus,
+              itemIds: [earlierItemId],
+            },
+          }),
       createdByProviderInstanceId: providerInstanceId,
       createdAt: now,
       updatedAt: now,
     });
-    // The window keeps a ready handoff and one its rows show; the third is outside it.
+    // The window keeps ready handoffs and one its rows show; the last is outside it.
     const handoffs = [
-      handoff("ready", "ready"),
-      handoff("shown", "superseded"),
-      handoff("old", "superseded"),
+      handoff("ready", "ready", "inline"),
+      handoff("pending-delivery", "ready", "pending"),
+      handoff("undelivered", "ready", null),
+      handoff("shown", "superseded", "injected"),
+      handoff("old", "superseded", "injected"),
     ];
     for (const payload of handoffs) {
       yield* store.apply({
@@ -3925,7 +3939,7 @@ it.effect("SQL snapshot windows leave handoff bodies in SQLite without changing 
         completedAt: now,
         updatedAt: now,
         type: "handoff",
-        contextHandoffId: handoffs[1]!.id,
+        contextHandoffId: handoffs[3]!.id,
         fromProviderThreadIds: [providerThreadId],
         toProviderThreadId: providerThreadId,
         fromProviderInstanceIds: [providerInstanceId],
@@ -3938,7 +3952,11 @@ it.effect("SQL snapshot windows leave handoff bodies in SQLite without changing 
     const windowHandoffs = window.projection.contextHandoffs;
     assert.deepEqual(
       windowHandoffs.map((row) => row.id),
-      [handoffs[0]!.id, handoffs[1]!.id],
+      handoffs.slice(0, 4).map((row) => row.id),
+    );
+    assert.deepEqual(
+      windowHandoffs.map((row) => row.delivered),
+      [true, undefined, undefined, true],
     );
     for (const row of windowHandoffs) {
       assert.isUndefined(row.history);
@@ -3950,7 +3968,7 @@ it.effect("SQL snapshot windows leave handoff bodies in SQLite without changing 
       buildBoundedThreadStreamSnapshot(window),
       buildBoundedThreadStreamSnapshot({
         ...window,
-        projection: { ...window.projection, contextHandoffs: handoffs.slice(0, 2) },
+        projection: { ...window.projection, contextHandoffs: handoffs.slice(0, 4) },
       }),
     );
   }).pipe(Effect.provide(layerTest)),

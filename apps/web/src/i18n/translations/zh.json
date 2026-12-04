@@ -8596,7 +8596,7 @@
   "5ee0a4ddf93a60c6": "保留",
   "5f99025eb98f010d": "压缩",
   "1a53816556d413dc": [["speed"], " t/s"],
-  "d046792f9e57d5e7": ["缓存 ", ["percent"], "%"],
+  "d046792f9e57d5e7": ["Cache ", ["percent"], "%"],
   "7fb5c8d70603289a": ["输出速度：", ["speed"], " token/秒"],
   "ba42e150ca376b07": [["seconds"], " 秒内输出 ", ["tokens"], " 个 token"],
   "f3ddcd6c868adb3f": ["最近一轮：", ["speed"], " token/秒"],

@@ -86,7 +86,57 @@ it("ranks thread mentions like the palette and leaves out subagent threads", () 
   expect(items.map((item) => item.thread.threadId)).toEqual(["word", "newer-mid-word"]);
 });
 
-it("offers the composer thread's own used side chats, but not other threads' side chats", () => {
+it.each(["", "  "])(
+  "fills bare @ (%j) with the five most recently used eligible threads",
+  (query) => {
+    const date = (day: number) => `2026-10-${day}T00:00:00.000Z`;
+    const storedOpen = { openedAt: Date.parse(date(25)), score: 1, picks: [] };
+    const tied = { latestUserMessageAt: date(20), updatedAt: date(21), createdAt: date(15) };
+    const input = {
+      shells: [
+        shell("active", "Active"),
+        shell("archived", "Archived", { archivedAt: date(26), opens: storedOpen }),
+        shell("opened", "Recently opened", { opens: storedOpen }),
+        shell("visited", "Visited in this window"),
+        shell("active-elsewhere", "Newest activity", { latestUserMessageAt: date(26) }),
+        shell("older-update", "Older update", { ...tied, updatedAt: date(20) }),
+        shell("older-creation", "Older creation", { ...tied, createdAt: date(14) }),
+        shell("b", "Second tied thread", tied),
+        shell("a", "First tied thread", tied),
+      ],
+      environmentId,
+      linkedEnvironments: new Map(),
+      excludeThreadId: ThreadId.make("active"),
+      query,
+      now: Date.parse(date(27)),
+    };
+    const ids = (items: ReturnType<typeof matchComposerThreadItems>) =>
+      items.map((item) => item.thread.threadId);
+    expect(matchComposerThreadItems({ ...input, query: '"' })).toEqual([]);
+    expect(ids(matchComposerThreadItems(input))).toEqual([
+      "active-elsewhere",
+      "opened",
+      "a",
+      "b",
+      "older-creation",
+    ]);
+    expect(
+      ids(
+        matchComposerThreadItems({
+          ...input,
+          recentVisitKeys: [
+            "env-composer:active",
+            "env-composer:archived",
+            "env-composer:visited",
+            "env-composer:opened",
+          ],
+        }),
+      ),
+    ).toEqual(["visited", "opened", "active-elsewhere", "a", "b"]);
+  },
+);
+
+it.each(["slow", ""])("offers only the composer thread's used side chats for %j", (query) => {
   const sideChatOf = (parent: string) => ({
     rootThreadId: ThreadId.make(parent),
     parentThreadId: ThreadId.make(parent),
@@ -106,7 +156,7 @@ it("offers the composer thread's own used side chats, but not other threads' sid
     environmentId,
     linkedEnvironments: new Map(),
     excludeThreadId: ThreadId.make("main"),
-    query: "slow",
+    query,
     now: Date.parse("2026-10-23T00:00:00.000Z"),
   });
   expect(items.map(({ thread, description }) => ({ id: thread.threadId, description }))).toEqual([
@@ -114,47 +164,56 @@ it("offers the composer thread's own used side chats, but not other threads' sid
   ]);
 });
 
-it("also offers threads on linked machines, naming the machine, but no other machine's", () => {
-  const vps = EnvironmentId.make("env-vps");
-  const items = matchComposerThreadItems({
-    shells: [
-      shell("here", "Deploy script"),
-      shell("there", "Deploy script", { environmentId: vps }),
-      shell("unlinked", "Deploy notes", { environmentId: EnvironmentId.make("env-unlinked") }),
-    ],
-    environmentId,
-    linkedEnvironments: new Map([[vps, "Hetzner VPS"]]),
-    excludeThreadId: null,
-    query: "deploy",
-    now: Date.parse("2026-10-23T00:00:00.000Z"),
-  });
-  expect(items.map(({ thread, label, description }) => ({ thread, label, description }))).toEqual([
-    { thread: { environmentId, threadId: "here" }, label: "Deploy script", description: "Thread" },
-    {
-      thread: { environmentId: vps, threadId: "there" },
-      label: "Deploy script",
-      description: "Thread on Hetzner VPS",
-    },
-  ]);
+it.each(["deploy", "  "])(
+  "offers threads on linked machines for %j, naming the machine",
+  (query) => {
+    const vps = EnvironmentId.make("env-vps");
+    const items = matchComposerThreadItems({
+      shells: [
+        shell("here", "Deploy script"),
+        shell("there", "Deploy script", { environmentId: vps }),
+        shell("unlinked", "Deploy notes", { environmentId: EnvironmentId.make("env-unlinked") }),
+      ],
+      environmentId,
+      linkedEnvironments: new Map([[vps, "Hetzner VPS"]]),
+      excludeThreadId: null,
+      query,
+      now: Date.parse("2026-10-23T00:00:00.000Z"),
+    });
+    expect(items.map(({ thread, label, description }) => ({ thread, label, description }))).toEqual(
+      [
+        {
+          thread: { environmentId, threadId: "here" },
+          label: "Deploy script",
+          description: "Thread",
+        },
+        {
+          thread: { environmentId: vps, threadId: "there" },
+          label: "Deploy script",
+          description: "Thread on Hetzner VPS",
+        },
+      ],
+    );
 
-  const sameIdItems = matchComposerThreadItems({
-    shells: [
-      shell("same", "Deploy script"),
-      shell("same", "Deploy script", { environmentId: vps }),
-    ],
-    environmentId,
-    linkedEnvironments: new Map([[vps, "Hetzner VPS"]]),
-    excludeThreadId: ThreadId.make("same"),
-    query: "deploy",
-    now: Date.parse("2026-10-23T00:00:00.000Z"),
-  });
-  expect(sameIdItems.map(({ thread, description }) => ({ thread, description }))).toEqual([
-    {
-      thread: { environmentId: vps, threadId: "same" },
-      description: "Thread on Hetzner VPS",
-    },
-  ]);
-});
+    const sameIdItems = matchComposerThreadItems({
+      shells: [
+        shell("same", "Deploy script"),
+        shell("same", "Deploy script", { environmentId: vps }),
+      ],
+      environmentId,
+      linkedEnvironments: new Map([[vps, "Hetzner VPS"]]),
+      excludeThreadId: ThreadId.make("same"),
+      query,
+      now: Date.parse("2026-10-23T00:00:00.000Z"),
+    });
+    expect(sameIdItems.map(({ thread, description }) => ({ thread, description }))).toEqual([
+      {
+        thread: { environmentId: vps, threadId: "same" },
+        description: "Thread on Hetzner VPS",
+      },
+    ]);
+  },
+);
 
 describe("matchComposerEnvironmentItems", () => {
   const environments = [

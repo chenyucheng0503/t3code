@@ -49,6 +49,7 @@ import {
   matchesPullRequestQuery,
   rankPullRequestMatches,
 } from "../pullRequest/pullRequestList.logic";
+import { useThreadVisits } from "../recentThreads/recentThreadVisitsStore";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
 import { matchComposerModelItems } from "./composerModelMentions";
 import type { ModelEsque } from "./providerIconUtils";
@@ -126,6 +127,8 @@ export function useComposerMenuItems({
   const settledPullRequestTextQuery =
     pullRequestTextQuery === debouncedPullRequestTextQuery ? pullRequestTextQuery : null;
   const isPathTrigger = composerTriggerKind === "path";
+  const isBarePathTrigger = isPathTrigger && pathTriggerQuery.trim() === "";
+  const recentVisitKeys = useThreadVisits((visits) => (isBarePathTrigger ? visits : undefined));
   const environmentThreadShells = useVisibleThreadShells(isPathTrigger);
   const projects = useProjects();
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
@@ -221,6 +224,7 @@ export function useComposerMenuItems({
             linkedEnvironments,
             excludeThreadId: activeThreadId,
             query: composerTrigger.query,
+            recentVisitKeys,
             now,
           },
           messages,
@@ -460,5 +464,5 @@ export function useComposerMenuItems({
       : gt`No matching command.`;
   })();
 
-  return { items, isLoading, emptyState };
+  return { items, isLoading, emptyState, isBarePathTrigger };
 }

@@ -1,12 +1,18 @@
+import { create } from "zustand";
+
 /** This window's thread visits, most recent first. Lives in memory only. */
-let visits: readonly string[] = [];
+export const useThreadVisits = create<readonly string[]>(() => []);
 
 export function readThreadVisits(): readonly string[] {
-  return visits;
+  return useThreadVisits.getState();
 }
 
 export function recordThreadVisit(threadKey: string): void {
-  visits = [threadKey, ...visits.filter((key) => key !== threadKey)];
+  useThreadVisits.setState(
+    (visits) =>
+      visits[0] === threadKey ? visits : [threadKey, ...visits.filter((key) => key !== threadKey)],
+    true,
+  );
 }
 
 let switcherOpen = false;

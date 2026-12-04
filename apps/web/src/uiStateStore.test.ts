@@ -80,6 +80,16 @@ describe("uiStateStore pure functions", () => {
     expect(setProjectExpanded(next, keys, false)).toBe(next);
   });
 
+  it.each([
+    { dragged: ["a"], target: ["b", "c"], expected: ["b", "c", "a", "d", "e"] },
+    { dragged: ["d", "e"], target: ["b", "c"], expected: ["a", "d", "e", "b", "c"] },
+    { dragged: ["a", "b"], target: ["d", "e"], expected: ["c", "d", "e", "a", "b"] },
+  ])("moves $dragged past the entire target $target", ({ dragged, target, expected }) => {
+    expect(
+      reorderProjects(makeUiState(), ["a", "b", "c", "d", "e"], dragged, target).projectOrder,
+    ).toEqual(expected);
+  });
+
   it("moves grouped project members together", () => {
     const keyALocal = "env-local:proj-a";
     const keyARemote = "env-remote:proj-a";

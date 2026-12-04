@@ -592,13 +592,16 @@ describe("project pins and archives", () => {
   });
 
   it("offers pinned projects first and leaves archived ones out", () => {
-    const pickable = pickableProjectGroups([
+    const groups = [
       { key: "a", pinned: false, archived: false },
       { key: "b", pinned: true, archived: true },
       { key: "c", pinned: true, archived: false },
       { key: "d", pinned: false, archived: true },
-    ]);
-    expect(pickable.map((entry) => entry.key)).toEqual(["c", "a"]);
+    ];
+    expect(
+      pickableProjectGroups(groups, { respectPinned: false }).map((entry) => entry.key),
+    ).toEqual(["a", "c"]);
+    expect(pickableProjectGroups(groups).map((entry) => entry.key)).toEqual(["c", "a"]);
   });
 });
 

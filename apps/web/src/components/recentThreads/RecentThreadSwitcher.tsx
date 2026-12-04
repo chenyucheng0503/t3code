@@ -48,7 +48,11 @@ import {
   type SwitcherResult,
   type SwitcherState,
 } from "./recentThreadSwitcher.logic";
-import { recentThreadList } from "./recentThreadVisits.logic";
+import { resolveThreadOpenRoute } from "../../lib/sideChatPane";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
+import { useUiStateStore } from "../../uiStateStore";
+import { recentSideChats } from "./recentSideChats.logic";
+import { mergeRecentSideChats, recentThreadList } from "./recentThreadVisits.logic";
 import {
   readThreadVisits,
   recordThreadVisit,
@@ -69,6 +73,15 @@ const threadKeyOf = (thread: Pick<EnvironmentThreadShell, "environmentId" | "id"
   scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
 
 const listedThreads = () => appAtomRegistry.get(environmentThreadShells.navigationThreadShellsAtom);
+
+const visibleThreads = () => appAtomRegistry.get(environmentThreadShells.visibleThreadShellsAtom);
+const eligibleSideChats = (threads: readonly EnvironmentThreadShell[]) =>
+  recentSideChats(
+    threads,
+    appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+    appAtomRegistry.get(environmentThreadShells.delegatedUnderParentAtom),
+    useUiStateStore.getState().threadLastVisitedAtById,
+  );
 
 // Closed popups can stay mounted, so only open ones count.
 const MODAL_SELECTOR = ["dialog-popup", "alert-dialog-popup", "sheet-popup"]
@@ -97,7 +110,18 @@ function createRecentThreadSwitcher(
   const navigateTo = (threadKey: string) => {
     const ref = parseScopedThreadKey(threadKey);
     if (ref === null) return;
-    void router.navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
+    const threads = visibleThreads();
+    const thread = threads.find((candidate) => threadKeyOf(candidate) === threadKey);
+    if (!thread) return;
+    const eligible = thread.lineage.sideChat
+      ? eligibleSideChats(threads).has(thread)
+      : listedThreads().some((candidate) => threadKeyOf(candidate) === threadKey);
+    if (!eligible) return;
+    const route = resolveThreadOpenRoute(ref, thread);
+    void router.navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(route),
+    });
   };
 
   const apply = (result: SwitcherResult) => {
@@ -112,7 +136,7 @@ function createRecentThreadSwitcher(
     }
     // A thread archived or deleted while the list was open is not opened.
     const switchTo = result.switchTo;
-    if (switchTo !== null && listedThreads().some((thread) => threadKeyOf(thread) === switchTo)) {
+    if (switchTo !== null) {
       navigateTo(switchTo);
     }
   };
@@ -127,13 +151,39 @@ function createRecentThreadSwitcher(
       // Not `threadSearchSubject`: its cache holds one subject per shell, the palette's.
       recentUse: threadRecentUse(threadSearchRecency(thread)),
     }));
-    const visibleKeys = new Set(fill.map((candidate) => candidate.key));
-    const { keys, ownCount } = recentThreadList(readThreadVisits(), visibleKeys, fill);
+    const listedRecency = new Map(fill.map(({ key, recentUse }) => [key, recentUse]));
+    const visibleKeys = new Set(listedRecency.keys());
+    const base = recentThreadList(readThreadVisits(), visibleKeys, fill);
     // The first row is covered unless the window is on its thread. The latest location already
     // names a switch that has not resolved yet, so a quick second tap sees where the first went.
-    const firstRef = keys[0] === undefined ? null : parseScopedThreadKey(keys[0]);
+    const firstRef = base.keys[0] === undefined ? null : parseScopedThreadKey(base.keys[0]);
     const covered =
       firstRef === null || !isThreadRoutePathname(router.latestLocation.pathname, firstRef);
+    const chats = eligibleSideChats(visibleThreads());
+    if (chats.size === 0)
+      return { keys: base.keys, options: { backwards, covered, ownCount: base.ownCount } };
+    const panels = useRightPanelStore.getState().byThreadKey;
+    const activePanel = selectActiveRightPanelSurface(panels, covered ? null : firstRef);
+    const activeKey =
+      firstRef && activePanel?.kind === "thread"
+        ? scopedThreadKey(scopeThreadRef(firstRef.environmentId, activePanel.threadId))
+        : null;
+    const openTabs = new Set<string>();
+    for (const [hostKey, panel] of Object.entries(panels)) {
+      const host = parseScopedThreadKey(hostKey);
+      if (!host) continue;
+      for (const tab of panel.surfaces) {
+        if (tab.kind === "thread")
+          openTabs.add(scopedThreadKey(scopeThreadRef(host.environmentId, tab.threadId)));
+      }
+    }
+    const sides = Array.from(chats, ([thread, chat]) => ({
+      ...chat,
+      key: threadKeyOf(thread),
+      recentUse: threadRecentUse(threadSearchRecency(thread)),
+      tabOpen: openTabs.has(threadKeyOf(thread)),
+    }));
+    const { keys, ownCount } = mergeRecentSideChats(base, listedRecency, sides, covered, activeKey);
     return { keys, options: { backwards, covered, ownCount } };
   };
 
@@ -276,6 +326,12 @@ function RecentThreadList(props: {
                   key={key}
                   thread={thread}
                   project={projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null}
+                  parentThreadTitle={
+                    thread.lineage.sideChat
+                      ? (threadByKey.get(`${thread.environmentId}:${thread.lineage.parentThreadId}`)
+                          ?.title ?? null)
+                      : null
+                  }
                   now={now}
                   current={index === 0 && !open.covered}
                   index={index}
@@ -312,6 +368,7 @@ function RecentThreadList(props: {
 function RecentThreadRow(props: {
   readonly thread: EnvironmentThreadShell;
   readonly project: EnvironmentProject | null;
+  readonly parentThreadTitle: string | null;
   readonly now: string;
   readonly current: boolean;
   readonly index: number;
@@ -325,6 +382,8 @@ function RecentThreadRow(props: {
   const details = useRecentThreadRowDetails(thread, props.now);
   const spoken = [
     thread.title,
+    thread.lineage.sideChat ? gt`Side chat` : null,
+    props.parentThreadTitle,
     project?.title,
     details.environmentLabel,
     details.topStatus?.label,
@@ -357,6 +416,7 @@ function RecentThreadRow(props: {
         thread={thread}
         title={thread.title}
         project={project}
+        parentThreadTitle={props.parentThreadTitle}
         active={selected}
         current={props.current}
         details={details}

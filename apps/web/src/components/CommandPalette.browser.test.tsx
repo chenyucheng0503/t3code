@@ -1,12 +1,6 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import {
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -16,6 +10,7 @@ import { openCommandPalette } from "../commandPaletteBus";
 import { dispatchCommandPalette, useCommandPaletteStore } from "../commandPaletteStore";
 import { LAST_USED_PROJECT_STORAGE_KEY } from "../hooks/useHandleNewThread";
 import { removeLocalStorageItem } from "../hooks/useLocalStorage";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import { useThreadSearch } from "../state/queries";
 import { makeThreadFixture } from "../test-fixtures";
 import type { Project, Thread } from "../types";
@@ -62,6 +57,7 @@ vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   useProjects: () => entities.projects,
   useVisibleThreadShells: () => entities.threads,
+  useThreadShells: () => entities.threads,
   useDelegatedUnderParent: () => entities.delegatedUnderParent,
 }));
 
@@ -156,18 +152,64 @@ describe("CommandPalette open intents", () => {
       latestUserMessageAt: "2026-03-03T10:00:00.000Z",
       runtime: null,
     });
+    const parent = makeThreadFixture({
+      id: ThreadId.make("parent-palette"),
+      environmentId: project.environmentId,
+      title: "Release plan",
+    });
+    const lineage = {
+      parentThreadId: parent.id,
+      rootThreadId: parent.id,
+      relationshipToParent: "fork" as const,
+      sideChat: true,
+    };
+    const neverVisited = {
+      ...doneThread,
+      lineage,
+      id: ThreadId.make("never-visited"),
+      title: "Verify build",
+      lastVisitedAt: null,
+    };
+    const read = {
+      ...neverVisited,
+      id: ThreadId.make("read"),
+      title: "Check format",
+      lastVisitedAt: doneThread.updatedAt,
+    };
+    const empty = makeThreadFixture({
+      lineage,
+      environmentId: project.environmentId,
+      title: "Unused chat",
+    });
+    const agent = {
+      ...doneThread,
+      id: ThreadId.make("agent"),
+      title: "Background agent",
+      lineage: { ...lineage, relationshipToParent: "subagent" as const, sideChat: false },
+    };
     setup({
       projects: [project],
-      threads: [workingThread, doneThread, rtlThread],
+      activeThread: parent,
+      threads: [
+        parent,
+        { ...workingThread, lineage },
+        { ...doneThread, lineage },
+        rtlThread,
+        neverVisited,
+        read,
+        empty,
+        agent,
+      ],
       environmentIdentities: [{ environmentId: project.environmentId, label: "Local" }],
     });
-    await using _screen = await render(
+    await using screen = await render(
       <>
         <CommandPalette>{null}</CommandPalette>
         <span data-testid="probe-primary" className="text-primary" />
         <span data-testid="probe-muted" className="text-muted-foreground" />
         <span data-testid="probe-icon-muted" className="text-icon-muted" />
       </>,
+      { router: "/local/parent-palette" },
     );
 
     openCommandPalette({});
@@ -180,6 +222,17 @@ describe("CommandPalette open intents", () => {
     await expect.element(workingRow.getByText("Local", { exact: true })).toBeVisible();
     await expect.element(doneRow.getByText("Done", { exact: true })).toBeVisible();
     await expect.element(rtlRow.getByRole("time")).toBeVisible();
+    await expect.element(workingRow.getByText("btw", { exact: true })).toBeVisible();
+    await expect.element(workingRow.getByText(parent.title, { exact: true })).toBeVisible();
+    await expect
+      .element(page.getByRole("option", { name: /Verify build/ }).getByText("Done"))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("option", { name: /Check format/ }).getByRole("time"))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("option", { name: /Unused chat|Background agent/ }))
+      .not.toBeInTheDocument();
 
     const primaryColor = getComputedStyle(page.getByTestId("probe-primary").element()).color;
     const mutedColor = getComputedStyle(page.getByTestId("probe-muted").element()).color;
@@ -198,8 +251,21 @@ describe("CommandPalette open intents", () => {
     expect(getComputedStyle(machineSvg!).color).not.toBe(primaryColor);
 
     const rtlRowRect = rtlRow.element().getBoundingClientRect();
-    const rtlTitleRect = rtlRow.getByText("مرحبا", { exact: true }).element().getBoundingClientRect();
+    const rtlTitleRect = rtlRow
+      .getByText("مرحبا", { exact: true })
+      .element()
+      .getBoundingClientRect();
     expect(rtlTitleRect.left - rtlRowRect.left).toBeLessThan(80);
+    await workingRow.click();
+    await vi.waitFor(() =>
+      expect(screen.router?.state.location.pathname).toBe("/local/parent-palette"),
+    );
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, {
+        environmentId: parent.environmentId,
+        threadId: parent.id,
+      }),
+    ).toMatchObject({ kind: "thread", threadId: workingThread.id });
   });
 
   it("keeps the search hint while a local visit clears the current thread's Woke status", async () => {

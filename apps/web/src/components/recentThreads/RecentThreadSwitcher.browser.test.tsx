@@ -2,6 +2,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ThreadId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import * as DateTime from "effect/DateTime";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -11,6 +12,7 @@ import { AppRoot } from "~/AppRoot";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
@@ -111,6 +113,74 @@ it("taps back to the previous thread without drawing the list", async () => {
 
   await vi.waitFor(() => expect(router.history.location.pathname).toBe(pathOf(threadB)));
   expect(document.querySelector('[role="listbox"]')).toBeNull();
+});
+
+it("opens a background side chat with a tap, then taps back to the previous main thread", async () => {
+  const running = threadWithHistory("side-running", 1);
+  const chat = {
+    ...running,
+    sideChatOf: threadB.id,
+    runs: running.runs.map((run) => ({ ...run, status: "running" as const, completedAt: null })),
+  };
+  using _environment = installFakeEnvironment([threadA, threadB, threadC, chat]);
+  const { router, app } = await renderAfterVisitingThreeThreads();
+  await using _app = app;
+
+  await userEvent.keyboard("{Control>}{Tab}{/Control}");
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe(pathOf(threadB)));
+  expect(
+    selectActiveRightPanelSurface(
+      useRightPanelStore.getState().byThreadKey,
+      scopeThreadRef(ENVIRONMENT_ID, threadB.id),
+    ),
+  ).toMatchObject({ kind: "thread", threadId: chat.id });
+  await userEvent.keyboard("{Control>}{Tab}");
+  const options = recentThreads().getByRole("option");
+  await expect.element(options.nth(1)).toHaveAccessibleName(/Thread thread-c/);
+  await expect.element(options.nth(1)).toHaveAttribute("aria-selected", "true");
+  await expect.element(options.nth(2)).toHaveAccessibleName(/Side chat, Thread thread-b/);
+  await expect.element(options.nth(2).getByText("btw")).toBeVisible();
+  await expect.element(options.nth(2).getByText(/^Working/)).toBeVisible();
+  await userEvent.keyboard("{/Control}");
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe(pathOf(threadC)));
+});
+
+it("shows unread and read completions while leaving unused chats and subagents out", async () => {
+  const side = (id: string, turns = 1) => ({
+    ...threadWithHistory(id, turns),
+    sideChatOf: threadA.id,
+  });
+  using _environment = installFakeEnvironment([
+    threadA,
+    threadB,
+    threadC,
+    { ...side("unread"), lastVisitedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z") },
+    { ...side("never-visited"), lastVisitedAt: null },
+    side("read-chat"),
+    side("unused", 0),
+    { ...threadWithHistory("ordinary-agent", 1), providerSubagentOf: threadA.id },
+  ]);
+  const { app } = await renderAfterVisitingThreeThreads();
+  await using _app = app;
+  await userEvent.keyboard("{Control>}{Tab}");
+  const list = recentThreads();
+  await expect
+    .element(list.getByRole("option").nth(1))
+    .toHaveAccessibleName(/(?:unread|never-visited).*Done/);
+  for (const id of ["unread", "never-visited"]) {
+    await expect
+      .element(list.getByRole("option", { name: new RegExp(id) }).getByText("Done"))
+      .toBeVisible();
+  }
+  await expect
+    .element(
+      list.getByRole("option", { name: /read-chat/ }).getByRole("time", { includeHidden: true }),
+    )
+    .toBeVisible();
+  await expect
+    .element(list.getByRole("option", { name: /unused|ordinary-agent/ }))
+    .not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}{/Control}");
 });
 
 it("shows the list on a held second Tab and opens the highlighted thread on release", async () => {

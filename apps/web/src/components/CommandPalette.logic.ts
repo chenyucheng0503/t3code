@@ -6,6 +6,7 @@ import {
   rankSearchGroups,
   scoreSearchTerms,
   scoreThreadSearch,
+  threadRecentUse,
   type SearchMatchHint,
   type SearchRange,
   type ThreadSearchSubject,
@@ -38,8 +39,9 @@ import { msg } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import type { ProjectFaviconProject } from "./ProjectFavicon";
 import { type Project, type SidebarThreadSummary, type Thread } from "../types";
+import { recentSideChats } from "./recentThreads/recentSideChats.logic";
 
-export const RECENT_THREAD_LIMIT = 20;
+const RECENT_THREAD_LIMIT = 20;
 const NO_THREAD_KEYS: ReadonlySet<string> = new Set();
 export const ITEM_ICON_CLASS = "size-4 text-icon-muted";
 export const ADDON_ICON_CLASS = "size-4";
@@ -55,7 +57,8 @@ export function buildLinkedThreadActionItems(
 ): CommandPaletteActionItem[] {
   return input.threads.map((thread) => {
     const value = `thread:${input.environmentId}:${thread.id}`;
-    const threadRow = input.listedItems?.get(value)?.threadRow;
+    const listed = input.listedItems?.get(value);
+    const threadRow = listed?.threadRow;
     return {
       kind: "action",
       value,
@@ -68,7 +71,10 @@ export function buildLinkedThreadActionItems(
           : resolve(msg("Archived thread")),
       searchTerms: [input.query, thread.title],
       icon: input.icon,
-      run: () => input.runThread({ environmentId: input.environmentId, id: thread.id }),
+      run:
+        listed && threadRow?.thread.lineage.sideChat
+          ? listed.run
+          : () => input.runThread({ environmentId: input.environmentId, id: thread.id }),
     };
   });
 }
@@ -235,6 +241,8 @@ export interface CommandPaletteItem {
     readonly thread: SidebarThreadSummary;
     readonly project: ProjectFaviconProject | null;
     readonly current: boolean;
+    readonly parentThreadTitle?: string | null;
+    readonly attentionActiveSideChat?: boolean;
     readonly openedAt: string;
   };
   /** Thread rows rank by this, with use history, instead of by `searchTerms`. */
@@ -451,6 +459,8 @@ export function buildProjectActionItems(input: {
 
 export function buildThreadActionItems(input: {
   threads: ReadonlyArray<SidebarThreadSummary>;
+  shells?: ReadonlyArray<SidebarThreadSummary>;
+  localVisits?: Readonly<Record<string, string>>;
   activeThread?: Pick<Thread, "environmentId" | "id">;
   projectByKey: ReadonlyMap<string, ProjectFaviconProject>;
   openedAt: string;
@@ -461,19 +471,27 @@ export function buildThreadActionItems(input: {
   delegatedUnderParent?: ReadonlySet<string>;
 }): CommandPaletteActionItem[] {
   const delegatedUnderParent = input.delegatedUnderParent ?? NO_THREAD_KEYS;
+  const sideChats = recentSideChats(
+    input.threads,
+    input.shells ?? input.threads,
+    delegatedUnderParent,
+    input.localVisits,
+  );
   // Callers order these: recents by last use, search results by rank.
   const visibleThreads = input.threads.filter(
     (thread) =>
-      thread.archivedAt === null &&
-      !isShownUnderParent(
-        { environmentId: thread.environmentId, threadId: thread.id },
-        thread.lineage,
-        delegatedUnderParent,
-      ),
+      sideChats.has(thread) ||
+      (thread.archivedAt === null &&
+        !isShownUnderParent(
+          { environmentId: thread.environmentId, threadId: thread.id },
+          thread.lineage,
+          delegatedUnderParent,
+        )),
   );
 
   return visibleThreads.map((thread) => {
     const project = input.projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null;
+    const sideChat = sideChats.get(thread);
     const current =
       thread.id === input.activeThread?.id &&
       thread.environmentId === input.activeThread.environmentId;
@@ -481,8 +499,19 @@ export function buildThreadActionItems(input: {
       kind: "action",
       value: `thread:${thread.environmentId}:${thread.id}`,
       threadRef: { environmentId: thread.environmentId, threadId: thread.id },
-      threadRow: { thread, project, current, openedAt: input.openedAt },
-      searchTerms: [thread.title],
+      threadRow: {
+        thread,
+        project,
+        current,
+        openedAt: input.openedAt,
+        ...(sideChat && {
+          parentThreadTitle: sideChat.parentThreadTitle,
+          attentionActiveSideChat: sideChat.attentionActive,
+        }),
+      },
+      searchTerms: sideChat
+        ? [thread.title, "btw", sideChat.parentThreadTitle ?? ""]
+        : [thread.title],
       threadSearch: threadSearchSubject(thread, project?.title, input.environmentLabelOf?.(thread)),
       title: thread.title,
       icon: null,
@@ -490,6 +519,25 @@ export function buildThreadActionItems(input: {
       run: () => input.runThread(thread),
     };
   });
+}
+
+export function paletteRecentThreadItems(
+  items: readonly CommandPaletteActionItem[],
+  activeValue: string | null,
+) {
+  const recentUse = (item: CommandPaletteActionItem) =>
+    item.threadSearch ? threadRecentUse(item.threadSearch) : 0;
+  const byRecentUse = (a: CommandPaletteActionItem, b: CommandPaletteActionItem) =>
+    recentUse(b) - recentUse(a);
+  return items
+    .filter((item) => item.value !== activeValue)
+    .sort(
+      (a, b) =>
+        Number(Boolean(b.threadRow?.attentionActiveSideChat)) -
+          Number(Boolean(a.threadRow?.attentionActiveSideChat)) || byRecentUse(a, b),
+    )
+    .slice(0, RECENT_THREAD_LIMIT)
+    .sort(byRecentUse);
 }
 
 type PaletteItem = CommandPaletteActionItem | CommandPaletteSubmenuItem;
@@ -521,7 +569,11 @@ function scorePaletteItem(
   now: number,
   options: { readonly typos: boolean },
 ) {
-  if (item.threadSearch) return scoreThreadSearch(normalizedQuery, item.threadSearch, now, options);
+  if (item.threadSearch) {
+    const match = scoreThreadSearch(normalizedQuery, item.threadSearch, now, options);
+    if (match || !item.threadRow?.thread.lineage.sideChat) return match;
+    return scoreSearchTerms(normalizedQuery, item.searchTerms, options);
+  }
   // The title names the item; search terms are keywords. Ranges index the
   // first term, so they only highlight a title that is that term.
   const name = typeof item.title === "string" ? item.title : item.searchTitle;

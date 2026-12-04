@@ -1,6 +1,6 @@
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
 import type { Thread } from "../types";
 import { makeThreadFixture } from "../test-fixtures";
 import {
@@ -8,6 +8,7 @@ import {
   buildNestedSearchItems,
   resolveCommandPaletteProject,
   buildThreadActionItems,
+  paletteRecentThreadItems,
   buildLinkedThreadActionItems,
   filterPinnedBrowseEntries,
   filterCommandPaletteGroups,
@@ -257,6 +258,69 @@ describe("buildThreadActionItems", () => {
     expect(remoteItem?.threadRow?.project?.title).toBe("Remote project");
     await remoteItem?.run();
     expect(runThread).toHaveBeenCalledWith(remote);
+  });
+
+  it("keeps an old unseen completion in recents until visited and searches it by title, parent or command", () => {
+    const parent = makeThread({ id: ThreadId.make("parent"), title: "Rollout plan" });
+    const chat = makeThread({
+      id: ThreadId.make("side"),
+      title: "Verify checksums",
+      lineage: {
+        parentThreadId: parent.id,
+        rootThreadId: parent.id,
+        relationshipToParent: "fork",
+        sideChat: true,
+      },
+      latestRun: {
+        runId: RunId.make("done"),
+        status: "completed",
+        startedAt: null,
+        requestedAt: null,
+        completedAt: parent.updatedAt,
+        assistantMessageId: null,
+      },
+    });
+    const threads = [
+      parent,
+      chat,
+      ...Array.from({ length: 22 }, (_, i) =>
+        makeThread({ id: ThreadId.make(`idle-${i}`), updatedAt: "2026-03-30T00:00:00Z" }),
+      ),
+    ];
+    const input = {
+      threads,
+      activeThread: parent,
+      projectByKey: new Map(),
+      openedAt: parent.updatedAt,
+      runThread: async () => {},
+    };
+    const items = buildThreadActionItems(input);
+    const parentValue = `thread:${parent.environmentId}:${parent.id}`;
+    const sideValue = `thread:${chat.environmentId}:${chat.id}`;
+    const recent = paletteRecentThreadItems(items, parentValue);
+    expect(recent).toHaveLength(20);
+    expect(recent.at(-1)?.value).toBe(sideValue);
+    expect(recent.map((item) => item.value)).not.toContain(parentValue);
+    for (const query of ["checksums", "rollout", "btw"]) {
+      const groups = filterCommandPaletteGroups({
+        activeGroups: [],
+        query,
+        isInSubmenu: false,
+        projectSearchItems: [],
+        threadSearchItems: items,
+      });
+      expect(groups.flatMap((group) => group.items.map((item) => item.value))).toContain(sideValue);
+    }
+    const visited = buildThreadActionItems({
+      ...input,
+      localVisits: { [`${chat.environmentId}:${chat.id}`]: parent.updatedAt },
+    });
+    expect(
+      visited.find((item) => item.value === sideValue)?.threadRow?.attentionActiveSideChat,
+    ).toBe(false);
+    expect(
+      paletteRecentThreadItems(visited, parentValue).some((item) => item.value === sideValue),
+    ).toBe(false);
   });
 
   it("ranks thread title matches ahead of contextual project-name matches", () => {
@@ -760,6 +824,16 @@ describe("buildThreadActionItems", () => {
         makeThread({ id: parentId, title: "Parent" }),
         makeThread({ id: delegatedId, title: "Delegated task" }),
         makeThread({
+          id: ThreadId.make("btw"),
+          lineage: {
+            rootThreadId: parentId,
+            parentThreadId: parentId,
+            relationshipToParent: "fork",
+            sideChat: true,
+          },
+          hasPendingUserInput: true,
+        }),
+        makeThread({
           id: ThreadId.make("subagent"),
           title: "Subagent",
           lineage: {
@@ -787,6 +861,7 @@ describe("buildThreadActionItems", () => {
     });
 
     expect(items.map((item) => item.value).toSorted()).toEqual([
+      "thread:environment-local:btw",
       "thread:environment-local:fork",
       "thread:environment-local:parent",
     ]);

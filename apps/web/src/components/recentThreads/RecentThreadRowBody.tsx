@@ -3,6 +3,7 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { useGT, useMessages } from "gt-react";
+import { CornerDownRightIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
@@ -24,6 +25,7 @@ import {
   EMPTY_PROVIDER_ENTRIES,
   sidebarProviderEntriesAtom,
 } from "../sidebar/sidebarProviderEntries";
+import { hasSideChatUnseenCompletion } from "./recentSideChats.logic";
 import { ThreadTopStatusLabel } from "../sidebar/ThreadTopStatus";
 
 export function useRecentThreadRowDetails(thread: SidebarThreadSummary, now: string) {
@@ -41,7 +43,9 @@ export function useRecentThreadRowDetails(thread: SidebarThreadSummary, now: str
         lastVisitedAt,
         settledOverride: thread.settledOverride,
       }),
-      isUnread: hasUnseenCompletion({ ...thread, lastVisitedAt }),
+      isUnread: thread.lineage.sideChat
+        ? hasSideChatUnseenCompletion(thread, localLastVisitedAt)
+        : hasUnseenCompletion({ ...thread, lastVisitedAt }),
     },
     m,
   );
@@ -56,13 +60,29 @@ function RecentThreadSubtitle(props: {
   thread: SidebarThreadSummary;
   project: ProjectFaviconProject | null;
   environmentLabel: string | null;
+  parentThreadTitle: string | null;
 }) {
   const { thread, project, environmentLabel } = props;
   const machine = useEnvironmentMachines().get(thread.environmentId) ?? "server";
   const entries = useAtomValue(sidebarProviderEntriesAtom).get(thread.environmentId);
   return (
     <>
-      {project ? <span className="max-w-[40%] shrink-0 truncate">{project.title}</span> : null}
+      {props.parentThreadTitle ? (
+        <>
+          <span className="max-w-[50%] shrink-0 truncate text-foreground/70">
+            {props.parentThreadTitle}
+          </span>
+          {project || environmentLabel ? (
+            <span className="shrink-0 text-muted-foreground/70">·</span>
+          ) : null}
+          {project ? <ProjectFavicon project={project} className="size-3 shrink-0" /> : null}
+        </>
+      ) : null}
+      {project ? (
+        <span className={cn("max-w-[40%] truncate", !props.parentThreadTitle && "shrink-0")}>
+          {project.title}
+        </span>
+      ) : null}
       {environmentLabel ? (
         <>
           {project ? <span className="shrink-0 text-muted-foreground/70">·</span> : null}
@@ -93,6 +113,7 @@ export function RecentThreadRowBody(props: {
   details: ReturnType<typeof useRecentThreadRowDetails>;
   ariaHidden?: boolean;
   titleContext?: ReactNode;
+  parentThreadTitle?: string | null;
   pullRequestNumber?: ReactNode;
   matchLine?: ReactNode;
   messageTimestamp?: string | undefined;
@@ -111,17 +132,23 @@ export function RecentThreadRowBody(props: {
   const hasMeta = Boolean(topStatus || showCurrent || timestamp);
   return (
     <span className="flex min-w-0 flex-1 items-center gap-2.5 text-sm">
-      {project ? (
+      {thread.lineage.sideChat ? (
+        <span className="inline-flex size-4 shrink-0 items-center justify-center">
+          <CornerDownRightIcon aria-hidden className="size-3.5 text-muted-foreground/80" />
+        </span>
+      ) : project ? (
         <ProjectFavicon project={project} className="size-4 shrink-0" />
       ) : (
         <span aria-hidden className="size-4 shrink-0" />
       )}
-      <span
-        aria-hidden={props.ariaHidden || undefined}
-        className="flex min-w-0 flex-1 flex-col"
-      >
+      <span aria-hidden={props.ariaHidden || undefined} className="flex min-w-0 flex-1 flex-col">
         <span className="flex h-5 min-w-0 items-center gap-1.5">
           <span className="flex min-w-0 flex-1 items-center gap-1.5">
+            {thread.lineage.sideChat ? (
+              <span className="inline-flex shrink-0 items-center rounded border border-border/70 bg-muted/60 px-1 py-0.5 font-mono text-3xs font-medium leading-none text-muted-foreground">
+                btw
+              </span>
+            ) : null}
             <span
               className={cn(
                 "min-w-0 truncate",
@@ -161,6 +188,7 @@ export function RecentThreadRowBody(props: {
               thread={thread}
               project={project}
               environmentLabel={environmentLabel}
+              parentThreadTitle={props.parentThreadTitle ?? null}
             />
           )}
         </span>

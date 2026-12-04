@@ -27,6 +27,7 @@ const RIGHT_PANEL_KINDS = [
   "preview",
   "device",
   "terminal",
+  "compare",
   "pull-request",
   "pull-requests",
   "issue",
@@ -46,7 +47,22 @@ export interface DeviceTabTarget {
   name: string;
 }
 
+export interface CompareSurface {
+  id: `compare:${string}`;
+  kind: "compare";
+  projectId: string;
+  environmentId?: string;
+  host?: string;
+  repository: string;
+  repositoryUrl?: string;
+  baseRef: string;
+  headRef: string;
+  straight?: boolean;
+  url: string;
+}
+
 export type RightPanelSurface =
+  | CompareSurface
   | { id: `browser:${string}`; kind: "preview"; resourceId: string }
   | { id: "browser:new"; kind: "preview"; resourceId: null }
   | { id: "device" | `device:${string}`; kind: "device"; target?: DeviceTabTarget; title?: string }
@@ -205,7 +221,14 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "compare"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
     >,
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
@@ -226,6 +249,7 @@ interface RightPanelStoreState {
     keepSource?: boolean,
   ) => void;
   openAttachment: (ref: ScopedThreadRef, attachment: ChatFileAttachment) => void;
+  openCompare: (ref: ScopedThreadRef, target: Omit<CompareSurface, "id" | "kind">) => void;
   openPullRequest: (
     ref: ScopedThreadRef,
     target: {
@@ -289,7 +313,14 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "compare"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
     >,
   ) => void;
   setThreadPanelOpen: (
@@ -318,6 +349,7 @@ const singletonSurface = (
     | "file"
     | "preview"
     | "terminal"
+    | "compare"
     | "pull-request"
     | "issue"
     | "thread"
@@ -370,6 +402,22 @@ const terminalSurface = (terminalId: string): RightPanelSurface => ({
   terminalIds: [terminalId],
   activeTerminalId: terminalId,
 });
+
+export function isCompareSurface(surface: CompareSurface): boolean {
+  return (
+    typeof surface.projectId === "string" &&
+    typeof surface.repository === "string" &&
+    typeof surface.baseRef === "string" &&
+    typeof surface.headRef === "string" &&
+    typeof surface.url === "string" &&
+    (surface.environmentId === undefined || typeof surface.environmentId === "string") &&
+    (surface.host === undefined || typeof surface.host === "string") &&
+    (surface.repositoryUrl === undefined || typeof surface.repositoryUrl === "string") &&
+    (surface.straight === undefined || typeof surface.straight === "boolean") &&
+    typeof surface.id === "string" &&
+    surface.id.startsWith("compare:")
+  );
+}
 
 export type PullRequestSurface = Extract<RightPanelSurface, { kind: "pull-request" }>;
 
@@ -695,6 +743,8 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                         }),
                       ];
                     }
+                    if (surface.kind === "compare")
+                      return isCompareSurface(surface) ? [surface] : [];
                     if (surface.kind === "issue") {
                       if (
                         typeof surface.projectId !== "string" ||
@@ -975,6 +1025,21 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               ? current.surfaces.filter((entry) => entry.id !== "browser:new")
               : current.surfaces;
             return upsertSurface({ ...current, surfaces: withoutPlaceholder }, surface);
+          }),
+        ),
+      openCompare: (ref, target) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const key = JSON.stringify([
+              target.environmentId ?? ref.environmentId,
+              target.host?.toLowerCase(),
+              target.repository.toLowerCase(),
+              target.baseRef,
+              target.headRef,
+              target.straight ?? false,
+            ]);
+            const surface: CompareSurface = { ...target, id: `compare:${key}`, kind: "compare" };
+            return { ...upsertSurface(current, surface), maximized: true as const };
           }),
         ),
       openPullRequest: (ref, target) =>

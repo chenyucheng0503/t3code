@@ -83,6 +83,8 @@ import {
 } from "./orchestrationV2.ts";
 import { Project, ProjectMutation, ProjectSnapshot } from "./project.ts";
 import {
+  PullRequestCompareDiffInput,
+  PullRequestCompareDiffResult,
   PullRequestDiffInput,
   PullRequestDiffResult,
   PullRequestOperationError,
@@ -836,18 +838,26 @@ class EnvironmentProjectsHttpApi extends HttpApiGroup.make("projects")
     }).middleware(EnvironmentAuthenticatedAuth),
   ) {}
 
+const EnvironmentPullRequestDiffErrors = [
+  PullRequestUnavailableError,
+  PullRequestOperationError,
+  EnvironmentAuthInvalidError,
+  EnvironmentScopeRequiredError,
+  EnvironmentInternalError,
+] as const;
+
 class EnvironmentPullRequestsHttpApi extends HttpApiGroup.make("pullRequests").add(
   HttpApiEndpoint.post("diff", "/api/pull-requests/diff", {
     headers: OptionalBearerHeaders,
     payload: PullRequestDiffInput,
     success: PullRequestDiffResult,
-    error: [
-      PullRequestUnavailableError,
-      PullRequestOperationError,
-      EnvironmentAuthInvalidError,
-      EnvironmentScopeRequiredError,
-      EnvironmentInternalError,
-    ],
+    error: EnvironmentPullRequestDiffErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.post("compareDiff", "/api/pull-requests/compare-diff", {
+    headers: OptionalBearerHeaders,
+    payload: PullRequestCompareDiffInput,
+    success: PullRequestCompareDiffResult,
+    error: EnvironmentPullRequestDiffErrors,
   }).middleware(EnvironmentAuthenticatedAuth),
 ) {}
 

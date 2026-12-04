@@ -8,6 +8,7 @@ import { msg } from "gt-react";
 
 import {
   resolveChangeRequestLinkTarget,
+  resolveCompareLinkTarget,
   resolvePullRequestPreviewTarget,
 } from "@t3tools/client-runtime/change-request-links";
 
@@ -159,6 +160,27 @@ export function useOpenChangeRequestLink(
       return true;
     };
     const commitThread = resolvedThreadRef ? readThreadShell(resolvedThreadRef) : null;
+    if (resolvedPanelRef) {
+      const target = resolveCompareLinkTarget({
+        url: targetUrl,
+        projects: readProjects(),
+        configLoaded: (id) => appAtomRegistry.get(environmentServerConfigsAtom).has(id),
+        environmentId: resolvedThreadRef?.environmentId ?? targetEnvironmentId,
+        primaryEnvironmentId,
+        projectId: commitThread?.projectId,
+      });
+      if (target) {
+        const { project, ...link } = target;
+        useRightPanelStore.getState().openCompare(resolvedPanelRef, {
+          ...link,
+          projectId: project.id,
+          environmentId: project.environmentId,
+        });
+        event.preventDefault();
+        event.stopPropagation();
+        return true;
+      }
+    }
     const commitProject =
       commitThread && resolvedThreadRef
         ? readProject({

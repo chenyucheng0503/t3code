@@ -105,6 +105,44 @@ export function resolveChangeRequestLinkTarget<Project extends ChangeRequestProj
   };
 }
 
+export function resolveCompareLinkTarget<Project extends ChangeRequestProject>({
+  url,
+  projects,
+  configLoaded,
+  environmentId,
+  primaryEnvironmentId,
+  projectId,
+}: {
+  url: string;
+  projects: ReadonlyArray<Project>;
+  configLoaded: (environmentId: EnvironmentId) => boolean;
+  environmentId?: EnvironmentId | undefined;
+  primaryEnvironmentId?: EnvironmentId | null | undefined;
+  projectId?: ProjectId | undefined;
+}) {
+  const parsed = sourceControlClients.parseCompareUrl(url);
+  const targetEnvironment = environmentId ?? primaryEnvironmentId;
+  if (!parsed || !targetEnvironment || !configLoaded(targetEnvironment)) return null;
+  const { link, definition } = parsed;
+  const candidates = projects.filter((project) => project.environmentId === targetEnvironment);
+  const sameHost = candidates.filter(
+    ({ repositoryIdentity }) =>
+      repositoryIdentity?.provider === definition.kind &&
+      sourceControlClients.changeRequestHost(repositoryIdentity, definition.kind) === link.host,
+  );
+  const project =
+    sameHost.find(
+      ({ repositoryIdentity }) =>
+        repositoryIdentity?.canonicalKey.toLowerCase() === link.host + "/" + link.repository,
+    ) ??
+    sameHost.find((project) => project.id === projectId) ??
+    sameHost[0] ??
+    (definition.publicHost === link.host
+      ? (candidates.find((project) => project.id === projectId) ?? candidates[0])
+      : undefined);
+  return project ? { project, ...link } : null;
+}
+
 export function resolvePullRequestPreviewTarget({
   environmentId,
   projects,

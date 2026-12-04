@@ -28,12 +28,15 @@ vi.mock("../state/server", async (original) => {
   const { Atom } = await import("effect/reactivity");
   return {
     ...(await original<typeof import("../state/server")>()),
-    environmentServerConfigsAtom: Atom.make(new Map([["local", {}]])),
+    environmentServerConfigsAtom: Atom.make(
+      new Map([["local", { environment: { capabilities: {} } }]]),
+    ),
   };
 });
 
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { __setClientSettingsForTests } from "../hooks/useSettings";
+import ChatMarkdown from "../components/ChatMarkdown";
 import { ToastProvider } from "../components/ui/toast";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { ISSUES_PANEL_REF, useRightPanelStore } from "../rightPanelStore";
@@ -108,6 +111,7 @@ function setup() {
 }
 
 it.each([
+  ["metaKey", "https://code.byted.org/ad/nora/compare/main...feature"],
   ["shiftKey", commitUrl],
   ["altKey", commitUrl],
   ["shiftKey", pullRequestCommitUrl],
@@ -165,6 +169,66 @@ it.each(["system", "app"] as const)(
     await page.getByRole("button", { name: "Open link", exact: true }).click();
     expect(open).toHaveBeenCalledExactlyOnceWith(commitUrl, "_blank", "noopener,noreferrer");
     expect(state.openLink).not.toHaveBeenCalled();
+  },
+);
+
+it.each(["app", "system"] as const)(
+  "opens bare and Markdown compare links maximized and leaves Cmd+click native (%s)",
+  async (browserLinkTarget) => {
+    setup();
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      pullRequestLinksOpenInApp: true,
+      browserLinkTarget,
+    });
+    const url = "https://code.byted.org/ad/nora/compare/main...feature";
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <ChatMarkdown
+          cwd="/repo"
+          threadRef={threadRef}
+          text={url + "\n\n[Compare branches](" + url + ")"}
+        />
+      </AppAtomRegistryProvider>,
+    );
+    const anchors = screen.getByRole("link").elements();
+    expect(anchors.map((anchor) => anchor.getAttribute("href"))).toEqual([url, url]);
+    for (const anchor of anchors) {
+      const defaults: boolean[] = [];
+      screen.container.addEventListener(
+        "click",
+        (event) => {
+          defaults.push(event.defaultPrevented);
+          event.preventDefault();
+        },
+        { once: true },
+      );
+      await act(() =>
+        anchor.dispatchEvent(
+          new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true }),
+        ),
+      );
+      expect(defaults).toEqual([false]);
+      expect(useRightPanelStore.getState().byThreadKey).toEqual({});
+      await act(() =>
+        anchor.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })),
+      );
+      expect(useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)]).toMatchObject({
+        maximized: true,
+        isOpen: true,
+        surfaces: [
+          {
+            kind: "compare",
+            repository: "ad/nora",
+            projectId: "project",
+            baseRef: "main",
+            headRef: "feature",
+            url,
+          },
+        ],
+      });
+      useRightPanelStore.setState({ byThreadKey: {} });
+    }
   },
 );
 

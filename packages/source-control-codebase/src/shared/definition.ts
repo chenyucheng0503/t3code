@@ -4,6 +4,7 @@ import {
   isChangeRequestInProjectRepository,
   isChangeRequestOnProjectHost,
   type ParsedChangeRequestUrl,
+  type ParsedCompareUrl,
   projectChangeRequestHost,
 } from "@t3tools/source-control-core/shared/definition";
 export const HOST = "code.byted.org";
@@ -26,6 +27,53 @@ export function parseChangeRequestUrl(url: URL): ParsedChangeRequestUrl | null {
     : null;
 }
 
+export function validCompareRef(ref: string): boolean {
+  return ref.length > 0 && !ref.startsWith("-") && !/[\s\p{Cc}]/u.test(ref);
+}
+
+function parseCompareUrl(url: URL): ParsedCompareUrl | null {
+  if (url.origin !== BASE) return null;
+  const match = /^\/([\w.-]+(?:\/[\w.-]+)+?)\/(?:-\/)?compare(?:\/(.*))?$/u.exec(
+    url.pathname.replace(/\/+$/u, ""),
+  );
+  const repository = match?.[1];
+  if (!repository) return null;
+  let baseRef: string;
+  let headRef: string;
+  let straight: boolean;
+  try {
+    const spec = match[2];
+    if (spec) {
+      const separator = spec.includes("...") ? "..." : "..";
+      const split = spec.indexOf(separator);
+      if (split < 0) return null;
+      baseRef = decodeURIComponent(spec.slice(0, split));
+      headRef = decodeURIComponent(spec.slice(split + separator.length));
+      straight = separator === "..";
+    } else {
+      // URLSearchParams tolerates malformed escapes. Reject them before decoding the refs.
+      decodeURIComponent(url.search);
+      const query = url.searchParams;
+      const fromTo = query.has("from") || query.has("to");
+      baseRef = query.get(fromTo ? "from" : "base") ?? "";
+      headRef = query.get(fromTo ? "to" : "head") ?? "";
+      straight = ["1", "true"].includes(query.get("straight") ?? "");
+    }
+  } catch {
+    return null;
+  }
+  if (!validCompareRef(baseRef) || !validCompareRef(headRef)) return null;
+  return {
+    host: HOST,
+    repository: repository.toLowerCase(),
+    repositoryUrl: BASE + "/" + repository,
+    baseRef,
+    headRef,
+    straight,
+    url: url.href,
+  };
+}
+
 export const definition = defineSourceControl({
   kind: KIND,
   label: "Codebase",
@@ -46,7 +94,9 @@ export const definition = defineSourceControl({
   defaultCloneTransport: "https",
   changeRequestUrl: ({ repository, number }) => `${BASE}/${repository}/merge_requests/${number}`,
   parseChangeRequestUrl,
-  repositoryUrlFromPage: (url) => parseChangeRequestUrl(url)?.repositoryUrl ?? null,
+  parseCompareUrl,
+  repositoryUrlFromPage: (url) =>
+    parseCompareUrl(url)?.repositoryUrl ?? parseChangeRequestUrl(url)?.repositoryUrl ?? null,
   changeRequestUrlFromReferenceAutolink: () => null,
   changeRequestActions: new Set([]),
   checkoutCommand: () => null,

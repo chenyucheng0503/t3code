@@ -10,6 +10,8 @@ import {
   PullRequestListResult,
   PullRequestChecks,
   PullRequestDiffResult,
+  PullRequestCompareDiffResult,
+  type PullRequestCompareDiffInput,
   PullRequestChangeBreakdown,
   PullRequestFilesViewedResult,
   PullRequestLinkedThreadsResult,
@@ -1153,7 +1155,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     execute: (input) => routedRequest(WS_METHODS.pullRequestsReviewerCandidates, input),
     staleTimeMs: 60_000,
   });
-  const loadDiff = Effect.fn("PullRequests.loadDiff")(function* (input: PullRequestDiffInput) {
+  const preparedDiffLoader = Effect.fn("PullRequests.preparedDiffLoader")(function* () {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const loader = yield* PullRequestDiffLoader.PullRequestDiffLoader;
     const prepared = yield* SubscriptionRef.get(supervisor.prepared);
@@ -1162,7 +1164,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         ...translatableMessage(msg("The environment HTTP connection is not ready.")),
       });
     }
-    return yield* loader.load(prepared.value, input);
+    return { loader, prepared: prepared.value };
   });
 
   const runAction = Effect.fn("PullRequests.runAction")(function* (
@@ -1382,7 +1384,19 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         ...input
       }: PullRequestDiffInput & {
         readonly cacheHeadSha?: string;
-      }) => loadDiff(input),
+      }) =>
+        preparedDiffLoader().pipe(
+          Effect.flatMap(({ loader, prepared }) => loader.load(prepared, input)),
+        ),
+    }),
+    compareDiff: createEnvironmentQueryAtomFamily(runtime, {
+      label: "environment-data:pull-requests:compare-diff",
+      persistence: persistQuery(PullRequestCompareDiffResult),
+      staleTimeMs: 60_000,
+      execute: (input: PullRequestCompareDiffInput) =>
+        preparedDiffLoader().pipe(
+          Effect.flatMap(({ loader, prepared }) => loader.loadCompareDiff(prepared, input)),
+        ),
     }),
     diffFileContents: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:pull-requests:diff-file-contents",

@@ -68,6 +68,23 @@ const DIFF = {
   number: 42,
 };
 const DIFF_RESULT = { patch: "diff --git a/file.ts b/file.ts", truncated: false, nextCursor: null };
+const COMPARE = {
+  projectId: DIFF.projectId,
+  host: "code.byted.org",
+  repository: "ad/nora",
+  baseRef: "main",
+  headRef: "topic",
+};
+const COMPARE_RESULT = {
+  ...DIFF_RESULT,
+  changedFiles: 1,
+  additions: 1,
+  deletions: 1,
+  baseRef: "main",
+  headRef: "topic",
+  straight: false,
+  url: "https://code.byted.org/ad/nora/compare/main...topic",
+};
 const AUTH = {
   policy: "remote-reachable",
   bootstrapMethods: ["one-time-token"],
@@ -211,6 +228,24 @@ const LOADERS: ReadonlyArray<{
     expected: DIFF_RESULT,
     load: (input: HttpInput) =>
       PullRequestDiffLoader.fetchEnvironmentPullRequestDiff({ ...input, diff: DIFF }),
+  },
+  {
+    name: "Codebase compare diff",
+    method: "POST",
+    path: "/api/pull-requests/compare-diff",
+    response: COMPARE_RESULT,
+    expected: COMPARE_RESULT,
+    load: (input) =>
+      Effect.flatMap(PullRequestDiffLoader.PullRequestDiffLoader, (loader) =>
+        loader.loadCompareDiff(input.prepared, COMPARE),
+      ).pipe(
+        Effect.provide(PullRequestDiffLoader.layer),
+        Effect.provideService(ManagedRelay.ManagedRelayDpopSigner, Option.getOrThrow(input.signer)),
+        Effect.provideService(
+          RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
+          Option.getOrThrow(input.remoteAuthorization),
+        ),
+      ),
   },
   {
     name: "session permissions",

@@ -524,6 +524,7 @@ const makeTestRuntime = Effect.fn("makeTestRuntime")(function* (
   onAnswer: Parameters<typeof createPullRequestEnvironmentAtoms>[1] = {},
   queryStore: typeof EnvironmentQueryStore.Service = null,
   diffLoader: PullRequestDiffLoader.PullRequestDiffLoader["Service"] = {
+    loadCompareDiff: () => Effect.die("unused"),
     load: () => Effect.die("unused"),
   },
 ) {
@@ -3115,6 +3116,7 @@ it.effect("loads the diff again for a new guide head without sending the head", 
       {},
       null,
       {
+        loadCompareDiff: () => Effect.die("unused"),
         load: (_prepared, input) =>
           Effect.sync(() => {
             inputs.push(input);

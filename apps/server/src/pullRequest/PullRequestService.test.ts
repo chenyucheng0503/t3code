@@ -2876,6 +2876,49 @@ it.effect("names the host when no project has a checkout on it for a host-routed
   }),
 );
 
+it.effect("reads fresh Codebase comparisons through a project without a checkout", () =>
+  Effect.gen(function* () {
+    const ref = {
+      projectId: "folder" as ProjectId,
+      host: "code.byted.org",
+      repository: "ad/nora",
+      baseRef: "main",
+      headRef: "topic",
+    };
+    let reads = 0;
+    const service = yield* makeService({
+      projects: [project({ id: "folder", title: "Folder", workspaceRoot: "/work" })],
+      providers: [
+        fakePullRequestProvider("codebase", {
+          readsPublicHostWithoutCheckout: true,
+          getCompareDiff: (input) =>
+            Effect.sync(() => {
+              expect(input).toMatchObject({
+                cwd: "/work",
+                repository: ref.repository,
+                host: ref.host,
+                headRef: "topic",
+              });
+              return {
+                ...ref,
+                patch: String(++reads),
+                truncated: false,
+                nextCursor: null,
+                straight: false,
+                changedFiles: 1,
+                additions: 1,
+                deletions: 1,
+                url: "https://code.byted.org/ad/nora/compare/main...topic",
+              };
+            }),
+        }),
+      ],
+    });
+    expect((yield* service.compareDiff(ref)).patch).toBe("1");
+    expect((yield* service.compareDiff(ref)).patch).toBe("2");
+  }),
+);
+
 it.effect("prefers a matching checkout over a non-repository project's directory", () =>
   Effect.gen(function* () {
     const seen: string[] = [];

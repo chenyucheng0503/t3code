@@ -32,6 +32,11 @@ import { ThreadPullRequestsPanel } from "../pullRequest/ThreadPullRequestsPanel"
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
 );
+const CompareDiffPanel = lazy(() =>
+  import("../pullRequest/CompareDiffPanel").then((module) => ({
+    default: module.CompareDiffPanel,
+  })),
+);
 const DiffPanel = lazy(() => import("../DiffPanel"));
 const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
@@ -122,6 +127,19 @@ export function RightPanelSurfaceContent(props: {
             composerDraftTarget={props.composerDraftTarget}
             workspaceMutationId={props.workspaceRevision}
             visible={visible}
+          />
+        </Suspense>
+      );
+    case "compare":
+      return (
+        <Suspense fallback={null}>
+          <CompareDiffPanel
+            key={surface.id}
+            surface={surface}
+            environmentId={
+              (surface.environmentId as EnvironmentId | undefined) ?? props.environmentId
+            }
+            composerDraftTarget={props.composerDraftTarget}
           />
         </Suspense>
       );

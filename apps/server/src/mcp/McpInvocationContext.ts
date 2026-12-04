@@ -46,6 +46,7 @@ export interface McpClientCaller {
    * session as `linkOrigin`, and it changes only that work (`linkOrigin.ts`).
    */
   readonly linked?: boolean | undefined;
+  readonly actAsUser?: boolean | undefined;
   /** When a peer link's session ends unless it is used again, answered as `T3-Link-Expires-At`. */
   readonly linkExpiresAt?: DateTime.Utc | undefined;
   /**
@@ -172,6 +173,14 @@ export interface McpInvocationScope {
   /** Set from `t3-tool-exposure` when an ACP client defers optional T3 MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
+
+export const isNativeUserMcpCaller = (scope: Pick<McpInvocationScope, "thread" | "client">) =>
+  scope.thread === undefined && scope.client?.linked !== true && scope.client?.actAsUser === true;
+
+export const mcpMessageProvenance = (scope: Pick<McpInvocationScope, "thread" | "client">) =>
+  isNativeUserMcpCaller(scope)
+    ? ({ createdBy: "user", creationSource: "web" } as const)
+    : ({ createdBy: "agent", creationSource: "mcp" } as const);
 
 /**
  * T3 Code renders `t3-thread://` links as thread chips. Other MCP clients cannot open them, so

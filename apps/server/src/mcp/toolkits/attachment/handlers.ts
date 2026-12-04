@@ -89,6 +89,7 @@ export const layer = McpToolAccess.toLayer(
         (input) => [input.threadId],
         (input) =>
           Effect.gen(function* () {
+            const scope = yield* McpInvocationContext.McpInvocationContext;
             const { caller, projection } = yield* readThread(input.threadId, ["messages"]);
             if (projection.thread.archivedAt !== null)
               return yield* new OrchestratorMcpFailure({
@@ -110,8 +111,7 @@ export const layer = McpToolAccess.toLayer(
               text: input.message ?? "",
               attachments,
               mode: "auto",
-              createdBy: "agent",
-              creationSource: "mcp",
+              ...McpInvocationContext.mcpMessageProvenance(scope),
             }).pipe(
               Effect.mapError((error) =>
                 error._tag === "AttachmentClaimError"

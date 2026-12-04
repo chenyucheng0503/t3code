@@ -353,14 +353,16 @@ const make = Effect.gen(function* () {
     input: PreparationInput,
     threadId: ThreadId,
   ) {
-    if (input.askedByAgent === undefined)
+    // MCP allocates these thread ids. Its worktree keeps the tool mode checks on retries,
+    // including when the initial message carries native user provenance.
+    if (input.askedByAgent === undefined && !threadId.startsWith("mcp:"))
       return TaskFolders.projectCommandsForLink(input.linkOrigin);
     const live = (id: ThreadId) =>
       threads.getThreadShell(id).pipe(
         Effect.map((shell) => (shell === null || shell.deletedAt !== null ? null : shell)),
         Effect.orElseSucceed(() => null),
       );
-    const asker = yield* live(input.askedByAgent.threadId ?? threadId);
+    const asker = yield* live(input.askedByAgent?.threadId ?? threadId);
     // A thread that cannot be read might be below Full access, the one that asked included.
     return TaskFolders.projectCommandsForAgent(
       input.linkOrigin,

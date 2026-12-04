@@ -156,6 +156,20 @@ describe("resolveUserMessageFileCards", () => {
 describe("resolveUserMessagePresentation", () => {
   const legacyText = "[Triggered by schedule task: Daily audit]\n\nCheck for crashes.\n";
 
+  it("shows native user messages with MCP request ids as the user's own words", () => {
+    const message = {
+      role: "user",
+      id: "message:mcp:local:thread-send:reply",
+      text: "Continue",
+      createdBy: "user",
+      creationSource: "web",
+    } as const;
+    expect(resolveUserMessagePresentation(message)).toMatchObject({
+      text: "Continue",
+      attribution: null,
+    });
+  });
+
   it("preserves user-written and assistant-quoted schedule headers", () => {
     for (const message of [
       { role: "user", createdBy: "user" as const },

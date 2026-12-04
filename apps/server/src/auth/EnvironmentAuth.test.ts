@@ -530,6 +530,28 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
     );
 
+    it.effect("grants native provenance only to an explicitly marked local MCP session", () =>
+      Effect.gen(function* () {
+        const auth = yield* EnvironmentAuth.EnvironmentAuth;
+        for (const [peerLink, actAsUser, expected] of [
+          [false, true, true],
+          [true, true, false],
+          [false, false, false],
+        ] as const) {
+          const issued = yield* auth.issueMcpClientSession({
+            label: "t3 thread cli (Persona)",
+            access: "auto",
+            peerLink,
+            actAsUser,
+            client: requestMetadata,
+          });
+          expect(
+            (yield* auth.authenticateMcpClient(makeBearerRequest(issued.token))).actAsUser,
+          ).toBe(expected);
+        }
+      }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
+    );
+
     it.effect("renews a peer link's session while it is used, and no other MCP client's", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;

@@ -36,6 +36,7 @@ import { expandHomePath } from "../os-jank.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
+import { detectPersonaDirectCaller } from "./personaCaller.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 
 /**
@@ -268,9 +269,11 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
     }
     const origin = runtimeState.value.origin;
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
+    const persona = flags.clientLabel === undefined && (yield* detectPersonaDirectCaller());
     const issued = yield* Effect.acquireRelease(
       environmentAuth.issueMcpClientSession({
-        label: flags.clientLabel ?? "t3 thread cli",
+        label: flags.clientLabel ?? (persona ? "t3 thread cli (Persona)" : "t3 thread cli"),
+        ...(persona ? { actAsUser: true } : {}),
         // The CLI runs as the machine's owner. New threads still start at
         // the project's default mode, never at this ceiling by default.
         access: "full-access",

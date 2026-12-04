@@ -257,6 +257,7 @@ function PaletteThreadRowBody(props: {
     <RecentThreadRowBody
       thread={row.thread}
       project={row.project}
+      parentThreadTitle={row.parentThreadTitle ?? null}
       current={row.current}
       title={item.title}
       active={props.active}

@@ -16,7 +16,13 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
-import { useDelegatedUnderParent, useVisibleThreadShells } from "../state/entities";
+import { resolveThreadOpenRoute } from "../lib/sideChatPane";
+import { useUiStateStore } from "../uiStateStore";
+import {
+  useDelegatedUnderParent,
+  useThreadShells,
+  useVisibleThreadShells,
+} from "../state/entities";
 import { useEnvironments } from "../state/environments";
 import { useThreadSearch } from "../state/queries";
 import { threadEnvironment } from "../state/threads";
@@ -63,12 +69,16 @@ function useThreadActionItems(input: {
 }) {
   const { activeThread, runThread } = input;
   const threads = useVisibleThreadShells();
+  const shells = useThreadShells();
+  const localVisits = useUiStateStore((state) => state.threadLastVisitedAtById);
   const delegatedUnderParent = useDelegatedUnderParent();
   const { environments } = useEnvironments();
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
   const { projectByKey } = useProjectLookups();
   return buildThreadActionItems({
     threads,
+    shells,
+    localVisits,
     delegatedUnderParent,
     ...(environments.length > 1
       ? {
@@ -126,7 +136,9 @@ export function useCommandPaletteThreadItems(input: {
     }
     await navigate({
       to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
+      params: buildThreadRouteParams(
+        resolveThreadOpenRoute(scopeThreadRef(thread.environmentId, thread.id), thread),
+      ),
     });
   });
   const threadItems = useThreadActionItems({

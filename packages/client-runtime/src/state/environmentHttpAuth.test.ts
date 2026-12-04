@@ -69,6 +69,7 @@ const DIFF = {
 };
 const DIFF_RESULT = { patch: "diff --git a/file.ts b/file.ts", truncated: false, nextCursor: null };
 const COMPARE = {
+  cursor: "20",
   projectId: DIFF.projectId,
   host: "code.byted.org",
   repository: "ad/nora",
@@ -308,6 +309,29 @@ describe("authenticated environment HTTP requests", () => {
     }),
   );
 
+  it.effect("allows a compare HTTP request 120 seconds", () =>
+    Effect.gen(function* () {
+      const sent = yield* Queue.unbounded<number>();
+      const harness = makeHarness((n) => {
+        Queue.offerUnsafe(sent, n);
+        return new Promise<Response>(() => {});
+      });
+      const loader = LOADERS.find((loader) => loader.name === "Codebase compare diff")!;
+      const fiber = yield* loader
+        .load(harness.input)
+        .pipe(
+          Effect.provide(harness.httpLayer),
+          Effect.asVoid,
+          Effect.flip,
+          Effect.forkChild({ startImmediately: true }),
+        );
+      yield* Queue.take(sent);
+      yield* TestClock.adjust("119 seconds");
+      expect(fiber.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust("1 second");
+      expect(yield* Fiber.join(fiber)).toMatchObject({ timeoutMs: 120_000 });
+    }),
+  );
   it.effect("keeps the status of a shell snapshot error that is not a declared error", () =>
     Effect.gen(function* () {
       const harness = makeHarness(() => Response.json({ error: "bad_gateway" }, { status: 502 }));
@@ -347,6 +371,10 @@ describe("authenticated environment HTTP requests", () => {
       expect(harness.proofs).toEqual([
         { method: loader.method, url: call.url, accessToken: "current-token" },
       ]);
+      if (loader.name === "Codebase compare diff")
+        expect(
+          JSON.parse(new TextDecoder().decode(call.init.body as Uint8Array<ArrayBuffer>)),
+        ).toEqual(COMPARE);
       if (loader.name === "older thread history") {
         expect(url.searchParams.get("cursor")).toBe("older-page");
       }

@@ -9,13 +9,22 @@ import "~/index.css";
 
 const url = "https://code.byted.org/ad/nora/compare/main...topic";
 const mock = vi.hoisted(() => ({ calls: [] as (string | undefined)[], mode: "diff" }));
+vi.mock(import("~/lib/observeIntersection"), async (original) => {
+  const base = await original();
+  return {
+    observeIntersection: (...args) =>
+      mock.mode === "paged" && args[2]?.rootMargin === "240px"
+        ? () => {}
+        : base.observeIntersection(...args),
+  };
+});
 vi.mock(import("~/state/pullRequests"), async (original) => {
   const { Atom, AsyncResult } = await import("effect/reactivity");
   const Cause = await import("effect/Cause");
   const atom = Atom.family((key: string) =>
     Atom.make(() => {
-      const [mode, path] = JSON.parse(key) as [string, string | null];
-      mock.calls.push(path ?? undefined);
+      const [mode, path, cursor] = JSON.parse(key) as [string, string | null, string | null];
+      mock.calls.push(path ?? cursor ?? undefined);
       if (mode === "error")
         return AsyncResult.failure<
           PullRequestCompareDiffResult,
@@ -36,6 +45,40 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
           "+" + line,
           "",
         ].join("\n");
+      if (mode === "paged" || mode === "auto") {
+        const first = !cursor && !path;
+        const lines = Array.from({ length: 200 }, (_, index) => "+" + index);
+        const firstPatch = [
+          "diff --git a/a.ts b/a.ts",
+          "--- a/a.ts",
+          "+++ b/a.ts",
+          "@@ -0,0 +1,200 @@",
+          ...lines,
+          "",
+        ].join("\n");
+        return AsyncResult.success<PullRequestCompareDiffResult>({
+          patch: first
+            ? mode === "auto"
+              ? patch("a.ts", "firstChange")
+              : firstPatch
+            : patch("later.ts", "laterChange"),
+          truncated: false,
+          nextCursor: first ? "1" : null,
+          changedFiles: 2,
+          additions: 201,
+          deletions: 1,
+          baseRef: "main",
+          headRef: "topic",
+          straight: false,
+          url,
+          ...(first && {
+            fileStats: [
+              { path: "a.ts", changeType: "added", additions: 200, deletions: 0 },
+              { path: "later.ts", changeType: "modified", additions: 1, deletions: 1 },
+            ],
+          }),
+        });
+      }
       return AsyncResult.success<PullRequestCompareDiffResult>({
         patch: empty
           ? ""
@@ -61,7 +104,7 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
     ...base,
     pullRequestEnvironment: {
       ...base.pullRequestEnvironment,
-      compareDiff: ({ input }) => atom(JSON.stringify([mock.mode, input.path])),
+      compareDiff: ({ input }) => atom(JSON.stringify([mock.mode, input.path, input.cursor])),
     },
   };
 });
@@ -135,4 +178,55 @@ it("shows the empty comparison and a retryable host error", async () => {
   await expect
     .element(screen.getByRole("status").getByRole("link", { name: "Open on Codebase" }))
     .toHaveAttribute("href", url);
+});
+
+it("lists the complete comparison and reveals an unloaded file before paging without duplicating it", async () => {
+  mock.mode = "paged";
+  mock.calls = [];
+  const container = document.createElement("div");
+  container.className = "h-[500px] w-[1000px]";
+  await using screen = await render(panel, { container });
+  await screen.getByRole("button", { name: "Show file tree" }).click();
+  const tree = screen.getByLabelText("Changed files");
+  await expect.element(tree.getByTitle("+200 -0")).toBeVisible();
+  await expect.element(tree.getByTitle("+1 -1")).toBeVisible();
+  expect(mock.calls).not.toContain("1");
+  await tree.getByTitle("+1 -1").click();
+  await expect.element(screen.getByText("laterChange", { exact: true })).toBeVisible();
+  await expect
+    .poll(() => {
+      const line = screen
+        .getByText("laterChange", { exact: true })
+        .element()
+        .getBoundingClientRect();
+      return (
+        line.top >= container.getBoundingClientRect().top &&
+        line.bottom <= container.getBoundingClientRect().bottom
+      );
+    })
+    .toBe(true);
+  expect(mock.calls).toContain("later.ts");
+  await screen.getByRole("button", { name: "Load more files" }).last().click();
+  await expect.poll(() => mock.calls.includes("1")).toBe(true);
+  await expect
+    .element(screen.getByRole("button", { name: "Load more files" }))
+    .not.toBeInTheDocument();
+  expect(screen.getByText("laterChange", { exact: true }).all()).toHaveLength(1);
+  await screen.getByRole("button", { name: "Hide file tree" }).click();
+});
+
+it("loads the next page when the footer enters the viewport", async () => {
+  mock.mode = "auto";
+  mock.calls = [];
+  const container = document.createElement("div");
+  container.className = "h-[700px] w-[1000px]";
+  await using screen = await render(panel, { container });
+  await expect.poll(() => mock.calls.includes("1")).toBe(true);
+  await expect
+    .element(screen.getByRole("button", { name: "Load more files" }))
+    .not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Show file tree" }).click();
+  await screen.getByLabelText("Changed files").getByTitle("+1 -1").click();
+  await expect.element(screen.getByText("laterChange", { exact: true })).toBeVisible();
+  expect(mock.calls).not.toContain("later.ts");
 });

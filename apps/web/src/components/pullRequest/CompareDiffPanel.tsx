@@ -8,9 +8,11 @@ import {
   ProjectId,
   SourceControlProviderKind,
   type PullRequestCompareDiffInput,
-  type PullRequestDiffResult,
+  type PullRequestCompareDiffResult,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { orderDiffFilesForReview } from "@t3tools/client-runtime/diff-file-order";
+import { observeIntersection } from "~/lib/observeIntersection";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import { T, msg, useGT, useMessages, part, plural } from "gt-react";
 import {
@@ -81,7 +83,7 @@ const withheldReads = Atom.family((key: string) => {
   );
 });
 
-function diffSlice(data: PullRequestDiffResult, cursor: string | null) {
+function diffSlice(data: PullRequestCompareDiffResult, cursor: string | null) {
   return { ...data, source: data, cursor, omittedFileStats: data.omittedFileStats ?? [] };
 }
 
@@ -101,19 +103,25 @@ function BranchName({ value }: { value: string }) {
   );
 }
 
-export function CompareDiffPanel({
-  surface,
-  environmentId,
-  composerDraftTarget,
-  onBack,
-  onClose,
-}: {
+type ComparePanelProps = {
   surface: CompareSurface;
   environmentId: EnvironmentId;
   composerDraftTarget?: ScopedThreadRef | DraftId;
   onBack?: (() => void) | undefined;
   onClose?: () => void;
-}) {
+};
+
+export function CompareDiffPanel(props: ComparePanelProps) {
+  return <ComparePanel key={JSON.stringify([props.environmentId, props.surface.id])} {...props} />;
+}
+
+function ComparePanel({
+  surface,
+  environmentId,
+  composerDraftTarget,
+  onBack,
+  onClose,
+}: ComparePanelProps) {
   const gt = useGT();
   const messages = useMessages();
   const { baseRef, headRef, repository, url } = surface;
@@ -129,9 +137,50 @@ export function CompareDiffPanel({
       straight: surface.straight ?? false,
     },
   };
-  const query = useEnvironmentQuery(pullRequestEnvironment.compareDiff(target), messages);
-  const data = query.data;
   const registry = useContext(RegistryContext);
+  const [sliceState, setSliceState] = useState<{
+    cursor: string | null;
+    slices: ReadonlyArray<ReturnType<typeof diffSlice>>;
+  }>({ cursor: null, slices: [] });
+  const { cursor } = sliceState;
+  const pageAtom = (cursor: string | null) =>
+    pullRequestEnvironment.compareDiff({
+      ...target,
+      input: { ...target.input, ...(cursor !== null && { cursor }) },
+    });
+  const query = useEnvironmentQuery(pageAtom(cursor), messages);
+  const slices =
+    query.data && (cursor === null || (query.isSuccess && !query.isPending))
+      ? [...sliceState.slices, diffSlice(query.data, cursor)]
+      : sliceState.slices;
+  const data = slices[0]?.source;
+  const nextCursor = slices.at(-1)?.nextCursor ?? null;
+  const loadMore = () => {
+    if (query.error) return query.refresh();
+    if (nextCursor === null || cursor === nextCursor || query.isPending) return;
+    registry.refresh(pageAtom(nextCursor));
+    setSliceState({ cursor: nextCursor, slices });
+  };
+  const sentinelRef = (node: HTMLDivElement | null) => {
+    if (!node || query.error || query.isPending || cursor === nextCursor) return;
+    return observeIntersection(
+      node,
+      (entry) => {
+        if (entry.isIntersecting) loadMore();
+      },
+      { rootMargin: "240px" },
+    );
+  };
+  const pageButton =
+    nextCursor === null ? null : (
+      <Button size="xs" variant="outline" disabled={query.isPending} onClick={loadMore}>
+        {query.error
+          ? gt`Retry`
+          : query.isPending
+            ? gt`Loading more files...`
+            : gt`Load more files`}
+      </Button>
+    );
   const [paths, setPaths] = useState<string[]>([]);
   const results = useAtomValue(withheldReads(JSON.stringify([target, paths])));
   const readFile = (path: string) =>
@@ -144,8 +193,10 @@ export function CompareDiffPanel({
     if (!paths.includes(path)) setPaths([...paths, path]);
   };
   const refresh = () => {
-    query.refresh();
-    for (const path of paths) readFile(path);
+    registry.refresh(pageAtom(null));
+    setSliceState({ cursor: null, slices: [] });
+    setPaths([]);
+    reveal.cancel();
   };
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: {
@@ -177,21 +228,21 @@ export function CompareDiffPanel({
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [selection, setSelection] = useState<{ id: string; range: SelectedLineRange } | null>(null);
   const key = surface.id + ":" + ignoreWhitespace;
-  const model = diffModel(data ? [diffSlice(data, null)] : [], key, ignoreWhitespace);
+  const model = diffModel(slices, key, ignoreWhitespace);
   const expandedSlices = results.flatMap((result, index) => {
     const answer = result._tag === "Failure" ? null : AsyncResult.getOrElse(result, () => null);
     return answer ? [diffSlice(answer, paths[index] ?? null)] : [];
   });
   const expanded = diffModel(expandedSlices, key, ignoreWhitespace);
-  const loaded = new Map(
-    expanded.loadedFiles
-      .filter((file) => file.hunks.length > 0)
-      .map((file) => [resolveFileDiffPath(file), file]),
+  const omitted = new Map(
+    slices.flatMap((slice) => slice.omittedFileStats.map((file) => [file.path, file] as const)),
   );
-  const omitted = new Map(data?.omittedFileStats?.map((file) => [file.path, file]));
-  const allFiles = model.loadedFiles.map(
-    (file) => (file.hunks.length === 0 && loaded.get(resolveFileDiffPath(file))) || file,
-  );
+  const byPath = new Map(model.loadedFiles.map((file) => [resolveFileDiffPath(file), file]));
+  for (const file of expanded.loadedFiles) {
+    const path = resolveFileDiffPath(file);
+    if (!byPath.get(path)?.hunks.length) byPath.set(path, file);
+  }
+  const allFiles = [...byPath.values()];
   const treeStats = new Map(
     allFiles.map((file) => {
       const path = resolveFileDiffPath(file);
@@ -203,11 +254,34 @@ export function CompareDiffPanel({
       ] as const;
     }),
   );
-  const hasTests = allFiles.some((file) => isTestChangedFile(resolveFileDiffPath(file)));
-  const files = hideTestFiles
-    ? allFiles.filter((file) => !isTestChangedFile(resolveFileDiffPath(file)))
-    : allFiles;
-  const hiddenTestFileCount = allFiles.length - files.length;
+  const treeEntries = data?.fileStats
+    ? orderDiffFilesForReview(
+        data.fileStats.map((stat) => {
+          const file = byPath.get(stat.path);
+          const change = stat.changeType;
+          const status =
+            change === "added" || change === "deleted" || change === "renamed"
+              ? change
+              : "modified";
+          return {
+            ...stat,
+            status,
+            additionLines: file?.additionLines ?? [],
+            deletionLines: file?.deletionLines ?? [],
+          } as const;
+        }),
+        (entry) => entry.path,
+      )
+    : diffFileTreeEntries(allFiles, treeStats);
+  const visibleEntries = hideTestFiles
+    ? treeEntries.filter((entry) => !isTestChangedFile(entry.path))
+    : treeEntries;
+  const hasTests = treeEntries.some((entry) => isTestChangedFile(entry.path));
+  const files = visibleEntries.flatMap(({ path }) => {
+    const file = byPath.get(path);
+    return file ? [file] : [];
+  });
+  const hiddenTestFileCount = treeEntries.length - visibleEntries.length;
   const hiddenTestFilesLabel =
     hiddenTestFileCount > 0
       ? gt`${plural(
@@ -253,7 +327,7 @@ export function CompareDiffPanel({
   const items = files.map((fileDiff) => {
     const path = resolveFileDiffPath(fileDiff);
     const collapsed = folds.get(path) ?? settings.collapsed;
-    const id = buildFileDiffRenderKey(fileDiff);
+    const id = path;
     const comment = draft?.fileKey === id ? draft.comment : null;
     const range = comment?.selection;
     return {
@@ -271,18 +345,34 @@ export function CompareDiffPanel({
           : [],
       fileDiff,
       collapsed,
-      version: comment ? fnv1a32(comment.id + collapsed) : Number(collapsed),
+      version: fnv1a32(buildFileDiffRenderKey(fileDiff) + (comment?.id ?? "") + collapsed),
     };
   });
   const setCollapsed = (path: string, collapsed: boolean) =>
     setFolds((prev) => new Map(prev).set(path, collapsed));
   const allCollapsed = items.length > 0 && items.every((item) => item.collapsed);
-  const raw = model.parsedSlices[0];
+  const rawPatches = model.parsedSlices.filter((slice) => slice?.kind === "raw");
+  const renderFooter = () =>
+    rawPatches.length === 0 && nextCursor === null ? null : (
+      <>
+        {rawPatches.map((raw) => (
+          <div key={raw.text} className="overflow-auto p-4">
+            <p>{messages(raw.reason)}</p>
+            <pre>{raw.text}</pre>
+          </div>
+        ))}
+        {nextCursor !== null && (
+          <div ref={sentinelRef} className="flex justify-center py-2">
+            {pageButton}
+          </div>
+        )}
+      </>
+    );
   const repositoryUrl =
     surface.repositoryUrl ?? `https://${surface.host ?? "code.byted.org"}/${repository}`;
   const count = data?.changedFiles ?? 0;
   const countLabel = gt`${plural({ count }, { one: part`${{ count }} file`, other: part`${{ count }} files` })}`;
-  const withheldContent = data?.truncated === true || raw?.kind === "raw";
+  const withheldContent = slices.some((slice) => slice.truncated) || rawPatches.length > 0;
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
       <div className="grid min-w-0 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 border-b border-border/60">
@@ -394,7 +484,7 @@ export function CompareDiffPanel({
         </PullRequestMetaLine>
         <DiffDisplayControls
           diffLayout={settings.diffLayout}
-          hasFiles={items.length > 0}
+          hasFiles={treeEntries.length > 0}
           hasTests={hasTests}
           ignoreWhitespace={ignoreWhitespace}
           changeIgnoreWhitespace={setWhitespace}
@@ -412,7 +502,7 @@ export function CompareDiffPanel({
           }
         />
       </div>
-      {query.error ? (
+      {query.error && cursor === null ? (
         <PullRequestDiffUnavailableState
           error={query.error}
           provider={codebase}
@@ -422,12 +512,10 @@ export function CompareDiffPanel({
         />
       ) : !data ? (
         <DiffPanelLoadingState label={gt`Loading diff...`} />
-      ) : raw?.kind === "raw" ? (
-        <div className="overflow-auto p-4">
-          <p>{messages(raw.reason)}</p>
-          <pre>{raw.text}</pre>
-        </div>
-      ) : items.length === 0 ? (
+      ) : items.length === 0 &&
+        nextCursor === null &&
+        visibleEntries.length === 0 &&
+        rawPatches.length === 0 ? (
         hiddenTestFilesLabel !== null ? (
           <div className="flex flex-wrap items-center gap-2 px-4 py-5 text-sm text-muted-foreground">
             <p>{hiddenTestFilesLabel}</p>
@@ -459,6 +547,7 @@ export function CompareDiffPanel({
           >
             <StyledDiffCodeView<ReviewCommentContext>
               className="@container h-full overflow-auto [scrollbar-gutter:stable]"
+              renderCodeViewFooter={renderFooter}
               viewerRef={reveal.attach}
               unsafeCSSExtra={REPLACE_FILE_COUNTS_CSS}
               items={items}
@@ -517,27 +606,32 @@ export function CompareDiffPanel({
                 const path = resolveFileDiffPath(item.fileDiff);
                 const stat =
                   omitted.get(path) ??
-                  model.sourceFileStats.get(item.id) ??
+                  model.sourceFileStats.get(buildFileDiffRenderKey(item.fileDiff)) ??
+                  (item.fileDiff.hunks.length === 0
+                    ? data.fileStats?.find((file) => file.path === path)
+                    : undefined) ??
                   getDiffLineStat([item.fileDiff]);
                 const result = results[paths.indexOf(path)];
                 return (
                   <span className="flex items-center gap-2">
-                    {data.withheldFilesReadable && omitted.has(path) && !loaded.has(path) && (
-                      <Button
-                        size="micro"
-                        variant="warning-outline"
-                        disabled={result?.waiting || result?._tag === "Success"}
-                        onClick={() => loadFile(path)}
-                      >
-                        {result?._tag === "Failure"
-                          ? gt`Retry`
-                          : result?.waiting
-                            ? gt`Loading...`
-                            : result?._tag === "Success"
-                              ? gt`No text diff for this file.`
-                              : gt`Load diff`}
-                      </Button>
-                    )}
+                    {data.withheldFilesReadable &&
+                      omitted.has(path) &&
+                      item.fileDiff.hunks.length === 0 && (
+                        <Button
+                          size="micro"
+                          variant="warning-outline"
+                          disabled={result?.waiting || result?._tag === "Success"}
+                          onClick={() => loadFile(path)}
+                        >
+                          {result?._tag === "Failure"
+                            ? gt`Retry`
+                            : result?.waiting
+                              ? gt`Loading...`
+                              : result?._tag === "Success"
+                                ? gt`No text diff for this file.`
+                                : gt`Load diff`}
+                        </Button>
+                      )}
                     <PullRequestDiffStat
                       additions={stat.additions}
                       deletions={stat.deletions}
@@ -559,13 +653,13 @@ export function CompareDiffPanel({
             >
               <DiffFileTree
                 ariaLabel={gt`Changed files`}
-                entries={diffFileTreeEntries(files, treeStats)}
+                entries={visibleEntries}
+                footer={pageButton}
                 onSelectFile={(path) => {
-                  const item = items.find(({ fileDiff }) => resolveFileDiffPath(fileDiff) === path);
-                  if (item) {
-                    setCollapsed(path, false);
-                    reveal.request(item.id);
-                  }
+                  const item = items.find((item) => item.id === path);
+                  if (item) setCollapsed(path, false);
+                  else loadFile(path);
+                  reveal.request(path);
                 }}
               />
             </FileExplorerPane>

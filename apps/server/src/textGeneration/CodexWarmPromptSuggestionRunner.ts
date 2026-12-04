@@ -6,7 +6,9 @@ import {
 import { sanitizeNextTurnSuggestion } from "@t3tools/provider-core/server/textGenerationUtils";
 import { TextGenerationError } from "@t3tools/contracts";
 import * as Client from "effect-codex-app-server/client";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
@@ -198,7 +200,11 @@ export const makeWarmPromptSuggestionRunner = Effect.fn("CodexWarmPromptSuggesti
             );
           }).pipe(
             Effect.scoped,
-            Effect.onError(() => RcMap.invalidate(servers, key)),
+            Effect.onExit((exit) =>
+              Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)
+                ? RcMap.invalidate(servers, key)
+                : Effect.void,
+            ),
           ),
         );
       },

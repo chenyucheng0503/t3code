@@ -48,8 +48,7 @@ const EXEC_FILTER: LaunchArgFilter = {
   inlinePrefixes: [...SHARED_INLINE_PREFIXES, "--local-provider=", "--profile=", "-p="],
 };
 
-const filterLaunchArgs = (launchArgs: string | undefined, allowed: LaunchArgFilter) => {
-  const args = codexLaunchArgv(launchArgs);
+const filterLaunchArgs = (args: ReadonlyArray<string>, allowed: LaunchArgFilter) => {
   const kept: Array<string> = [];
 
   for (let index = 0; index < args.length; index++) {
@@ -85,7 +84,28 @@ const omitFeatureEnables = (args: ReadonlyArray<string>, features: ReadonlySet<s
   });
 
 export const codexExecLaunchArgs = (launchArgs?: string) =>
-  omitFeatureEnables(filterLaunchArgs(launchArgs, EXEC_FILTER), EXEC_DISABLED_FEATURES);
+  omitFeatureEnables(
+    filterLaunchArgs(codexLaunchArgv(launchArgs), EXEC_FILTER),
+    EXEC_DISABLED_FEATURES,
+  );
 
-export const codexMcpListLaunchArgs = (launchArgs?: string) =>
-  omitFeatureEnables(filterLaunchArgs(launchArgs, MCP_LIST_FILTER), MCP_LIST_DISABLED_FEATURES);
+export const codexMcpListLaunchArgs = (launchArgs?: string | ReadonlyArray<string>) =>
+  omitFeatureEnables(
+    filterLaunchArgs(
+      typeof launchArgs === "string" || launchArgs === undefined
+        ? codexLaunchArgv(launchArgs)
+        : launchArgs,
+      MCP_LIST_FILTER,
+    ),
+    MCP_LIST_DISABLED_FEATURES,
+  );
+
+export const codexSuggestionLaunchArgs = (launchArgs: string, version: string | null) => {
+  const [, ...args] = codexAppServerArgs(launchArgs, version);
+  // The prediction client owns the child's stdio transport.
+  const safeArgs = omitFeatureEnables(args, EXEC_DISABLED_FEATURES);
+  return safeArgs.filter(
+    (arg, index) =>
+      arg !== "--listen" && !arg.startsWith("--listen=") && safeArgs[index - 1] !== "--listen",
+  );
+};

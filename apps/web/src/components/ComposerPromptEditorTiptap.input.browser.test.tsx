@@ -1762,8 +1762,14 @@ it("lets a one-line placeholder's button take clicks and passes the rest to the 
     />,
   );
   const editor = editorIn(screen.container);
+  expect(screen.container.textContent).toContain("Run the tests");
+  expect(editor.state.doc.textContent).toBe("");
   await userEvent.click(editor.view.dom, { position: { x: 12, y: 12 } });
   await vi.waitFor(() => expect(editor.view.hasFocus()).toBe(true));
   await userEvent.click(screen.getByRole("button", { name: "Tab" }));
   expect(onClick).toHaveBeenCalledOnce();
+  await userEvent.click(editor.view.dom);
+  await userEvent.keyboard("hello");
+  expect(editor.state.doc.textContent).toBe("hello");
+  expect(screen.container.textContent).not.toContain("Run the tests");
 });

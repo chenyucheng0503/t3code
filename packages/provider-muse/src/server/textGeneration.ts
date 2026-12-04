@@ -9,6 +9,7 @@ import type { MuseSettings } from "../settings.ts";
 import { sanitizeBranchFragment, sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
+import { sanitizeNextTurnSuggestion } from "@t3tools/provider-core/server/textGenerationUtils";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -32,6 +33,7 @@ import {
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
   buildPrContentPrompt,
+  buildNextTurnSuggestionPrompt,
   buildThreadTitlePrompt,
 } from "@t3tools/provider-core/server/textGenerationPrompts";
 import {
@@ -399,6 +401,16 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     generatePrContent,
     generateBranchName,
     generateThreadTitle,
+    generateNextTurnSuggestion: Effect.fn("MuseTextGeneration.generateNextTurnSuggestion")(
+      function* (input) {
+        const generated = yield* runMuseJson({
+          operation: "generateNextTurnSuggestion",
+          modelSelection: input.modelSelection,
+          ...buildNextTurnSuggestionPrompt(input),
+        });
+        return { suggestion: sanitizeNextTurnSuggestion(generated.suggestion) };
+      },
+    ),
     generateReviewGuide,
     generateTranscriptionPostProcessing,
   } satisfies ProviderTextGeneration;

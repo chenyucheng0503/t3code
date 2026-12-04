@@ -602,6 +602,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta tab autocomplete predict next message claude codex ghost text")],
   },
   {
+    id: "prompt-suggestion-model",
+    title: msg("Prompt suggestion model"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [msg("next prompt model reasoning effort text generator")],
+  },
+  {
     id: "simlock-hosts",
     title: msg("Simlock device hosts (alpha)"),
     to: "/settings/labs",

@@ -1,0 +1,94 @@
+import * as NodeFS from "node:fs";
+import * as NodeReadline from "node:readline";
+import * as NodeNet from "node:net";
+
+const record = (text) => NodeFS.appendFileSync(process.env.SUGGESTION_LOG, text + "\n");
+if (process.argv.includes("list")) {
+  record("mcp list");
+  console.log('[{"name":"test","enabled":true}]');
+  process.exit(0);
+}
+if (
+  !process.argv.includes("app-server") ||
+  ![
+    "features.plugins=false",
+    "features.codex_hooks=false",
+    "features.hooks=false",
+    "mcp_servers.test.enabled=false",
+  ].every((arg) => process.argv.includes(arg))
+)
+  process.exit(2);
+const args = process.argv.slice(2);
+if (
+  args.includes("--enable=hooks") ||
+  args.includes("--listen") ||
+  !args.includes("thread_unload_delay_secs=0") ||
+  !args.includes("--cloud-skills-snapshot") ||
+  args.lastIndexOf("mcp_servers.test.enabled=false") < args.indexOf("mcp_servers.test.enabled=true")
+)
+  process.exit(5);
+record("app-server");
+let count = 0;
+const send = (frame) => console.log(JSON.stringify(frame));
+for await (const line of NodeReadline.createInterface({ input: process.stdin })) {
+  const { id, method, params } = JSON.parse(line);
+  if (!method) {
+    if (id === "approval") record("approval response");
+    continue;
+  }
+  record(method);
+  const reply = (result) => send({ id, result });
+  if (method === "initialize")
+    reply({
+      codexHome: process.cwd(),
+      platformFamily: "unix",
+      platformOs: "test",
+      userAgent: "test/1.0",
+    });
+  if (method === "thread/start") {
+    if (
+      !params.ephemeral ||
+      params.sandbox !== "read-only" ||
+      params.approvalPolicy !== "never" ||
+      NodeFS.realpathSync(params.cwd) !== NodeFS.realpathSync(process.cwd()) ||
+      !params.baseInstructions
+    )
+      process.exit(3);
+    reply({ thread: { id: String(++count) } });
+  }
+  if (method === "turn/start") {
+    const { threadId } = params;
+    if (params.effort !== "low" || params.model !== "gpt-6-luna") process.exit(4);
+
+    const notify = (method, fields) =>
+      send({ method, params: { threadId, turnId: "turn", ...fields } });
+
+    const mode = JSON.parse(params.input[0].text).recentTurns[0].text;
+    if (params.serviceTier !== (mode === "managed" ? undefined : "priority")) process.exit(6);
+    if (mode === "hang" || mode === "tool") {
+      reply({ turn: { id: "turn" } });
+      notify("turn/started", { turn: { id: "turn" } });
+    }
+    const socket = NodeNet.createConnection(Number(process.env.SUGGESTION_PROBE), "127.0.0.1", () =>
+      socket.write(process.pid + "\n"),
+    );
+    if (mode === "tool")
+      send({
+        id: "approval",
+        method: "item/commandExecution/requestApproval",
+        params: { threadId, turnId: "turn" },
+      });
+    else if (mode !== "hang") {
+      send({
+        id: "unrelated",
+        method: "item/commandExecution/requestApproval",
+        params: { threadId: "older-thread", turnId: "old" },
+      });
+      notify("item/agentMessage/delta", { delta: "“运行" });
+      notify("item/agentMessage/delta", { delta: "测试”" });
+      notify("turn/completed", { turn: { id: "turn", status: "completed" } });
+      reply({ turn: { id: "turn" } });
+    }
+  }
+  if (method === "turn/interrupt" || method === "thread/unsubscribe") reply({});
+}

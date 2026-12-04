@@ -399,6 +399,7 @@ export interface ProjectionRecordFilter {
   readonly checkpointIds?: ReadonlyArray<CheckpointId>;
   readonly messageRoles?: ReadonlyArray<OrchestrationV2ConversationMessage["role"]>;
   readonly recentMessageLimit?: number;
+  readonly firstHumanMessage?: true;
   readonly monitorNotificationsOnly?: boolean;
   /** User messages that are monitor notifications or delegated-completion wakes, through their partial index. */
   readonly delegatedTaskMessagesOnly?: true;
@@ -4659,9 +4660,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ${filter?.delegatedTaskMessagesOnly === true ? sql`AND ${sql.literal(DELEGATED_TASK_MESSAGE_CONDITION)}` : sql``}
                   ${filter?.messageRunIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(filter.messageRunIds)}))`}
                 ${
-                  filter?.recentMessageLimit === undefined
-                    ? sql`ORDER BY created_at ASC, message_id ASC`
-                    : sql`ORDER BY created_at DESC, message_id DESC LIMIT ${filter.recentMessageLimit}`
+                  filter?.firstHumanMessage
+                    ? sql`AND json_extract(payload_json, '$.createdBy') = 'user'
+                    AND NOT json_extract(payload_json, '$.streaming')
+                    AND json_extract(payload_json, '$.delegatedCompletion') IS NULL
+                    AND json_extract(payload_json, '$.notification') IS NULL
+                    AND json_extract(payload_json, '$.scheduledTaskId') IS NULL
+                    AND json_extract(payload_json, '$.senderThreadId') IS NULL
+                    AND json_extract(payload_json, '$.linkedSender') IS NULL
+                    AND json_extract(payload_json, '$.idleCompaction') IS NULL
+                    AND json_extract(payload_json, '$.workflowScript') IS NULL
+                    ORDER BY created_at ASC, message_id ASC LIMIT 1`
+                    : filter?.recentMessageLimit === undefined
+                      ? sql`ORDER BY created_at ASC, message_id ASC`
+                      : sql`ORDER BY created_at DESC, message_id DESC LIMIT ${filter.recentMessageLimit}`
                 }
               `.pipe(
                   Effect.map((rows) =>
@@ -4869,6 +4881,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ) {
           // Broad role reads keep the original query to avoid per-ID lookup overhead.
           const loadedMessageIds =
+            filter?.recentMessageLimit === undefined &&
             filter?.messageIds === undefined &&
             filter?.messageRunIds === undefined &&
             (filter?.messageRoles === undefined ||

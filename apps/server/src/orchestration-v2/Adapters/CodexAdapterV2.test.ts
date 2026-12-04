@@ -4008,7 +4008,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               result: {
                 sourceTurnId: nativeTurnId,
                 responseId: "resp-suggest",
-                text: "  add tests for subtract\n",
+                text: '  "add tests for subtract"\n',
                 inputTokens: 11448,
                 cachedInputTokens: 11264,
                 outputTokens: 16,

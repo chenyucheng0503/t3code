@@ -3,12 +3,23 @@ import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels
 import { useAuth } from "@clerk/react";
 import { Link } from "@tanstack/react-router";
 import {
+  DEFAULT_SERVER_SETTINGS,
   AgentFeedbackMode,
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
   MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 
+import { Equal } from "effect";
+import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
+import { resolvePromptSuggestionModelSelection } from "@t3tools/shared/serverSettings";
+import { useEnvironmentProviders } from "../../state/environments";
+import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
+import { getTextGenerationModelOptionsByInstance } from "../../modelSelection";
+import { useTextGenerationTargets } from "../../textGenerators";
+import { ProviderModelPicker } from "../chat/ProviderModelPicker";
+import { TraitsPicker } from "../chat/TraitsPicker";
+import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { Button } from "../ui/button";
@@ -18,6 +29,7 @@ import { Switch } from "../ui/switch";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { ScopedSwitch } from "./ScopedSwitch";
 import {
+  SETTINGS_PICKER_TRIGGER_CLASSNAME,
   SettingResetButton,
   SettingsPageContainer,
   SettingsRow,
@@ -45,6 +57,7 @@ export function LabsSettingsPanel() {
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
         <PromptSuggestionsRow />
+        <PromptSuggestionModelRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
         <AgentFeedbackRow />
@@ -289,7 +302,7 @@ function PromptSuggestionsRow() {
       serverScoped
       {...searchableSetting("prompt-suggestions-beta")}
       settingKeys={["promptSuggestionsEnabled"]}
-      description={gt`Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it. Each is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.`}
+      description={gt`Suggest a next message after a turn. Codex and Claude use native suggestions. Other providers use your suggestion model. Press Tab to fill an empty composer or Esc to dismiss.`}
       control={
         <ScopedSwitch
           settingKeys={["promptSuggestionsEnabled"]}
@@ -299,6 +312,91 @@ function PromptSuggestionsRow() {
           }
           aria-label={gt`Suggest next prompt`}
         />
+      }
+    />
+  );
+}
+
+function PromptSuggestionModelRow() {
+  const gt = useGT();
+  const setting = useSearchableSetting();
+  const scope = useOptionalSettingsScope();
+  const settings = useScopedSettings();
+  const update = useUpdateScopedSettings();
+  const environmentId = scope?.environment?.environmentId ?? null;
+  const environmentProviders = useEnvironmentProviders();
+  const providers =
+    (environmentId && environmentProviders.get(environmentId)) || EMPTY_SERVER_PROVIDERS;
+  const targets = useTextGenerationTargets({
+    environmentId,
+    settings,
+    projectId: null,
+    providers: providers.filter((provider) => provider.supportsTextGeneration !== false),
+    selections: [settings.promptSuggestionModelSelection, settings.textGenerationModelSelection],
+  });
+  const selection = resolvePromptSuggestionModelSelection(settings, targets.providers);
+  const entry = targets.entries.find((entry) => entry.instanceId === selection.instanceId);
+  const disabledReason = useScopedModelDisabledReason(settings, targets.entries, true);
+  const save = (next: typeof selection) => update({ promptSuggestionModelSelection: next });
+  return (
+    <SettingsRow
+      serverScoped
+      {...setting("prompt-suggestion-model")}
+      settingKeys={["promptSuggestionModelSelection"]}
+      description={gt`Choose the model and reasoning effort for generated prompt suggestions.`}
+      resetAction={
+        !Equal.equals(
+          settings.promptSuggestionModelSelection,
+          DEFAULT_SERVER_SETTINGS.promptSuggestionModelSelection,
+        ) && (
+          <SettingResetButton
+            ariaLabel={gt`Reset suggestion model`}
+            onClick={() => save(DEFAULT_SERVER_SETTINGS.promptSuggestionModelSelection)}
+          />
+        )
+      }
+      control={
+        environmentId && targets.entries.some((target) => target.enabled && target.isAvailable) ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <ProviderModelPicker
+              environmentId={environmentId}
+              activeInstanceId={selection.instanceId}
+              model={selection.model}
+              lockedProvider={null}
+              instanceEntries={targets.entries}
+              modelOptionsByInstance={getTextGenerationModelOptionsByInstance(
+                settings,
+                targets.providers,
+                selection.instanceId,
+                selection.model,
+              )}
+              getModelDisabledReason={disabledReason}
+              triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+              onInstanceModelChange={(instanceId, model) =>
+                save(pickModelSelection(selection, instanceId, model))
+              }
+            />
+            {entry && (
+              <TraitsPicker
+                provider={entry.driverKind}
+                models={entry.models}
+                model={selection.model}
+                modelOptions={selection.options ?? []}
+                allowPromptInjectedEffort={false}
+                triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                onModelOptionsChange={(options) =>
+                  save(createModelSelection(selection.instanceId, selection.model, options))
+                }
+              />
+            )}
+          </div>
+        ) : (
+          <span className="text-sm text-muted-foreground">
+            {environmentId
+              ? gt`No text generation providers available.`
+              : gt`Connect an environment first.`}
+          </span>
+        )
       }
     />
   );

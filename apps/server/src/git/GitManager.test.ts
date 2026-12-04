@@ -252,6 +252,7 @@ const layerGitFixtureTemplates = Layer.effect(
     yield* runGit(repo, ["commit", "-m", "Initial commit"]);
     const bareRemote = yield* makeTempDir("t3code-git-remote-template-");
     yield* runGit(bareRemote, ["init", "--bare", "--template="]);
+    yield* runGit(bareRemote, ["--git-dir=.", "config", "core.hooksPath", "hooks"]);
     yield* fs.makeDirectory(NodePath.join(bareRemote, "hooks"), { recursive: true });
     return { repo, bareRemote };
   }),
@@ -335,6 +336,7 @@ function createTextGeneration(
       Effect.succeed({
         title: "Update workflow",
       }),
+    generateNextTurnSuggestion: () => Effect.die("unused"),
     generateReviewGuide: () => Effect.succeed({ stops: [] }),
     generateTranscriptionPostProcessing: () =>
       Effect.succeed({ transcription: "processed transcript" }),
@@ -386,6 +388,7 @@ function createTextGeneration(
             }),
         ),
       ),
+    generateNextTurnSuggestion: () => Effect.die("unused"),
     generateReviewGuide: (input) => implementation.generateReviewGuide(input),
     generateTranscriptionPostProcessing: (input) =>
       implementation.generateTranscriptionPostProcessing(input),

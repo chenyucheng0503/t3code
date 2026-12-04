@@ -8,7 +8,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { offeredPromptSuggestion } from "./usePromptSuggestion";
+import { offeredPromptSuggestion, promptSuggestionToAccept } from "./usePromptSuggestion";
 
 const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
 const run = (
@@ -68,4 +68,10 @@ describe("offeredPromptSuggestion", () => {
     const unseen = run(RunId.make("run-3"), 3, "cancelled", false);
     expect(offeredPromptSuggestion(suggestion, summary(unseen), [turn])).toBeNull();
   });
+});
+
+it("does not fill the composer during composition or after typing", () => {
+  expect(promptSuggestionToAccept("继续", "", true)).toBeNull();
+  expect(promptSuggestionToAccept("继续", "写")).toBeNull();
+  expect(promptSuggestionToAccept("继续", "")).toBe("继续");
 });

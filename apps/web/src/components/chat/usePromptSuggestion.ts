@@ -52,8 +52,12 @@ export function offeredPromptSuggestion<Suggestion extends { readonly runId: Run
  * The suggestion to insert when Tab or the hint accepts it. The hint unmounts a render after
  * typing starts, so a late accept must not prepend the suggestion to a draft that has text.
  */
-export function promptSuggestionToAccept(suggestion: string | null, draft: string): string | null {
-  return draft.length === 0 ? suggestion : null;
+export function promptSuggestionToAccept(
+  suggestion: string | null,
+  draft: string,
+  isComposing = false,
+): string | null {
+  return !isComposing && draft.length === 0 ? suggestion : null;
 }
 
 /**
@@ -65,7 +69,6 @@ export function usePromptSuggestion(
   thread: Thread | undefined,
   runs: ReadonlyArray<OrchestrationV2Run>,
 ): { readonly suggestion: string | null; readonly dismiss: () => void } {
-  // Older servers decode the missing setting as false, so true also proves the method exists.
   const enabled = useServerConfigs().get(environmentId)?.settings.promptSuggestionsEnabled === true;
   // Suggestions target keyboard and mouse setups, so skip devices with no mouse or trackpad at all.
   const hasFinePointer = useMediaQuery("(any-pointer: fine)");
@@ -82,7 +85,9 @@ export function usePromptSuggestion(
   const offered = offeredPromptSuggestion(data, thread?.latestRun, runs);
   return {
     suggestion:
-      offered && !dismissed.has(dismissKey(environmentId, offered.runId)) ? offered.text : null,
+      enabled && offered && !dismissed.has(dismissKey(environmentId, offered.runId))
+        ? offered.text
+        : null,
     dismiss: () => {
       if (offered === null) return;
       dismissedKeys = new Set(dismissedKeys).add(dismissKey(environmentId, offered.runId));

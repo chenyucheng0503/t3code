@@ -220,6 +220,9 @@ export function buildProviderInstanceUpdatePatch(input: {
   readonly settings: Pick<ServerSettings, "providerInstances">;
   readonly instanceId: ProviderInstanceId;
   readonly instance: ProviderInstanceConfig;
+  readonly promptSuggestionModelSelection?:
+    | ServerSettings["promptSuggestionModelSelection"]
+    | undefined;
   readonly textGenerationModelSelection?:
     | ServerSettings["textGenerationModelSelection"]
     | undefined;
@@ -229,6 +232,9 @@ export function buildProviderInstanceUpdatePatch(input: {
       ...input.settings.providerInstances,
       [input.instanceId]: input.instance,
     },
+    ...(input.promptSuggestionModelSelection !== undefined
+      ? { promptSuggestionModelSelection: input.promptSuggestionModelSelection }
+      : {}),
     ...(input.textGenerationModelSelection !== undefined
       ? { textGenerationModelSelection: input.textGenerationModelSelection }
       : {}),

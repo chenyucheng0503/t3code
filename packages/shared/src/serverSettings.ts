@@ -175,6 +175,18 @@ export function resolveSpeechPostProcessingModelSelection(
     : settings.textGenerationModelSelection;
 }
 
+export function resolvePromptSuggestionModelSelection(
+  settings: ServerSettings,
+  providers?: ReadonlyArray<ServerProvider>,
+): ModelSelection {
+  const selection = settings.promptSuggestionModelSelection;
+  return selection &&
+    isModelSelectionProviderEnabled(settings, selection) &&
+    isTextGenerationTargetUsable(settings, providers, selection.instanceId)
+    ? selection
+    : settings.textGenerationModelSelection;
+}
+
 export interface PersistedServerObservabilitySettings {
   readonly otlpTracesUrl: string | undefined;
   readonly otlpMetricsUrl: string | undefined;
@@ -389,7 +401,6 @@ export function applyServerSettingsPatch(
   rawPatch: ServerSettingsPatch,
 ): ServerSettings {
   const patch = translateLegacyProjectOverridePatch(current, rawPatch);
-  const selectionPatch = patch.textGenerationModelSelection;
   const {
     migrateModelPreferences,
     setModelFavorites,
@@ -673,23 +684,23 @@ export function applyServerSettingsPatch(
     providerHealthRefreshInterval: resolvedBackgroundActivity.providerHealthRefreshInterval,
     backgroundActivityProfile: resolvedBackgroundActivity.profile,
   };
-  if (!selectionPatch) {
-    return nextWithReplacements;
+  for (const key of ["textGenerationModelSelection", "promptSuggestionModelSelection"] as const) {
+    const selectionPatch = patch[key];
+    if (!selectionPatch) continue;
+    const selection = current[key];
+    const options = shouldReplaceTextGenerationModelSelection(selectionPatch)
+      ? selectionPatch.options
+      : mergeModelSelectionOptionsById({
+          current: selection.options,
+          patch: selectionPatch.options,
+        });
+    nextWithReplacements[key] = createModelSelection(
+      selectionPatch.instanceId ?? selection.instanceId,
+      selectionPatch.model ?? selection.model,
+      options,
+    );
   }
-
-  const instanceId = selectionPatch.instanceId ?? current.textGenerationModelSelection.instanceId;
-  const model = selectionPatch.model ?? current.textGenerationModelSelection.model;
-  const options = shouldReplaceTextGenerationModelSelection(selectionPatch)
-    ? selectionPatch.options
-    : mergeModelSelectionOptionsById({
-        current: current.textGenerationModelSelection.options,
-        patch: selectionPatch.options,
-      });
-
-  return {
-    ...nextWithReplacements,
-    textGenerationModelSelection: createModelSelection(instanceId, model, options),
-  };
+  return nextWithReplacements;
 }
 
 export function resolveModelPreferences(

@@ -376,7 +376,7 @@ const layerTest = Layer.mergeAll(
   Layer.provide(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
-  Layer.provide(ServerSettings.layerTest()),
+  Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provide(layerGitWorkflowTest),
   Layer.provide(layerProjectServiceTest),
@@ -3704,6 +3704,13 @@ const writeHtmlRenderRun = Effect.fn("test.writeHtmlRenderRun")(function* (input
   });
   return { runId, pagePath };
 });
+
+const holdQueueAfterRestart = (projectId: ProjectId) =>
+  Effect.flatMap(ServerSettings.ServerSettingsService, (settings) =>
+    settings.updateSettings({
+      projectSettingsOverrides: { [projectId]: { continueThreadsAfterServerUpdate: false } },
+    }),
+  );
 
 it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   it.effect("deleting a thread deletes its subagent threads", () =>
@@ -11779,13 +11786,15 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
         const threadId = ThreadId.make(`queue-hold-${trigger}-${started}`);
+        const projectId = ProjectId.make(`${threadId}:project`);
+        yield* holdQueueAfterRestart(projectId);
         yield* orchestrator.dispatch({
           type: "thread.create",
           createdBy: "user",
           creationSource: "web",
           commandId: CommandId.make(`${threadId}:create`),
           threadId,
-          projectId: ProjectId.make(`${threadId}:project`),
+          projectId,
           title: "Recover queue",
           modelSelection,
           runtimeMode: "full-access",
@@ -12045,7 +12054,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             },
           ],
         });
-        const expectResent = Effect.gen(function* () {
+        const expectResent = Effect.fnUntraced(function* (startPending: boolean) {
           const child = yield* orchestrator.getThreadProjection(threadId);
           assert.deepEqual(
             child.runs.map((row) => [row.id, row.status, row.startedAt]),
@@ -12057,16 +12066,16 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           );
           assert.deepEqual(
             starts.filter((effect) => effect.status === "pending").map((effect) => effect.request),
-            [{ type: "provider-turn.start", runId: run.id }],
+            startPending ? [{ type: "provider-turn.start", runId: run.id }] : [],
           );
         });
         yield* recovery.reconcile(trigger);
-        yield* expectResent;
+        yield* expectResent(trigger === "startup");
         // The server stops again before the worker sent the prompt.
         yield* TestClock.adjust("1 second");
         yield* recovery.reconcile("startup");
         yield* orchestrator.recoverDelegatedTasks;
-        yield* expectResent;
+        yield* expectResent(true);
         assert.deepInclude((yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0], {
           status: "running",
           result: null,
@@ -12080,13 +12089,15 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
       const events = yield* EventSink.EventSinkV2;
       const threadId = ThreadId.make("queue-hold-provider-wake");
+      const projectId = ProjectId.make(`${threadId}:project`);
+      yield* holdQueueAfterRestart(projectId);
       yield* orchestrator.dispatch({
         type: "thread.create",
         createdBy: "user",
         creationSource: "web",
         commandId: CommandId.make(`${threadId}:create`),
         threadId,
-        projectId: ProjectId.make(`${threadId}:project`),
+        projectId,
         title: "Wake beside a held queue",
         modelSelection,
         runtimeMode: "full-access",

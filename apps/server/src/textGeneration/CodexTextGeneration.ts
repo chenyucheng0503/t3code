@@ -9,6 +9,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import {
   type CodexSettings,
+  type ModelSelection,
   DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
   type ServerProvider,
   TextGenerationError,
@@ -16,12 +17,18 @@ import {
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 
+import {
+  makeWarmPromptSuggestionRunner,
+  type WarmLaunch,
+} from "./CodexWarmPromptSuggestionRunner.ts";
+import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import {
   codexExecLaunchArgs,
   codexMcpListLaunchArgs,
+  codexSuggestionLaunchArgs,
   resolveCodexLaunchArgs,
 } from "../provider/codexLaunchArgs.ts";
 import { codexAppServerEnvironment } from "../provider/CodexProvider.ts";
@@ -62,9 +69,31 @@ const codexMcpServersOff = (names: ReadonlyArray<string>): string | null =>
     : `mcp_servers={${names.map((name) => `${JSON.stringify(name)}={enabled=false}`).join(",")}}`;
 // Codex splits -c keys at the first "=" and on every dot, so only those names take a dotted flag.
 const codexMcpServerOffFlags = (names: ReadonlyArray<string>) =>
-  names
-    .filter((name) => !name.includes(".") && !name.includes("="))
-    .flatMap((name) => ["--config", `mcp_servers.${name}.enabled=false`]);
+  names.flatMap((name) =>
+    name.includes(".") || name.includes("=")
+      ? []
+      : ["--config", `mcp_servers.${name}.enabled=false`],
+  );
+const CODEX_NO_HOOK_ARGS = [
+  "--config",
+  "features.codex_hooks=false",
+  "--config",
+  "features.hooks=false",
+] as const;
+
+function isolatedLaunchArgs(args: ReadonlyArray<string>, servers: ReadonlyArray<string>) {
+  const off = codexMcpServersOff(servers);
+  // A user table can replace ours, while individual server settings need a trailing override.
+  const overridesTable = args.some((arg) => /\bmcp_servers\s*=/.test(arg));
+  return [
+    ...(off ? ["--config", off] : []),
+    ...args,
+    ...CODEX_NO_PLUGIN_ARGS,
+    ...(off && overridesTable ? ["--config", off] : []),
+    ...codexMcpServerOffFlags(servers),
+  ];
+}
+
 const encodeJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 type CodexTextGenerationSnapshot = Pick<ServerProvider, "models" | "version" | "installedVersion">;
 // Codex's own snake_case feature names; Codex special-cases an ephemeral "thread_title".
@@ -74,6 +103,7 @@ const CODEX_THREAD_SOURCE = {
   generatePrContent: "pr_content",
   generateBranchName: "branch_name",
   generateReviewGuide: "review_guide",
+  generateNextTurnSuggestion: "prompt_suggestion",
   generateTranscriptionPostProcessing: "transcription_post_processing",
 } as const satisfies Record<TextGenerationOperations.Operation, string>;
 // Without it `codex exec` tags these threads "user", like a user's own chat. Codex 0.150 added it.
@@ -225,33 +255,103 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         { concurrency: "unbounded" },
       );
       if (exitCode !== 0) {
-        yield* Effect.logWarning("codex mcp list failed; text generation keeps its MCP servers", {
-          reason: "exit",
-          exitCode,
+        return yield* new TextGenerationError({
+          operation: "listMcpServers",
+          detail: "Could not enumerate Codex MCP servers.",
         });
-        return [];
       }
-      const servers = yield* decodeCodexMcpServers(stdout).pipe(
-        Effect.tapError(() =>
-          Effect.logWarning("codex mcp list failed; text generation keeps its MCP servers", {
-            reason: "decode",
-          }),
-        ),
-      );
+      const servers = yield* decodeCodexMcpServers(stdout);
       return servers.filter((server) => server.enabled).map((server) => server.name);
     },
     Effect.scoped,
-    Effect.timeoutOption(CODEX_MCP_LIST_TIMEOUT_MS),
-    Effect.flatMap(
-      Option.match({
-        onNone: () =>
-          Effect.logWarning("codex mcp list failed; text generation keeps its MCP servers", {
-            reason: "timeout",
-          }).pipe(Effect.as<ReadonlyArray<string>>([])),
-        onSome: (names) => Effect.succeed(names),
-      }),
-    ),
-    Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    Effect.timeout(CODEX_MCP_LIST_TIMEOUT_MS),
+  );
+
+  const resolveLaunch = Effect.fn("CodexTextGeneration.resolveLaunch")(function* (
+    operation: TextGenerationOperations.Operation,
+    modelSelection: ModelSelection,
+  ) {
+    const resolved = resolveRuntime
+      ? yield* resolveRuntime.pipe(
+          Effect.mapError((cause) => new TextGenerationError({ operation, detail: cause.detail })),
+        )
+      : undefined;
+    const effectiveConfig = resolved?.config ?? codexConfig;
+    const effectiveEnvironment = resolved?.environment ?? resolvedEnvironment;
+    const snapshot = yield* getSnapshot;
+    const models = snapshot.models;
+    const requestedModel = modelSelection.model;
+    const listed = models.filter((candidate) => !candidate.isCustom);
+    // An unlisted slug is one this account can't run, e.g. gpt-6-luna on a ChatGPT login.
+    const requestedFamily = codexModelFamily(requestedModel);
+    const matchedModel =
+      models.find((candidate) => candidate.slug === requestedModel)?.slug ??
+      // Managed snapshots omit configured custom models; send those as requested.
+      readCustomModelEntries(codexConfig.customModels).find(
+        (entry) => entry.slug === requestedModel,
+      )?.slug ??
+      listed.find((candidate) => codexModelFamily(candidate.slug) === requestedFamily)?.slug;
+    const model =
+      matchedModel ??
+      listed.find((candidate) => candidate.isDefault)?.slug ??
+      listed.find((candidate) => !candidate.isLegacy)?.slug ??
+      listed[0]?.slug ??
+      requestedModel;
+    // The selection's options were chosen for the requested model and may not fit a fallback.
+    const fellBack = matchedModel === undefined && model !== requestedModel;
+    const launchArgs = resolveCodexLaunchArgs(effectiveConfig.launchArgs, effectiveEnvironment);
+    const reasoningEffort =
+      (fellBack
+        ? undefined
+        : getModelSelectionStringOptionValue(modelSelection, "reasoningEffort")) ??
+      DEFAULT_TEXT_GENERATION_REASONING_EFFORT;
+    const serviceTier =
+      resolved || fellBack ? undefined : getCodexServiceTierOptionValue(modelSelection);
+    const binary = effectiveConfig.binaryPath || "codex";
+    const env = {
+      ...codexAppServerEnvironment(effectiveEnvironment),
+      ...(effectiveConfig.homePath
+        ? {
+            CODEX_HOME: expandHomePath(effectiveConfig.homePath, yield* HostProcess.HomeDirectory),
+          }
+        : {}),
+    };
+    return {
+      snapshot,
+      model,
+      reasoningEffort,
+      serviceTier,
+      binary,
+      env,
+      launchArgs,
+      revision: resolved?.revision,
+    };
+  });
+
+  const warmRunner = yield* makeWarmPromptSuggestionRunner(
+    Effect.fn("CodexTextGeneration.openSuggestionServer")(function* (launch: WarmLaunch) {
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-suggestion-" });
+      const servers = yield* listEnabledMcpServers({
+        ...launch,
+        cwd,
+        launchArgs: codexMcpListLaunchArgs(launch.launchArgs),
+      });
+      const args = [
+        "app-server",
+        ...isolatedLaunchArgs(launch.launchArgs, servers),
+        ...CODEX_NO_HOOK_ARGS,
+      ];
+      const command = yield* resolveSpawnCommand(launch.binary, args, { env: launch.env });
+      const child = yield* commandSpawner.spawn(
+        ChildProcess.make(command.command, command.args, {
+          cwd,
+          env: launch.env,
+          shell: command.shell,
+          forceKillAfter: "1 second",
+        }),
+      );
+      return { child, cwd };
+    }),
   );
 
   const runCodexJson = Effect.fn("runCodexJson")(function* <S extends Schema.Top>({
@@ -278,78 +378,24 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     );
 
     const runCodexCommand = Effect.fn("runCodexJson.runCodexCommand")(function* () {
-      const resolved = resolveRuntime
-        ? yield* resolveRuntime.pipe(
-            Effect.mapError(
-              (cause) => new TextGenerationError({ operation, detail: cause.detail }),
-            ),
-          )
-        : undefined;
-      const effectiveConfig = resolved?.config ?? codexConfig;
-      const effectiveEnvironment = resolved?.environment ?? resolvedEnvironment;
-      const snapshot = yield* getSnapshot;
-      const models = snapshot.models;
-      const requestedModel = modelSelection.model;
-      const listed = models.filter((candidate) => !candidate.isCustom);
-      // An unlisted slug is one this account can't run, e.g. gpt-6-luna on a ChatGPT login.
-      const requestedFamily = codexModelFamily(requestedModel);
-      const matchedModel =
-        models.find((candidate) => candidate.slug === requestedModel)?.slug ??
-        // Managed snapshots omit configured custom models; send those as requested.
-        readCustomModelEntries(codexConfig.customModels).find(
-          (entry) => entry.slug === requestedModel,
-        )?.slug ??
-        listed.find((candidate) => codexModelFamily(candidate.slug) === requestedFamily)?.slug;
-      const model =
-        matchedModel ??
-        listed.find((candidate) => candidate.isDefault)?.slug ??
-        listed.find((candidate) => !candidate.isLegacy)?.slug ??
-        listed[0]?.slug ??
-        requestedModel;
-      // The selection's options were chosen for the requested model and may not fit a fallback.
-      const fellBack = matchedModel === undefined && model !== requestedModel;
-      const launchArgs = resolveCodexLaunchArgs(effectiveConfig.launchArgs, effectiveEnvironment);
-      const reasoningEffort =
-        (fellBack
-          ? undefined
-          : getModelSelectionStringOptionValue(modelSelection, "reasoningEffort")) ??
-        DEFAULT_TEXT_GENERATION_REASONING_EFFORT;
-      const serviceTier =
-        resolved || fellBack ? undefined : getCodexServiceTierOptionValue(modelSelection);
-      const binary = effectiveConfig.binaryPath || "codex";
-      const env = {
-        ...codexAppServerEnvironment(effectiveEnvironment),
-        ...(effectiveConfig.homePath
-          ? {
-              CODEX_HOME: expandHomePath(
-                effectiveConfig.homePath,
-                yield* HostProcess.HomeDirectory,
-              ),
-            }
-          : {}),
-      };
+      const { snapshot, model, reasoningEffort, serviceTier, binary, env, launchArgs } =
+        yield* resolveLaunch(operation, modelSelection);
       const enabledMcpServers = yield* listEnabledMcpServers({
         binary,
         cwd,
         env,
         launchArgs: codexMcpListLaunchArgs(launchArgs),
-      });
-      const mcpServersOff = codexMcpServersOff(enabledMcpServers);
-      const execLaunchArgs = codexExecLaunchArgs(launchArgs);
-      // A launch-arg mcp_servers={...} table replaces ours and can re-enable dotted names.
-      const launchArgsSetMcpTable = execLaunchArgs.some((arg) => /\bmcp_servers\s*=/.test(arg));
+      }).pipe(
+        Effect.tapError(() =>
+          Effect.logWarning("codex mcp list failed; text generation keeps its MCP servers"),
+        ),
+        Effect.orElseSucceed((): ReadonlyArray<string> => []),
+      );
       const spawnCommand = yield* resolveSpawnCommand(
         binary,
         [
           "exec",
-          // Before launch args: a later table would replace servers their -c flags define.
-          ...(mcpServersOff ? ["--config", mcpServersOff] : []),
-          ...execLaunchArgs,
-          // A user's MCP server could act on the text-generation prompt.
-          ...CODEX_NO_PLUGIN_ARGS,
-          ...(mcpServersOff && launchArgsSetMcpTable ? ["--config", mcpServersOff] : []),
-          // After launch args, so a launch arg's enabled=true cannot turn a server back on.
-          ...codexMcpServerOffFlags(enabledMcpServers),
+          ...isolatedLaunchArgs(codexExecLaunchArgs(launchArgs), enabledMcpServers),
           "--ephemeral",
           ...codexThreadSourceArgs(snapshot, operation),
           "--skip-git-repo-check",
@@ -359,11 +405,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           model,
           "--config",
           `model_reasoning_effort="${reasoningEffort}"`,
-          // Current Codex gives hooks precedence over the historical codex_hooks alias.
-          "--config",
-          "features.codex_hooks=false",
-          "--config",
-          "features.hooks=false",
+          ...CODEX_NO_HOOK_ARGS,
           ...(serviceTier ? ["--config", `service_tier="${serviceTier}"`] : []),
           "--output-schema",
           schemaPath,
@@ -372,7 +414,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           ...imagePaths.flatMap((imagePath) => ["--image", imagePath]),
           "-",
         ],
-        { env: effectiveEnvironment },
+        { env },
       );
       const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
         env,
@@ -464,5 +506,36 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     }).pipe(Effect.ensuring(cleanup));
   });
 
-  return TextGenerationOperations.fromRunner("CodexTextGeneration", runCodexJson);
+  return {
+    ...TextGenerationOperations.fromRunner("CodexTextGeneration", runCodexJson),
+    generateNextTurnSuggestion: Effect.fn("CodexTextGeneration.generateNextTurnSuggestion")(
+      function* (input) {
+        const { binary, env, launchArgs, revision, model, reasoningEffort, serviceTier, snapshot } =
+          yield* resolveLaunch("generateNextTurnSuggestion", input.modelSelection);
+        return yield* warmRunner(
+          {
+            binary,
+            env,
+            launchArgs: codexSuggestionLaunchArgs(
+              launchArgs,
+              snapshot.installedVersion ?? snapshot.version,
+            ),
+            revision,
+          },
+          { input, model, reasoningEffort, serviceTier },
+        );
+      },
+      Effect.scoped,
+      Effect.timeoutOrElse({
+        duration: "15 seconds",
+        orElse: () =>
+          Effect.fail(
+            new TextGenerationError({
+              operation: "generateNextTurnSuggestion",
+              detail: "Codex suggestion timed out.",
+            }),
+          ),
+      }),
+    ),
+  } satisfies ProviderTextGeneration;
 });

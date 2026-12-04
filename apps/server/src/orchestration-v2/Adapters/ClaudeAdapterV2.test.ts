@@ -20416,7 +20416,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         harness.sdkMessages,
         claudeSdkFrame({
           type: "prompt_suggestion",
-          suggestion: "Open the release notes",
+          suggestion: "`Open the release notes`",
           uuid: "00000000-0000-4000-8000-000000000694",
           session_id: WAKE_NATIVE_SESSION,
         }),

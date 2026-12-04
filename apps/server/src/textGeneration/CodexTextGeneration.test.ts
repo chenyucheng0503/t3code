@@ -16,6 +16,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -250,6 +251,70 @@ function withFakeCodexEnv<A, E, R>(
 }
 
 it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
+  it.effect.each(["warm", "managed", "tool", "hang"] as const)(
+    "uses an ephemeral, cancellable warm server (%s)",
+    (mode) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped();
+        const log = path.join(dir, "requests");
+        const probe = yield* makeProcessProbe;
+        const fixture = yield* fs.readFileString(
+          yield* path.fromFileUrl(
+            new URL("./testing/CodexPromptSuggestion.fixture.mjs", import.meta.url),
+          ),
+        );
+        const binaryPath = writeFakeCli({
+          directory: dir,
+          name: "codex",
+          source: fixture,
+          env: { SUGGESTION_LOG: log, SUGGESTION_PROBE: String(probe.port) },
+        });
+        const config = decodeCodexSettings({
+          binaryPath,
+          launchArgs:
+            "--cloud-skills-snapshot snapshot.json --listen off --enable=hooks -c mcp_servers.test.enabled=true",
+        });
+        const service = yield* makeCodexTextGeneration(
+          config,
+          undefined,
+          undefined,
+          mode === "managed"
+            ? Effect.sync(() => ({ config, environment: { ...process.env }, revision: "1" }))
+            : undefined,
+        );
+        const predict = () =>
+          service.generateNextTurnSuggestion({
+            cwd: dir,
+            recentTurns: [{ role: "user", text: mode }],
+            modelSelection: createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna", [
+              { id: "serviceTier", value: "priority" },
+            ]),
+          });
+        if (mode === "warm" || mode === "managed") {
+          expect(yield* predict()).toEqual({ suggestion: "运行测试" });
+          expect(yield* predict()).toEqual({ suggestion: "运行测试" });
+          const calls = (yield* fs.readFileString(log)).trim().split("\n");
+          expect(calls.filter((line) => line === "app-server")).toHaveLength(1);
+          expect(calls.filter((line) => line === "initialize")).toHaveLength(1);
+          expect(calls.filter((line) => line === "mcp list")).toHaveLength(1);
+          expect(calls.filter((line) => line === "thread/start")).toHaveLength(2);
+          yield* probe.started;
+          yield* TestClock.adjust("10 minutes");
+          yield* probe.exited;
+        } else {
+          const fiber = yield* predict().pipe(Effect.forkScoped);
+          yield* probe.started;
+          if (mode === "hang") yield* Fiber.interrupt(fiber);
+          expect(Exit.isFailure(yield* Fiber.await(fiber))).toBe(true);
+          const calls = yield* fs.readFileString(log);
+          expect(calls).toContain("turn/interrupt");
+          if (mode === "tool") expect(calls).toContain("approval response");
+        }
+      }),
+  );
+
   it.effect.each(["exec", "mcp list"] as const)(
     "kills a stalled %s CLI when its request is interrupted",
     (command) =>
@@ -816,6 +881,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           generateCommitMessage: () => Effect.die("unused"),
           generatePrContent: () => Effect.die("unused"),
           generateBranchName: () => Effect.die("unused"),
+          generateNextTurnSuggestion: () => Effect.die("unused"),
           generateReviewGuide: () => Effect.die("unused"),
           generateTranscriptionPostProcessing: () => Effect.die("unused"),
           generateThreadTitle: (input) =>
@@ -929,6 +995,7 @@ it.effect(
           generateBranchName: () => Effect.die("unused"),
           generateThreadTitle: () => Effect.die("unused"),
           generateTranscriptionPostProcessing: () => Effect.die("unused"),
+          generateNextTurnSuggestion: () => Effect.die("unused"),
           generateReviewGuide: (input) =>
             Effect.sync(() => {
               calls.push(input.modelSelection);

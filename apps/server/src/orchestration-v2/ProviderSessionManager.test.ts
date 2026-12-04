@@ -3681,6 +3681,33 @@ it.effect(
         yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
         const queue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
         const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        yield* eventSink.write({
+          events: [
+            {
+              ...created,
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.created",
+              runId,
+              payload: {
+                id: runId,
+                threadId,
+                ordinal: 1,
+                providerInstanceId: modelSelection.instanceId,
+                modelSelection,
+                providerThreadId: null,
+                userMessageId: MessageId.make("suggestion-user"),
+                rootNodeId: null,
+                activeAttemptId: null,
+                status: "completed",
+                requestedAt: now,
+                startedAt: now,
+                completedAt: now,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            },
+          ],
+        });
         const suggest = (text: string) =>
           Queue.offer(queue!, {
             type: "prompt_suggestion.updated",
@@ -3696,6 +3723,19 @@ it.effect(
         );
         assert.isNull(yield* Queue.take(received));
 
+        yield* manager.publishPromptSuggestion({ threadId, runId, text: "first" });
+        assert.deepEqual(yield* Queue.take(received), { runId, text: "first" });
+        yield* manager.publishPromptSuggestion({
+          threadId,
+          runId: idAllocator.derive.run({ threadId, ordinal: 2 }),
+          text: "wrong run",
+        });
+        assert.deepEqual(
+          Option.getOrNull(yield* manager.subscribePromptSuggestion(threadId).pipe(Stream.runHead)),
+          { runId, text: "first" },
+        );
+        yield* manager.clearPromptSuggestion(threadId);
+        assert.isNull(yield* Queue.take(received));
         yield* suggest("add tests");
         assert.deepEqual(yield* Queue.take(received), { runId, text: "add tests" });
 
@@ -3714,7 +3754,16 @@ it.effect(
         assert.isNull(yield* Queue.take(received));
       });
 
-      yield* effect.pipe(Effect.scoped, Effect.provide(layerTest({ state, idleTimeoutMs: 1_000 })));
+      yield* effect.pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1_000,
+            serverSettingsLayer: ServerSettings.layerTest(),
+          }),
+        ),
+      );
     }),
 );
 

@@ -126,3 +126,19 @@ export function normalizeCliError(
     cause: error,
   });
 }
+
+export function sanitizeNextTurnSuggestion(raw: string | null): string | null {
+  const text = raw
+    ?.trim()
+    .replace(/^([\x60"']+)(.*?)\1$/u, "$2")
+    .replace(/^“(.*)”$/u, "$1")
+    .trim();
+  if (
+    !text ||
+    text.length > 120 ||
+    /[\r\n\u2028\u2029]/u.test(text) ||
+    /^(?:null$|Delegated task\b)/iu.test(text)
+  )
+    return null;
+  return text;
+}

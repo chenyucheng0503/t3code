@@ -2689,6 +2689,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerContextRecords.size === 0 &&
     !isComposerApprovalState &&
     !activePendingProgress &&
+    pendingUserInputs.length === 0 &&
     !projectSelectionRequired &&
     !showProviderUnavailable
       ? promptSuggestion
@@ -4337,6 +4338,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             const accepted = promptSuggestionToAccept(
                               offeredPromptSuggestion,
                               promptRef.current,
+                              composerEditorRef.current?.isComposing(),
                             );
                             if (accepted !== null) applyPromptReplacementStable(0, 0, accepted);
                           }}

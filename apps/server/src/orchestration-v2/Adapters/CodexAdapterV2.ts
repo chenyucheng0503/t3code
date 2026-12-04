@@ -8,6 +8,8 @@ import {
 } from "../../provider/CodexThreadRevert.ts";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
+import { nextTurnSuggestionInstructions } from "@t3tools/provider-core/server/textGenerationPrompts";
+import { sanitizeNextTurnSuggestion } from "@t3tools/provider-core/server/textGenerationUtils";
 import { repeatsAttachmentPrompt } from "./promptSuggestion.ts";
 import {
   mcpToolPresentation,
@@ -354,8 +356,7 @@ const decodeCodexBackgroundTerminalsListResponse = Schema.decodeUnknownEffect(
 const CODEX_INITIALIZE_TIMEOUT = "30 seconds";
 const CodexThreadSampleResponse = Schema.Struct({ text: Schema.NullOr(Schema.String) });
 const decodeCodexThreadSampleResponse = Schema.decodeUnknownEffect(CodexThreadSampleResponse);
-export const CODEX_PROMPT_SUGGESTION_PROMPT =
-  "Predict the next message the user will send in this conversation. Reply with only that message, written as the user would type it, in under 20 words. Do not use tools. If there is no clear next step, reply with nothing.";
+export const CODEX_PROMPT_SUGGESTION_PROMPT = nextTurnSuggestionInstructions;
 const CODEX_CLIENT_CAPABILITIES = {
   experimentalApi: true,
   optOutNotificationMethods: ["turn/diff/updated"],
@@ -2775,20 +2776,32 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ) {
               return;
             }
-            const response = yield* client.raw.request("thread/sample", {
-              threadId: nativeThreadId,
-              expectedTurnId: nativeTurnId,
-              prompt: CODEX_PROMPT_SUGGESTION_PROMPT,
-              effort: "low",
-            });
-            const suggestion =
-              (yield* decodeCodexThreadSampleResponse(response)).text?.trim() ?? "";
-            // Delegated completion wakes arrive as user input, so samples can imitate one.
-            if (
-              suggestion.length === 0 ||
-              suggestion.startsWith("Delegated task") ||
-              repeatsAttachmentPrompt(context.input, suggestion)
-            ) {
+            const response = yield* client.raw
+              .request("thread/sample", {
+                threadId: nativeThreadId,
+                expectedTurnId: nativeTurnId,
+                prompt: CODEX_PROMPT_SUGGESTION_PROMPT,
+                effort: "low",
+              })
+              .pipe(
+                Effect.catchIf(
+                  (error) =>
+                    isCodexAppServerRequestError(error) &&
+                    (error.code === -32601 || /method not found/i.test(error.errorMessage)),
+                  () =>
+                    emitProviderEvent({
+                      type: "prompt_suggestion.unsupported",
+                      driver: CODEX_PROVIDER,
+                      threadId: context.projectionThreadId,
+                      runId: context.input.runId,
+                    }).pipe(Effect.as(null)),
+                ),
+              );
+            if (response === null) return;
+            const suggestion = sanitizeNextTurnSuggestion(
+              (yield* decodeCodexThreadSampleResponse(response)).text,
+            );
+            if (!suggestion || repeatsAttachmentPrompt(context.input, suggestion)) {
               return;
             }
             yield* emitProviderEvent({

@@ -8,6 +8,7 @@ import { extractJsonObject } from "@t3tools/shared/schemaJson";
 import type { ProviderTextGeneration } from "./textGeneration.ts";
 import {
   buildBranchNamePrompt,
+  buildNextTurnSuggestionPrompt,
   buildCommitMessagePrompt,
   buildPrContentPrompt,
   buildReviewGuidePrompt,
@@ -16,6 +17,7 @@ import {
 import {
   sanitizeCommitSubject,
   sanitizePrTitle,
+  sanitizeNextTurnSuggestion,
   sanitizeThreadTitle,
 } from "./textGenerationUtils.ts";
 
@@ -202,6 +204,15 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
   });
 
   return {
+    generateNextTurnSuggestion: Effect.fn(`${name}.generateNextTurnSuggestion`)(function* (input) {
+      const result = yield* run({
+        operation: "generateNextTurnSuggestion",
+        cwd: input.cwd,
+        modelSelection: input.modelSelection,
+        ...buildNextTurnSuggestionPrompt(input),
+      });
+      return { suggestion: sanitizeNextTurnSuggestion(result.suggestion) };
+    }),
     generateCommitMessage,
     generatePrContent,
     generateBranchName,

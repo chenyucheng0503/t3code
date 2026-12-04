@@ -33,6 +33,7 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
     promptRef: { current: prompt },
     composerEditorRef: {
       current: {
+        isComposing: () => false,
         focus: vi.fn(),
         focusAt: vi.fn(),
         focusAtEnd: vi.fn(),
@@ -112,4 +113,22 @@ it("keeps ArrowUp in the editor after a recalled prompt changes outside the edit
 
   expect(load).not.toHaveBeenCalled();
   expect(handled).toBe(false);
+});
+
+it("only fills the empty draft on plain Tab and dismisses the suggestion on Escape", () => {
+  const { input, applyPromptReplacement, submitComposer } = setup("", false);
+  const onKey = composerCommandKeyHandler({ ...input, promptSuggestion: "继续" });
+  onKey("Enter", keyEvent("Enter", false));
+  expect(applyPromptReplacement).not.toHaveBeenCalled();
+  submitComposer.mockClear();
+  for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
+    expect(onKey("Tab", { ...keyEvent("Tab", false), ...ime })).toBe(false);
+  }
+  expect(onKey("Tab", keyEvent("Tab", false))).toBe(true);
+  expect(applyPromptReplacement).toHaveBeenCalledExactlyOnceWith(0, 0, "继续");
+  expect(submitComposer).not.toHaveBeenCalled();
+  expect(onKey("Escape", keyEvent("Escape", false))).toBe(true);
+  expect(input.dismissPromptSuggestion).toHaveBeenCalledOnce();
+  input.promptRef.current = "写";
+  expect(onKey("Tab", keyEvent("Tab", false))).toBe(false);
 });

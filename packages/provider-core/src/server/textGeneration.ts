@@ -118,7 +118,27 @@ export interface TranscriptionPostProcessingResult {
   transcription: string;
 }
 
+export interface NextTurnSuggestionGenerationInput {
+  readonly cwd: string;
+  readonly initialUserMessage?: string | undefined;
+  readonly recentTurns: ReadonlyArray<{
+    readonly role: "user" | "assistant";
+    readonly text: string;
+  }>;
+  readonly contextSummary?: string | undefined;
+  readonly modelSelection: ModelSelection;
+  readonly projectId?: ProjectId | null | undefined;
+}
+
+export interface NextTurnSuggestionGenerationResult {
+  readonly suggestion: string | null;
+}
+
 export interface ProviderTextGeneration {
+  readonly generateNextTurnSuggestion: (
+    input: NextTurnSuggestionGenerationInput,
+  ) => Effect.Effect<NextTurnSuggestionGenerationResult, TextGenerationError>;
+
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;

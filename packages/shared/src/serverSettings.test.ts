@@ -26,6 +26,7 @@ import {
   resolveReviewGuideModelSelection,
   resolveSourceControlWriterModelSelection,
   resolveSpeechPostProcessingModelSelection,
+  resolvePromptSuggestionModelSelection,
 } from "./serverSettings.ts";
 
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
@@ -445,10 +446,12 @@ describe("serverSettings helpers", () => {
       sourceControlWriterModelSelection: selection,
       reviewGuideModelSelection: selection,
       speechPostProcessingModelSelection: selection,
+      promptSuggestionModelSelection: selection,
     });
     // A text generator has no provider snapshot; an empty list must not read as unusable.
     const on = settings(true);
     expect(resolveSourceControlWriterModelSelection(on, [], null)).toBe(selection);
+    expect(resolvePromptSuggestionModelSelection(on, [])).toBe(selection);
     expect(resolveSpeechPostProcessingModelSelection(on, [])).toBe(selection);
     expect(resolveReviewGuideModelSelection(on, [], null)).toBe(selection);
     expect(
@@ -463,6 +466,7 @@ describe("serverSettings helpers", () => {
     expect(resolveSourceControlWriterModelSelection(off, [], null)).toBe(
       off.textGenerationModelSelection,
     );
+    expect(resolvePromptSuggestionModelSelection(off, [])).toBe(off.textGenerationModelSelection);
     expect(resolveSpeechPostProcessingModelSelection(off, [])).toBe(
       off.textGenerationModelSelection,
     );
@@ -1093,5 +1097,49 @@ describe("resolveSpeechPostProcessingModelSelection", () => {
       applyServerSettingsPatch(pinned, { speechPostProcessingModelSelection: null })
         .speechPostProcessingModelSelection,
     ).toBeNull();
+  });
+});
+
+describe("resolvePromptSuggestionModelSelection", () => {
+  it("defaults to Codex Luna low, keeps custom options and falls back if unavailable", () => {
+    const textGeneration = createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna");
+    const cleanup = createModelSelection(ProviderInstanceId.make("claudeAgent"), "claude-haiku", [
+      { id: "effort", value: "low" },
+    ]);
+    const base = { ...DEFAULT_SERVER_SETTINGS, textGenerationModelSelection: textGeneration };
+    expect(base.promptSuggestionsEnabled).toBe(true);
+    expect(resolvePromptSuggestionModelSelection(base)).toEqual({
+      instanceId: "codex",
+      model: "gpt-6-luna",
+      options: [{ id: "reasoningEffort", value: "low" }],
+    });
+    const pinned = applyServerSettingsPatch(base, { promptSuggestionModelSelection: cleanup });
+    expect(resolvePromptSuggestionModelSelection(pinned)).toEqual(cleanup);
+    expect(
+      resolvePromptSuggestionModelSelection({
+        ...pinned,
+        providerInstances: {
+          [ProviderInstanceId.make("claudeAgent")]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: false,
+            config: {},
+          },
+        },
+      }),
+    ).toBe(textGeneration);
+    expect(
+      resolvePromptSuggestionModelSelection(pinned, [
+        {
+          instanceId: "claudeAgent",
+          enabled: true,
+          installed: true,
+          supportsTextGeneration: false,
+        },
+      ] as never),
+    ).toBe(textGeneration);
+    expect(
+      applyServerSettingsPatch(pinned, { promptSuggestionModelSelection: { model: "another" } })
+        .promptSuggestionModelSelection.options,
+    ).toBeUndefined();
   });
 });

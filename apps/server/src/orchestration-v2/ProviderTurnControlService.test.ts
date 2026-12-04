@@ -224,6 +224,9 @@ function layerSessions(
       otherWorkingThreads: () => Effect.succeed([]),
       releaseUnlessBusy: () => Effect.succeed(true),
       forgetLoadedProviderThread: () => Effect.void,
+      publishPromptSuggestion: () => Effect.void,
+      clearPromptSuggestion: () => Effect.void,
+      unsupportedPromptSuggestions: Stream.empty,
       subscribePromptSuggestion: () => Stream.empty,
     }),
   );

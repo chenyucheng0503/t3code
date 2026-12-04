@@ -196,6 +196,12 @@ export const ProviderAdapterV2Event = Schema.Union([
     itemId: TurnItemId,
     chunk: Schema.String,
   }),
+  Schema.Struct({
+    type: Schema.Literal("prompt_suggestion.unsupported"),
+    driver: ProviderDriverKind,
+    threadId: ThreadId,
+    runId: RunId,
+  }),
   /** Unpersisted predicted next prompt; arrives after the run's root terminal. */
   Schema.Struct({
     type: Schema.Literal("prompt_suggestion.updated"),

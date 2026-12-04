@@ -821,12 +821,14 @@ export function EnvironmentProviderSettings({
     textGenerationModelSelection?: Parameters<
       typeof buildProviderInstanceUpdatePatch
     >[0]["textGenerationModelSelection"],
+    promptSuggestionModelSelection?: typeof settings.promptSuggestionModelSelection,
   ) => {
     const { providerInstances: _providerInstances, ...patch } = buildProviderInstanceUpdatePatch({
       settings,
       instanceId,
       instance: next,
       textGenerationModelSelection,
+      promptSuggestionModelSelection,
     });
     const result = await persistProviderInstance(
       { operation: "upsert", instanceId, instance: next },
@@ -861,6 +863,11 @@ export function EnvironmentProviderSettings({
         instanceId,
         next,
         shouldClearTextGen ? DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection : undefined,
+        isDisabling &&
+          settings.promptSuggestionModelSelection.instanceId === instanceId &&
+          readEnvironmentScope(environmentId, AuthSettingsWriteScope)
+          ? DEFAULT_UNIFIED_SETTINGS.promptSuggestionModelSelection
+          : undefined,
       );
     },
   );

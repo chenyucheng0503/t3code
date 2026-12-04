@@ -37,6 +37,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
@@ -336,6 +337,13 @@ export interface ProviderSessionManagerV2Shape {
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
   }) => Effect.Effect<void>;
   /** The thread's latest predicted next prompt, then each replacement. */
+  readonly publishPromptSuggestion: (input: {
+    threadId: ThreadId;
+    runId: RunId;
+    text: string;
+  }) => Effect.Effect<void>;
+  readonly clearPromptSuggestion: (threadId?: ThreadId) => Effect.Effect<void>;
+  readonly unsupportedPromptSuggestions: Stream.Stream<{ threadId: ThreadId; runId: RunId }>;
   readonly subscribePromptSuggestion: (
     threadId: ThreadId,
   ) => Stream.Stream<OrchestrationV2PromptSuggestion>;
@@ -534,6 +542,10 @@ export const layerWithOptions = (
       const promptSuggestionStore = yield* SubscriptionRef.make<
         ReadonlyMap<ThreadId, NonNullable<OrchestrationV2PromptSuggestion>>
       >(new Map());
+      const unsupportedSuggestions = yield* PubSub.unbounded<{
+        threadId: ThreadId;
+        runId: RunId;
+      }>();
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
@@ -547,6 +559,52 @@ export const layerWithOptions = (
             Effect.map((settings) => settings.promptSuggestionsEnabled),
             Effect.orElseSucceed(() => false),
           );
+      const clearPromptSuggestion = (threadId?: ThreadId) =>
+        SubscriptionRef.update(promptSuggestionStore, (current) => {
+          if (threadId === undefined) return new Map();
+          if (!current.has(threadId)) return current;
+          const next = new Map(current);
+          next.delete(threadId);
+          return next;
+        });
+      const publishPromptSuggestion: ProviderSessionManagerV2Shape["publishPromptSuggestion"] =
+        Effect.fn("ProviderSessionManager.publishPromptSuggestion")(function* ({
+          threadId,
+          runId,
+          text,
+        }) {
+          yield* SubscriptionRef.updateEffect(promptSuggestionStore, (current) =>
+            Effect.gen(function* () {
+              if (!(yield* promptSuggestionsEnabled)) return current;
+              const records = yield* projectionStore.getThreadRecords(
+                threadId,
+                ["runs", "runtimeRequests"],
+                { latestRunLimit: 1, runtimeRequestStatuses: ["pending"] },
+              );
+              if (records.runs[0]?.id !== runId) return current;
+              if (
+                records.thread.deletedAt ||
+                records.thread.archivedAt ||
+                records.runtimeRequests.length ||
+                ["failed", "interrupted", "rolled_back", "cancelled"].includes(
+                  records.runs[0].status,
+                )
+              ) {
+                const next = new Map(current);
+                next.delete(threadId);
+                return next;
+              }
+              const next = new Map(current);
+              next.delete(threadId);
+              next.set(threadId, { runId, text });
+              for (const oldest of next.keys()) {
+                if (next.size <= MAX_PROMPT_SUGGESTIONS) break;
+                next.delete(oldest);
+              }
+              return next;
+            }).pipe(Effect.orElseSucceed(() => current)),
+          );
+        });
       // Read per turn, so the feedback instruction follows the setting without a restart.
       const agentFeedbackMode = Option.isNone(serverSettings)
         ? Effect.succeed("off" as const)
@@ -3202,20 +3260,11 @@ export const layerWithOptions = (
                 ),
               );
             }
+            if (nativeEvent.type === "prompt_suggestion.unsupported") {
+              return PubSub.publish(unsupportedSuggestions, nativeEvent).pipe(Effect.asVoid);
+            }
             if (nativeEvent.type === "prompt_suggestion.updated") {
-              return SubscriptionRef.update(promptSuggestionStore, (current) => {
-                const next = new Map(current);
-                next.delete(nativeEvent.threadId);
-                next.set(nativeEvent.threadId, {
-                  runId: nativeEvent.runId,
-                  text: nativeEvent.text,
-                });
-                for (const threadId of next.keys()) {
-                  if (next.size <= MAX_PROMPT_SUGGESTIONS) break;
-                  next.delete(threadId);
-                }
-                return next;
-              });
+              return publishPromptSuggestion(nativeEvent);
             }
             const tracked = retryStalls.track(nativeEvent);
             const event = tracked.event;
@@ -3999,6 +4048,9 @@ export const layerWithOptions = (
             return new Map(current).set(key, { ...entry, loadedProviderThreadKeyByThread });
           }),
         // Stored suggestions can outlive a deleted thread, so check the thread before serving one.
+        publishPromptSuggestion,
+        clearPromptSuggestion,
+        unsupportedPromptSuggestions: Stream.fromPubSub(unsupportedSuggestions),
         subscribePromptSuggestion: (threadId) =>
           SubscriptionRef.changes(promptSuggestionStore).pipe(
             Stream.map((suggestions) => suggestions.get(threadId) ?? null),

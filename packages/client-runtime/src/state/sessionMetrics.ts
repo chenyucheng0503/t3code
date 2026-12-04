@@ -1,0 +1,213 @@
+import type {
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2ProviderTurnTokenUsage,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+
+import type { ThreadStructureTurnItem } from "./models.ts";
+
+export interface ThreadSessionMetrics {
+  readonly tps: number | null;
+  readonly tpsOutputTokens: number | null;
+  readonly tpsDurationMs: number | null;
+  readonly tpsSource: "generation" | "turn" | "live" | null;
+  readonly cacheHitRate: number | null;
+  readonly cacheInputTokens: number | null;
+  readonly cachedInputTokens: number | null;
+  readonly latestTurnTps: number | null;
+  readonly latestTurnCacheHitRate: number | null;
+  readonly turnCount: number;
+}
+
+type Turn = Pick<
+  OrchestrationV2ProviderTurn,
+  | "id"
+  | "providerThreadId"
+  | "ordinal"
+  | "status"
+  | "startedAt"
+  | "completedAt"
+  | "tokenUsage"
+  | "turnTokenUsage"
+>;
+type Item = Pick<
+  ThreadStructureTurnItem,
+  "type" | "providerThreadId" | "providerTurnId" | "startedAt" | "completedAt"
+>;
+type Interval = readonly [number, number];
+
+const generationTypes = new Set<Item["type"]>(["assistant_message", "reasoning", "proposed_plan"]);
+const waitTypes = new Set<Item["type"]>([
+  "command_execution",
+  "dynamic_tool",
+  "file_change",
+  "file_search",
+  "web_search",
+  "subagent",
+  "user_input_request",
+  "approval_request",
+  "secret_request",
+]);
+
+function mergeIntervalsMs(intervals: readonly Interval[]): number {
+  let duration = 0;
+  let previousEnd = -Infinity;
+  for (const [start, end] of [...intervals].sort((a, b) => a[0] - b[0])) {
+    if (end > start) {
+      duration += Math.max(0, end - Math.max(start, previousEnd));
+      previousEnd = Math.max(end, previousEnd);
+    }
+  }
+  return duration;
+}
+
+function itemDurationMs(
+  items: readonly Item[],
+  types: ReadonlySet<Item["type"]>,
+  start: number | null,
+  end: number | null,
+  live = false,
+): number {
+  const intervals: Interval[] = [];
+  for (const item of items) {
+    if (!types.has(item.type) || item.startedAt === null) continue;
+    const itemEnd =
+      item.completedAt === null ? (live ? end : null) : DateTime.toEpochMillis(item.completedAt);
+    if (itemEnd === null) continue;
+    intervals.push([
+      Math.max(start ?? -Infinity, DateTime.toEpochMillis(item.startedAt)),
+      Math.min(end ?? Infinity, itemEnd),
+    ]);
+  }
+  return mergeIntervalsMs(intervals);
+}
+
+function cacheSample(
+  usage?: Pick<OrchestrationV2ProviderTurnTokenUsage, "inputTokens" | "cachedInputTokens"> | null,
+) {
+  const input = usage?.inputTokens;
+  const cached = usage?.cachedInputTokens;
+  return input != null &&
+    Number.isFinite(input) &&
+    input > 0 &&
+    cached != null &&
+    Number.isFinite(cached) &&
+    cached >= 0
+    ? { input, cached: Math.min(input, cached) }
+    : null;
+}
+
+function speed(tokens: number, durationMs: number) {
+  return tokens / (durationMs / 1000);
+}
+
+export function deriveThreadSessionMetrics(input: {
+  readonly providerTurns: ReadonlyArray<Turn>;
+  readonly turnItems: ReadonlyArray<Item>;
+  readonly providerThread?: Pick<OrchestrationV2ProviderThread, "id"> | null | undefined;
+  readonly liveUsage?: OrchestrationV2ProviderTurnTokenUsage | null;
+}): ThreadSessionMetrics | null {
+  const threadId = input.providerThread?.id;
+  const turns = input.providerTurns
+    .filter((turn) => threadId == null || turn.providerThreadId === threadId)
+    .sort((a, b) => a.ordinal - b.ordinal);
+  const itemsByTurn = new Map<Turn["id"], Item[]>();
+  for (const item of input.turnItems) {
+    if (
+      item.providerTurnId == null ||
+      (threadId != null && item.providerThreadId != null && item.providerThreadId !== threadId)
+    )
+      continue;
+    const group = itemsByTurn.get(item.providerTurnId);
+    if (group) group.push(item);
+    else itemsByTurn.set(item.providerTurnId, [item]);
+  }
+
+  let cacheInput = 0;
+  let cachedInput = 0;
+  let latestTurnCacheHitRate: number | null = null;
+  let liveCache = cacheSample(input.liveUsage);
+  let turnCount = 0;
+  const generation = { tokens: 0, duration: 0, latest: 0, source: "generation" as const };
+  const fallback = { tokens: 0, duration: 0, latest: 0, source: "turn" as const };
+  let liveTurn: Turn | undefined;
+  for (const turn of turns) {
+    const usage = turn.turnTokenUsage;
+    if (usage?.localCommand === true) {
+      if (turn.tokenUsage === input.liveUsage) liveCache = null;
+      continue;
+    }
+    if (turn.tokenUsage || usage?.inputTokens != null || usage?.outputTokens != null) turnCount++;
+    const cache = cacheSample(usage);
+    if (cache) {
+      cacheInput += cache.input;
+      cachedInput += cache.cached;
+      latestTurnCacheHitRate = 100 * (cache.cached / cache.input);
+    }
+
+    if (
+      turn.status === "running" &&
+      (turn.tokenUsage?.outputTokens ?? 0) > 0 &&
+      turn.tokenUsage?.updatedAt
+    )
+      liveTurn = turn;
+    const tokens = usage?.outputTokens;
+    if (tokens == null || !Number.isFinite(tokens) || tokens <= 0) continue;
+    const items = itemsByTurn.get(turn.id) ?? [];
+    const start = turn.startedAt === null ? null : DateTime.toEpochMillis(turn.startedAt);
+    const end = turn.completedAt === null ? null : DateTime.toEpochMillis(turn.completedAt);
+    const genMs = itemDurationMs(items, generationTypes, start, end);
+    if (genMs >= 200) {
+      generation.tokens += tokens;
+      generation.duration += genMs;
+      generation.latest = speed(tokens, genMs);
+    }
+    if (start !== null && end !== null && end - start >= 200) {
+      const wallMs = end - start;
+      const activeMs = wallMs - itemDurationMs(items, waitTypes, start, end);
+      const duration = activeMs >= 200 ? activeMs : wallMs;
+      fallback.tokens += tokens;
+      fallback.duration += duration;
+      fallback.latest = speed(tokens, duration);
+    }
+  }
+
+  if (cacheInput === 0 && liveCache) {
+    cacheInput = liveCache.input;
+    cachedInput = liveCache.cached;
+  }
+
+  let sample: {
+    tokens: number;
+    duration: number;
+    latest: number | null;
+    source: NonNullable<ThreadSessionMetrics["tpsSource"]>;
+  } | null = generation.duration > 0 ? generation : fallback.duration > 0 ? fallback : null;
+  if (sample === null && liveTurn?.tokenUsage?.outputTokens) {
+    const tokens = liveTurn.tokenUsage.outputTokens;
+    const end = Date.parse(liveTurn.tokenUsage.updatedAt);
+    const start = liveTurn.startedAt === null ? null : DateTime.toEpochMillis(liveTurn.startedAt);
+    const duration =
+      itemDurationMs(itemsByTurn.get(liveTurn.id) ?? [], generationTypes, start, end, true) ||
+      (start === null ? 0 : end - start);
+    if (duration >= 500 && Number.isFinite(tokens)) {
+      sample = { tokens, duration, latest: null, source: "live" };
+    }
+  }
+
+  if (sample === null && cacheInput === 0) return null;
+  return {
+    tps: sample ? speed(sample.tokens, sample.duration) : null,
+    tpsSource: sample?.source ?? null,
+    tpsOutputTokens: sample?.tokens ?? null,
+    tpsDurationMs: sample?.duration ?? null,
+    latestTurnTps: sample?.latest ?? null,
+    cacheHitRate:
+      cacheInput > 0 ? Math.min(100, Math.max(0, (cachedInput / cacheInput) * 100)) : null,
+    cacheInputTokens: cacheInput || null,
+    cachedInputTokens: cacheInput > 0 ? cachedInput : null,
+    latestTurnCacheHitRate,
+    turnCount,
+  };
+}

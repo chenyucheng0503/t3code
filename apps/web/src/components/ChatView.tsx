@@ -393,6 +393,7 @@ import {
   latestProviderTurnTokenUsage,
   shouldOfferResumeCompaction,
 } from "@t3tools/client-runtime/state/context-window";
+import { deriveThreadSessionMetrics } from "@t3tools/client-runtime/state/session-metrics";
 import {
   MOBILE_COMPOSER_VIEW_TRANSITION_NAME,
   MOBILE_DRAFT_HEADLINE_VIEW_TRANSITION_NAME,
@@ -1733,6 +1734,12 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadLiveTokenUsage,
     activeProviderThread,
   );
+  const activeSessionMetrics = deriveThreadSessionMetrics({
+    providerTurns: serverProjection?.providerTurns ?? [],
+    turnItems: serverProjection?.turnItems ?? EMPTY_TURN_ITEMS,
+    providerThread: activeProviderThread,
+    liveUsage: activeThreadLiveTokenUsage,
+  });
   const pendingBackgroundTasks = deriveThreadPendingBackgroundTasks(serverProjection);
   const activeWorkStartedAt =
     deriveActiveWorkStartedAt(activeActivityRun, activeRuntime, localDispatchStartedAt) ??
@@ -4040,6 +4047,8 @@ export default function ChatView(props: ChatViewProps) {
                             ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
+                                contextWindow={activeContextWindow}
+                                sessionMetrics={activeSessionMetrics}
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}
                                 multipleModelSelections={multipleModelSelections}

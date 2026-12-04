@@ -249,6 +249,8 @@ interface MessagesTimelineProps {
   onRespondToApproval?: TimelineRowSharedState["onRespondToApproval"];
   citationRequest?: AssistantCitationRequest | null;
   citationHistory?: CitedHistory;
+  onCiteToSideChat?: ((citation: AssistantCitation) => Promise<boolean>) | undefined;
+  sideChatDisabledReason?: string | null;
   onCiteAssistantText?: (
     citation: AssistantCitation,
     sourceAnchor: AssistantCitationSourceAnchor,
@@ -381,6 +383,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   citationRequest = null,
   citationHistory = CITED_HISTORY_LOADING,
   onCiteAssistantText,
+  onCiteToSideChat,
+  sideChatDisabledReason,
   onReplyToResponse,
   isWorking,
   syncing = false,
@@ -1437,6 +1441,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 viewport={timelineViewportElement}
                 threadRef={citationThreadRef}
                 onCite={onCiteAssistantText}
+                onCiteToSideChat={onCiteToSideChat}
+                sideChatDisabledReason={sideChatDisabledReason}
               />
             ) : null}
             <LegendList<MessagesTimelineRow>

@@ -3,6 +3,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import {
   CommandId,
+  type AssistantCitation,
   type ModelSelection,
   type RuntimeMode,
   type ScopedThreadRef,
@@ -21,7 +22,11 @@ import { useRef } from "react";
 import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { useRightPanelStore } from "../../rightPanelStore";
+import { formatAssistantCitationForComposer } from "../../composer-logic";
+import { appendSideChatQuote } from "../../lib/sideChatPane";
+import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
+import type { ChatComposerHandle } from "./ChatComposer";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import { readThreadShell, waitForThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -46,6 +51,19 @@ export function useSideChat(input: {
   };
   readonly onError: (message: string) => void;
 }) {
+  const composerRef = useRef<ChatComposerHandle>(null);
+  const quoteFocusRef = useRef<ScopedThreadRef | null>(null);
+  const takeQuoteFocus = (target: ScopedThreadRef) => {
+    const pending = quoteFocusRef.current;
+    if (pending?.threadId !== target.threadId || pending.environmentId !== target.environmentId)
+      return false;
+    quoteFocusRef.current = null;
+    return true;
+  };
+  const seedQuote = (target: ScopedThreadRef, text: string) => {
+    quoteFocusRef.current = target;
+    appendSideChatQuote(target, text);
+  };
   const pendingRef = useRef(false);
   // A fork whose reply was lost may exist; the next attempt resends it instead of making another.
   const unconfirmedForkRef = useRef<{
@@ -69,7 +87,11 @@ export function useSideChat(input: {
     const error = squashAtomCommandFailure(failure);
     input.onError(thrownErrorMessage(error, m) ?? fallback);
   };
-  const start = async (threadRef: ScopedThreadRef, message: SideChatMessage | undefined) => {
+  const start = async (
+    threadRef: ScopedThreadRef,
+    message: SideChatMessage | undefined,
+    quote?: string,
+  ) => {
     const { runtimeMode, modelSelection } = input.readSettings();
     const unconfirmed = unconfirmedForkRef.current;
     const { targetThreadId, commandId } =
@@ -108,7 +130,7 @@ export function useSideChat(input: {
       return false;
     }
     const sideChat = readThreadShell(targetRef);
-    if (sideChat === null) {
+    if (sideChat === null || sideChat.deletedAt != null) {
       input.onError(m(msg("The side chat is no longer available.")));
       discard();
       return false;
@@ -147,16 +169,48 @@ export function useSideChat(input: {
     } else if (modelSelection !== undefined) {
       useComposerDraftStore.getState().setModelSelection(targetRef, modelSelection);
     }
+    if (quote !== undefined) seedQuote(targetRef, quote);
     useRightPanelStore.getState().openThread(threadRef, targetThreadId);
     return true;
   };
-  const open = async (message?: SideChatMessage) => {
+  const open = async (message?: SideChatMessage, quote?: string) => {
     const { threadRef } = input;
     if (!threadRef || pendingRef.current) return false;
     pendingRef.current = true;
-    return start(threadRef, message).finally(() => {
+    return start(threadRef, message, quote).finally(() => {
       pendingRef.current = false;
     });
   };
-  return { available: input.threadRef !== null, open: useStableCallback(open) };
+  const quote = async (citation: AssistantCitation) => {
+    const { threadRef } = input;
+    if (!threadRef || pendingRef.current) return false;
+    const text = formatAssistantCitationForComposer(citation, citation.comment);
+    const active = selectActiveRightPanelSurface(
+      useRightPanelStore.getState().byThreadKey,
+      threadRef,
+    );
+    if (active?.kind === "thread") {
+      const target = scopeThreadRef(threadRef.environmentId, active.threadId);
+      const shell = readThreadShell(target);
+      if (shell && shell.deletedAt == null && sideThreadKindOf(shell) === "side-chat") {
+        const inserted = composerRef.current?.quoteInThread(target, text);
+        if (inserted != null) {
+          if (!inserted)
+            input.onError(m(msg("The side chat composer is busy. Try again once it is ready.")));
+          return inserted;
+        }
+        // The active tab can still be waiting for its editor to mount.
+        seedQuote(target, text);
+        return true;
+      }
+    }
+    return open(undefined, text);
+  };
+  return {
+    available: input.threadRef !== null,
+    composerRef,
+    takeQuoteFocus: useStableCallback(takeQuoteFocus),
+    open: useStableCallback((message?: SideChatMessage) => open(message)),
+    quote: useStableCallback(quote),
+  };
 }

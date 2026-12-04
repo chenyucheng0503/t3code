@@ -4,6 +4,7 @@ import { AudioPreview } from "../files/AudioPreview";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { RegistryContext } from "@effect/atom-react";
 import {
+  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   ComposerContextId,
   EnvironmentId,
   MessageId,
@@ -261,7 +262,10 @@ function v2Item(type: string, fields: Record<string, unknown>) {
   } as never;
 }
 
-async function renderElement(element: ReactElement, options: { router?: false } = {}) {
+async function renderElement(
+  element: ReactElement,
+  options: { router?: false; locale?: string } = {},
+) {
   const container = document.createElement("div");
   container.style.cssText = "height: 1200px; width: 900px; display: flex; flex-direction: column;";
   const screen = await render(element, { container, ...options });
@@ -2091,25 +2095,101 @@ const CITATION_REQUEST = {
 } satisfies NonNullable<TimelineProps["citationRequest"]>;
 
 describe("MessagesTimeline citations", () => {
-  it("offers Cite for text an agent sent with send_to_user", async () => {
-    const text = "The draft the next question refers to";
-    await using screen = await renderTimeline(
-      [
-        {
-          id: "sent",
-          kind: "sent-message",
-          createdAt: CREATED_AT,
-          runId: RunId.make("run-sent"),
-          text,
-        },
-      ],
-      { onCiteAssistantText: () => true },
+  const selectionEntry = (text: string): Entry => ({
+    id: "sent",
+    kind: "sent-message",
+    createdAt: CREATED_AT,
+    runId: RunId.make("run-sent"),
+    text,
+  });
+  const shortcut = (key: string, modifier: "ctrlKey" | "metaKey") =>
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key, [modifier]: true, bubbles: true, cancelable: true }),
     );
+
+  it("quotes send_to_user text with Cmd+L and leaves Ctrl+E alone without a side chat action", async () => {
+    const text = "The draft the next question refers to";
+    const cite = vi.fn(() => true);
+    await using screen = await renderTimeline([selectionEntry(text)], {
+      onCiteAssistantText: cite,
+    });
     await expect.element(screen.getByText(text)).toHaveStyle({ pointerEvents: "auto" });
     await userEvent.tripleClick(screen.getByText(text));
     await expect
-      .element(page.getByRole("button", { name: "Cite selection in composer" }))
-      .toBeVisible();
+      .element(page.getByRole("button", { name: "Quote selection in composer" }))
+      .toHaveTextContent("Quote");
+    await expect
+      .element(page.getByRole("button", { name: "Quote selection in side chat" }))
+      .not.toBeInTheDocument();
+    expect(shortcut("e", "ctrlKey")).toBe(true);
+    expect(shortcut("l", "metaKey")).toBe(false);
+    expect(cite).toHaveBeenCalledWith(
+      expect.objectContaining({ text }),
+      expect.objectContaining({ range: expect.any(Range) }),
+    );
+  });
+
+  it("shows both English action labels in Chinese and keeps the selection through Tab and a pending Side Quote", async () => {
+    const text = "Check the reasoning";
+    const pending = Promise.withResolvers<boolean>();
+    const side = vi.fn(() => pending.promise);
+    await using screen = await renderElement(
+      <MessagesTimeline
+        {...baseProps()}
+        timelineEntries={[selectionEntry(text)]}
+        onCiteAssistantText={() => true}
+        onCiteToSideChat={side}
+      />,
+      { locale: "zh" },
+    );
+    const quote = page.getByText("Quote", { exact: true });
+    const sideQuote = page.getByText("Side Quote", { exact: true });
+    await userEvent.tripleClick(screen.getByText(text));
+    await expect.element(quote).toBeVisible();
+    await expect.element(sideQuote).toBeVisible();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(quote).toHaveFocus();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(sideQuote).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(sideQuote).not.toBeInTheDocument();
+    await userEvent.tripleClick(screen.getByText(text));
+    await expect.element(sideQuote).toBeVisible();
+    expect(shortcut("e", "metaKey")).toBe(false);
+    expect(shortcut("e", "ctrlKey")).toBe(false);
+    expect(side).toHaveBeenCalledTimes(1);
+    expect(side).toHaveBeenCalledWith(expect.objectContaining({ text }));
+    pending.resolve(true);
+    await expect.element(sideQuote).not.toBeInTheDocument();
+  });
+
+  it("keeps the selection when side chat creation is unavailable and blocks both actions for an oversized quote", async () => {
+    const cite = vi.fn(() => true);
+    const side = vi.fn(async () => true);
+    const text = "Unavailable";
+    const long = "x".repeat(ASSISTANT_CITATION_MAX_TEXT_LENGTH + 1);
+    const timeline = (value: string) => (
+      <MessagesTimeline
+        {...baseProps()}
+        timelineEntries={[selectionEntry(value)]}
+        onCiteAssistantText={cite}
+        onCiteToSideChat={side}
+        sideChatDisabledReason="Worktree pending"
+      />
+    );
+    await using screen = await renderElement(timeline(text));
+    await userEvent.tripleClick(screen.getByText(text));
+    const sideQuote = page.getByRole("button", { name: "Quote selection in side chat" });
+    await expect.element(sideQuote).toBeDisabled();
+    await expect.element(sideQuote).toHaveAttribute("aria-description", "Worktree pending");
+    expect(shortcut("e", "ctrlKey")).toBe(true);
+    await screen.rerender(timeline(long));
+    await userEvent.tripleClick(screen.getByText(long));
+    await expect.element(page.getByText("Shorten selection", { exact: true })).toBeDisabled();
+    expect(shortcut("l", "ctrlKey")).toBe(true);
+    expect(shortcut("e", "metaKey")).toBe(true);
+    expect(cite).not.toHaveBeenCalled();
+    expect(side).not.toHaveBeenCalled();
   });
 
   it("lands a citation present at mount under StrictMode", async () => {

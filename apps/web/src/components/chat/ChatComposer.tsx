@@ -371,6 +371,7 @@ export interface ChatComposerHandle {
     clipboardData: DataTransfer,
     options: { bypassAutoAttachment: boolean },
   ) => boolean;
+  quoteInThread: (threadRef: ScopedThreadRef, text: string) => boolean | null;
   citeAssistantText: (
     citation: AssistantCitation,
     sourceAnchor: AssistantCitationSourceAnchor,
@@ -568,6 +569,7 @@ export interface ChatComposerProps {
 
   focusComposer: () => void;
   scheduleComposerFocus: () => void;
+  takeSideQuoteFocus?: ((target: ScopedThreadRef) => boolean) | undefined;
   setThreadError: (threadId: ThreadId | null, error: string | null) => void;
   onExpandImage: (preview: ExpandedImagePreview) => void;
   onFileOpen: (attachment: ChatFileAttachment) => void;
@@ -3113,6 +3115,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return inserted;
   };
   const insertComposerTextAtEndStable = useStableCallback(insertComposerTextAtEnd);
+  const { takeSideQuoteFocus } = props;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses a newly mounted side editor after its seeded draft is committed
+  useEffect(() => {
+    if (!takeSideQuoteFocus?.(routeThreadRef)) return;
+    if (isComposerCollapsedMobile) expandMobileComposerStable();
+    else scheduleComposerFocus();
+  }, [
+    takeSideQuoteFocus,
+    routeThreadRef,
+    isComposerCollapsedMobile,
+    expandMobileComposerStable,
+    scheduleComposerFocus,
+  ]);
 
   const insertComposerFolders = async (
     folders: readonly { readonly name: string; readonly path: string | null }[],
@@ -3661,6 +3676,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         return insertComposerTextAtEndStable(paste.text);
       },
+      quoteInThread: (threadRef, text) =>
+        composerBelongsToThread(threadRef)
+          ? !activePendingUserInput &&
+            insertComposerTextAtEndStable(text, { ensureLeadingBoundary: true })
+          : null,
       citeAssistantText: (citation, sourceAnchor) =>
         insertComposerTextStable(
           formatAssistantCitationForComposer(citation, citation.comment),

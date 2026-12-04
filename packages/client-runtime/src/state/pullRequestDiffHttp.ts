@@ -20,7 +20,7 @@ import * as ManagedRelay from "../relay/managedRelay.ts";
 import { type RemoteEnvironmentRequestError } from "../rpc/http.ts";
 import { executeAuthenticatedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
 
-const DEFAULT_PULL_REQUEST_DIFF_TIMEOUT_MS = 60_000;
+const DEFAULT_PULL_REQUEST_DIFF_TIMEOUT_MS = 120_000;
 
 export class PullRequestDiffCredentialRejectedError extends Schema.TaggedError<PullRequestDiffCredentialRejectedError>()(
   "PullRequestDiffCredentialRejectedError",

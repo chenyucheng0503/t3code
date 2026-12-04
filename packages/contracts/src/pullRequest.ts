@@ -775,10 +775,18 @@ export const PullRequestCompareDiffInput = Schema.Struct({
   headRef: TrimmedNonEmptyString,
   straight: Schema.optional(Schema.Boolean),
   path: Schema.optional(Schema.NonEmptyString),
+  cursor: Schema.optional(TrimmedNonEmptyString),
 });
 export type PullRequestCompareDiffInput = typeof PullRequestCompareDiffInput.Type;
 
+export const PullRequestCompareFileStat = Schema.Struct({
+  path: Schema.NonEmptyString,
+  changeType: Schema.optional(TrimmedNonEmptyString),
+  additions: Schema.Number,
+  deletions: Schema.Number,
+});
 export const PullRequestCompareDiffResult = Schema.Struct({
+  fileStats: Schema.optional(Schema.Array(PullRequestCompareFileStat)),
   ...PullRequestDiffResult.fields,
   changedFiles: Schema.Number,
   additions: Schema.Number,

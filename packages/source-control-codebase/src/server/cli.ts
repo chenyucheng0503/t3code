@@ -1,3 +1,5 @@
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as S from "effect/Schema";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
@@ -36,19 +38,48 @@ export const failure = (
   reason: PullRequestProviderError["reason"] = "failed",
 ) => new PullRequestProviderError({ provider: definition.kind, operation, detail, reason });
 
+const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
+
 export const makeCli = Effect.gen(function* () {
   const { process } = yield* SourceControlHost;
-  return function read<A>(cwd: string, args: readonly string[], schema: S.Codec<A, unknown>) {
+  return function read<A>(
+    cwd: string,
+    args: readonly string[],
+    schema: S.Codec<A, unknown>,
+    options?: { readonly timeoutMs?: number },
+  ) {
     const operation = args.slice(0, 2).join(" ");
     return Effect.gen(function* () {
-      const result = yield* process
+      const earlyJson = yield* Deferred.make<object>();
+      let chunks: Uint8Array[] | undefined = [];
+      let bytes = 0;
+      const runProcess = process
         .run({
           cwd,
           operation,
           command: "codebase",
           args,
-          timeoutMs: 30000,
-          maxOutputBytes: 16 * 1024 * 1024,
+          timeoutMs: options?.timeoutMs ?? 30_000,
+          maxOutputBytes: MAX_OUTPUT_BYTES,
+          onStdoutChunk(chunk) {
+            if (!chunks) return;
+            bytes += chunk.byteLength;
+            if (bytes > MAX_OUTPUT_BYTES) {
+              chunks = undefined;
+              return;
+            }
+            chunks.push(chunk);
+            if (!chunk.includes(0x0a)) return;
+            try {
+              const parsed: unknown = JSON.parse(Buffer.concat(chunks, bytes).toString("utf8"));
+              if (typeof parsed !== "object" || parsed === null) return;
+              if (!("Error" in parsed || "Code" in parsed)) S.decodeSync(schema)(parsed);
+              chunks = undefined;
+              Deferred.doneUnsafe(earlyJson, Effect.succeed(parsed));
+            } catch {
+              // A multiline response may still be incomplete.
+            }
+          },
           outputMode: "error",
           concurrency: { key: "codebase", limit: 4 },
         })
@@ -56,9 +87,17 @@ export const makeCli = Effect.gen(function* () {
           Effect.mapError((e) =>
             failure(operation, e.message, isMissingExecutable(e) ? "missing-tool" : "failed"),
           ),
+          Effect.flatMap((result) =>
+            S.decodeEffect(S.fromJsonString(S.Unknown))(result.stdout).pipe(
+              Effect.mapError(() => failure(operation, "Invalid JSON from Codebase CLI.")),
+            ),
+          ),
         );
-      const json = yield* S.decodeEffect(S.fromJsonString(S.Unknown))(result.stdout).pipe(
-        Effect.mapError(() => failure(operation, "Invalid JSON from Codebase CLI.")),
+      // Codebase CLI's prerun telemetry can stall Node exit for ~30s after emitting complete JSON.
+      // Give normal exits a grace period before interrupting the process and using its response.
+      const json = yield* Effect.raceFirst(
+        runProcess,
+        Deferred.await(earlyJson).pipe(Effect.tap(() => Effect.sleep(Duration.millis(250)))),
       );
       if (typeof json === "object" && json && ("Error" in json || "Code" in json)) {
         const code = String("Code" in json ? json.Code : json.Error);

@@ -2884,6 +2884,7 @@ it.effect("reads fresh Codebase comparisons through a project without a checkout
       repository: "ad/nora",
       baseRef: "main",
       headRef: "topic",
+      cursor: "20",
     };
     let reads = 0;
     const service = yield* makeService({
@@ -2897,6 +2898,7 @@ it.effect("reads fresh Codebase comparisons through a project without a checkout
                 cwd: "/work",
                 repository: ref.repository,
                 host: ref.host,
+                cursor: "20",
                 headRef: "topic",
               });
               return {

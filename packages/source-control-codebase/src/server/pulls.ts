@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import type { PullRequestComment, PullRequestReviewThread } from "@t3tools/contracts";
 import type {
@@ -28,7 +29,28 @@ const permissions = {
   requestReviewers: false,
 } as const;
 const states = ["open", "closed", "merged"] as const;
+const diffOptions = { timeoutMs: 90_000 };
+type CompareFiles = typeof Stats.Type.Files;
+const COMPARE_PAGE_MAX_FILES = 20;
+const COMPARE_PAGE_MAX_LINES = 8_000;
+const COMPARE_PAGE_MAX_PATH_BYTES = 16_384;
+
+function selectCompareBatch(files: CompareFiles, offset: number) {
+  let end = offset;
+  let lines = 0;
+  let bytes = 0;
+  for (; end < files.length && end - offset < COMPARE_PAGE_MAX_FILES; end++) {
+    const file = files[end]!;
+    lines += (file.LinesInserted ?? 0) + (file.LinesDeleted ?? 0);
+    bytes += Buffer.byteLength(file.Path);
+    if (end > offset && (lines > COMPARE_PAGE_MAX_LINES || bytes > COMPARE_PAGE_MAX_PATH_BYTES))
+      break;
+  }
+  return files.slice(offset, end);
+}
+
 export function makePulls(read: Cli): PullRequestProviderApi {
+  const compareStats = new Map<string, { files: CompareFiles; expires: number }>();
   const mrArgs = (input: ProviderRepositoryRef & { number: number }) => [
     "-R",
     input.repository,
@@ -176,7 +198,10 @@ export function makePulls(read: Cli): PullRequestProviderApi {
       const item = summary(mr);
       const args = mrArgs(input);
       const [checks, stats] = yield* Effect.all(
-        [checksFor(input, item.headSha), read(input.cwd, ["mr", "diff", "--stat", ...args], Stats)],
+        [
+          checksFor(input, item.headSha),
+          read(input.cwd, ["mr", "diff", "--stat", ...args], Stats, diffOptions),
+        ],
         { concurrency: 2 },
       );
       return {
@@ -262,21 +287,46 @@ export function makePulls(read: Cli): PullRequestProviderApi {
         "--head=" + headRef,
         ...(straight ? ["--straight"] : []),
       ];
-      const diff = read(cwd, [...args, ...(path === undefined ? [] : ["--file", path])], Diff);
-      const [result, stats] = yield* Effect.all(
-        [
-          diff,
-          path === undefined
-            ? read(cwd, [...args, "--stat"], Stats)
-            : Effect.succeed({ Files: [] }),
-        ],
-        { concurrency: 2 },
-      );
-      const statsByPath = new Map(stats.Files.map((file) => [file.Path, file]));
+      const offset = Number(input.cursor ?? 0);
+      if (
+        path === undefined &&
+        input.cursor !== undefined &&
+        (!/^\d+$/u.test(input.cursor) || !Number.isSafeInteger(offset))
+      )
+        return yield* failure("repo compare", "Invalid compare cursor.");
+      let stats: CompareFiles = [];
+      if (path === undefined) {
+        const key = [repository, baseRef, headRef, straight].join("\0");
+        const cached = compareStats.get(key);
+        if (offset > 0 && cached && cached.expires > (yield* Clock.currentTimeMillis)) {
+          stats = cached.files;
+        } else {
+          stats = (yield* read(cwd, [...args, "--stat"], Stats, diffOptions)).Files;
+          compareStats.delete(key);
+          if (compareStats.size >= 32) compareStats.delete(compareStats.keys().next().value!);
+          compareStats.set(key, {
+            files: stats,
+            expires: (yield* Clock.currentTimeMillis) + 300_000,
+          });
+        }
+      }
+      const batch = selectCompareBatch(stats, offset);
+      const nextOffset = offset + batch.length;
+      const filters =
+        path !== undefined
+          ? ["--file=" + path]
+          : offset > 0 || nextOffset < stats.length
+            ? batch.map((file) => "--file=" + file.Path)
+            : [];
+      const result =
+        path !== undefined || batch.length > 0
+          ? yield* read(cwd, [...args, ...filters], Diff, diffOptions)
+          : { Files: [] };
+      const statsByPath = new Map(batch.map((file) => [file.Path, file]));
       const files = new Map(result.Files.map((file) => [file.Path, file]));
       const fromStatsOnly = new Set<string>();
       // Keep header-only entries for files the host omitted entirely, so they can be opened.
-      for (const stat of stats.Files) {
+      for (const stat of batch) {
         if (!files.has(stat.Path)) {
           fromStatsOnly.add(stat.Path);
           files.set(stat.Path, { Path: stat.Path, ChangeType: stat.ChangeType ?? "modified" });
@@ -306,11 +356,22 @@ export function makePulls(read: Cli): PullRequestProviderApi {
         patch: patches.join(""),
         truncated: omittedFileStats.length > 0,
         omittedFileStats,
-        nextCursor: null,
+        nextCursor: nextOffset < stats.length ? String(nextOffset) : null,
         withheldFilesReadable: true,
-        changedFiles: files.size,
-        additions,
-        deletions,
+        changedFiles: path === undefined ? stats.length : files.size,
+        additions:
+          path === undefined ? stats.reduce((n, f) => n + (f.LinesInserted ?? 0), 0) : additions,
+        deletions:
+          path === undefined ? stats.reduce((n, f) => n + (f.LinesDeleted ?? 0), 0) : deletions,
+        ...(path === undefined &&
+          (offset === 0 || stats.length === 0) && {
+            fileStats: stats.map((file) => ({
+              path: file.Path,
+              ...(file.ChangeType && { changeType: file.ChangeType }),
+              additions: file.LinesInserted ?? 0,
+              deletions: file.LinesDeleted ?? 0,
+            })),
+          }),
         baseRef,
         headRef,
         straight,
@@ -324,6 +385,7 @@ export function makePulls(read: Cli): PullRequestProviderApi {
         input.cwd,
         ["mr", "diff", ...mrArgs(input), ...(input.path ? ["--file", input.path] : [])],
         Diff,
+        diffOptions,
       );
       return {
         patch: result.Files.map(filePatch).join(""),

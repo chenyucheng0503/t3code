@@ -179,6 +179,7 @@ describe("decideThreadResume", () => {
     });
 
     expect(snapshot.projection.contextHandoffs.map((handoff) => handoff.summaryText)).toEqual([""]);
+    expect(snapshot.projection.contextHandoffs.map((handoff) => handoff.delivered)).toEqual([true]);
     expect(snapshot.kind).toBe("snapshot");
     expect(snapshot.snapshotSequence).toBe(44);
     expect(snapshot.projection.visibleTurnItems).toHaveLength(75);

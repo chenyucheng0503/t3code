@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   status: "running",
   messages: 0,
   transfer: false,
+  handoff: "none" as "none" | "pending" | "delivered",
   promote: vi.fn(async () => true),
   open: vi.fn(),
   close: vi.fn(),
@@ -35,7 +36,17 @@ vi.mock("../../state/entities", () => ({
       contextTransfers: state.transfer
         ? [{ type: "fork", targetThreadId: "child", status: "pending" }]
         : [],
-      contextHandoffs: [],
+      contextHandoffs:
+        state.handoff === "none"
+          ? []
+          : [
+              {
+                strategy: "manual_context",
+                transferId: "transfer:fork",
+                status: "ready",
+                ...(state.handoff === "delivered" ? { delivered: true } : {}),
+              },
+            ],
     },
   }),
 }));
@@ -87,7 +98,12 @@ it("promotes an idle side chat and offers the main view after a remote promotion
   await screen.rerender(pane());
   await expect.element(button).toHaveAttribute("aria-disabled", "true");
   state.transfer = false;
+  state.handoff = "pending";
   await screen.rerender(pane());
+  await expect.element(button).toHaveAttribute("aria-disabled", "true");
+  state.handoff = "delivered";
+  await screen.rerender(pane());
+  await expect.element(button).not.toHaveAttribute("aria-disabled");
   state.promote.mockResolvedValueOnce(false);
   await button.click();
   expect(state.open).not.toHaveBeenCalled();

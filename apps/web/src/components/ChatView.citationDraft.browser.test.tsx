@@ -3,6 +3,7 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { MessageId, ThreadId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
+  collectAssistantCitations,
   serializeAssistantCitation,
   withAssistantCitationComment,
 } from "@t3tools/shared/assistantCitations";
@@ -15,10 +16,13 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
+import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadShells } from "~/state/threads";
 import {
+  dispatchedCommands,
   ENVIRONMENT_ID,
   PROJECT_ID,
   installFakeEnvironment,
@@ -144,4 +148,84 @@ it("an unsaved citation comment survives going back to a new-thread draft", asyn
   );
   await userEvent.click(page.getByRole("button", { name: "Edit citation comment" }));
   await expect.element(comment).toHaveValue("check this");
+});
+
+it("Side Quote reuses only the visible active side chat and focuses the appended citation", async () => {
+  await page.viewport(1400, 900);
+  const parent = threadWithHistory("side-quote-parent", 2);
+  using _environment = installFakeEnvironment([parent], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${parent.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+  const text = (index: number) => `Answer ${index} for ${parent.id}.`;
+  const pane = screen.getByTestId("side-thread-pane");
+  const editor = pane.getByTestId("composer-editor");
+  const chips = editor.getByRole("link", { name: /View cited assistant text/ });
+  const forks = () => dispatchedCommands().filter((c) => c.type === "thread.fork");
+  const sendQuote = async (index: number, count: number, shortcut = false) => {
+    await userEvent.tripleClick(screen.getByText(text(index), { exact: true }));
+    const side = page.getByRole("button", { name: "Quote selection in side chat" });
+    await expect.element(side).toBeVisible();
+    if (shortcut) await userEvent.keyboard("{Control>}e{/Control}");
+    else await side.click();
+    await expect.element(chips).toHaveLength(count);
+    await expect.element(editor).toHaveFocus();
+    const active = selectActiveRightPanelSurface(
+      useRightPanelStore.getState().byThreadKey,
+      parentRef,
+    );
+    if (active?.kind !== "thread") throw new Error("Expected the side chat to be active");
+    return scopeThreadRef(ENVIRONMENT_ID, active.threadId);
+  };
+
+  const first = await sendQuote(0, 1, true);
+  const prompt = (target: typeof first) =>
+    useComposerDraftStore.getState().getComposerDraft(target)?.prompt ?? "";
+  const firstPrompt = prompt(first);
+  expect(collectAssistantCitations(firstPrompt)[0]?.citation).toMatchObject({
+    threadId: parent.id,
+    messageId: `${parent.id}-assistant-0`,
+    text: expect.stringContaining(text(0)),
+  });
+  await userEvent.keyboard("existing draft");
+  expect(prompt(first)).toBe(firstPrompt + "existing draft");
+  expect(await sendQuote(1, 2)).toEqual(first);
+  expect(forks()).toHaveLength(1);
+  const quoted = collectAssistantCitations(prompt(first));
+  expect(quoted.map((item) => item.citation.text.trimEnd())).toEqual([text(0), text(1)]);
+  await userEvent.keyboard("question");
+  expect(prompt(first)).toBe(
+    firstPrompt + "existing draft " + serializeAssistantCitation(quoted[1]!.citation) + " question",
+  );
+  await chips.last().click();
+  await vi.waitFor(() =>
+    expect(document.querySelector("[data-citation-highlighted]")?.textContent).toContain(text(1)),
+  );
+
+  await act(() => useRightPanelStore.getState().close(parentRef));
+  await expect.element(editor).not.toBeInTheDocument();
+  const second = await sendQuote(0, 1);
+  expect(second.threadId).not.toBe(first.threadId);
+  await act(() => useRightPanelStore.getState().open(parentRef, "diff"));
+  await expect.element(editor).not.toBeInTheDocument();
+  const third = await sendQuote(1, 1);
+  expect(new Set([first.threadId, second.threadId, third.threadId]).size).toBe(3);
+  expect(forks()).toHaveLength(3);
+  expect(
+    collectAssistantCitations(prompt(second)).map((item) => item.citation.text.trimEnd()),
+  ).toEqual([text(0)]);
+  expect(
+    collectAssistantCitations(prompt(third)).map((item) => item.citation.text.trimEnd()),
+  ).toEqual([text(1)]);
 });

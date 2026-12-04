@@ -1,3 +1,4 @@
+import { useClientSettings } from "~/hooks/useSettings";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { heldPullRequestListEntriesAtom } from "@t3tools/client-runtime/state/pull-requests";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -1782,7 +1783,10 @@ export function PullRequestsPage() {
 function PullRequestFiltersMenuInSidebarOrder(
   props: ComponentProps<typeof PullRequestFiltersMenu>,
 ) {
+  const sortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
   const sidebarProjectGroups = useSidebarProjectGroups();
-  const projects = sortProjectsByGroupOrder(props.projects, sidebarProjectGroups);
+  const projects = sortProjectsByGroupOrder(props.projects, sidebarProjectGroups, {
+    respectPinned: sortOrder !== "manual",
+  });
   return <PullRequestFiltersMenu {...props} projects={projects} />;
 }

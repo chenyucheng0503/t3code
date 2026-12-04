@@ -327,11 +327,14 @@ export interface ProjectGroup<TProject extends EnvironmentProject = EnvironmentP
   readonly archived: boolean;
 }
 
-/** The groups a project picker offers: archived groups left out, pinned ones first. */
+interface ProjectOrderOptions {
+  readonly respectPinned?: boolean;
+}
 export function pickableProjectGroups<
   TGroup extends { readonly pinned: boolean; readonly archived: boolean },
->(groups: ReadonlyArray<TGroup>): TGroup[] {
+>(groups: ReadonlyArray<TGroup>, { respectPinned = true }: ProjectOrderOptions = {}): TGroup[] {
   const open = groups.filter((group) => !group.archived);
+  if (!respectPinned) return open;
   return [...open.filter((group) => group.pinned), ...open.filter((group) => !group.pinned)];
 }
 
@@ -480,9 +483,10 @@ export function sortProjectsByGroupOrder<
     readonly pinned: boolean;
     readonly archived: boolean;
   }>,
+  options?: ProjectOrderOptions,
 ): TProject[] {
   const rankByProject = new Map<string, number>();
-  pickableProjectGroups(groups).forEach((group, rank) => {
+  pickableProjectGroups(groups, options).forEach((group, rank) => {
     for (const ref of group.memberProjectRefs) {
       const key = `${ref.environmentId}\0${ref.projectId}`;
       if (!rankByProject.has(key)) rankByProject.set(key, rank);

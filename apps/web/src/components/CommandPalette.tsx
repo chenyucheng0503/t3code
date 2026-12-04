@@ -695,8 +695,11 @@ function OpenCommandPaletteDialog(props: {
     handleNewThread,
   });
   const projectPickerEntries = buildSidebarProjectPickerEntries({
-    groups: pickableProjectGroups(projectGroups),
+    groups: pickableProjectGroups(projectGroups, {
+      respectPinned: clientSettings.sidebarProjectSortOrder !== "manual",
+    }),
     preferredProjectRef: contextualProjectRef,
+    preferredProjectFirst: clientSettings.sidebarProjectSortOrder !== "manual",
   });
   const pickerProjects = projectPickerEntries.map(({ group, targetProject }) => ({
     ...targetProject,

@@ -1,3 +1,6 @@
+import { getProjectOrderKey } from "@t3tools/client-runtime/state/project-grouping";
+import { useUiStateStore, PERSISTED_STATE_KEY } from "../uiStateStore";
+import { ProjectOrderSetting } from "./settings/ProjectOrderList";
 import appCss from "../index.css?inline";
 import {
   createMemoryHistory,
@@ -164,6 +167,131 @@ describe("sidebar header new thread", () => {
       expect(openCommandPalette).not.toHaveBeenCalled();
       expect(startThread).toHaveBeenCalledExactlyOnceWith(currentProjectRef);
     }
+  });
+});
+
+describe("custom project order", () => {
+  const sidebar = () => (
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>
+  );
+  function setup(projects: Project[], boring = false) {
+    const stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    const previousUi = useUiStateStore.getState();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    stack.defer(() => useUiStateStore.setState(previousUi, true));
+    useUiStateStore.setState({ projectOrder: [], sidebarProjectScopeKeys: [] });
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: boring });
+    vi.mocked(useProjects).mockReturnValue(projects);
+    vi.mocked(useQuietThreadShells).mockReturnValue([]);
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    return stack;
+  }
+
+  it("freezes the visible order in Settings and moves projects with buttons and the grip", async () => {
+    await page.viewport(1200, 900);
+    const a = project("Alpha");
+    const b = { ...project("Beta"), pinnedAt: "2026-01-02T00:00:00.000Z" };
+    const c = project("Gamma");
+    using _state = setup([c, b, a]);
+    await using screen = await render(<ProjectOrderSetting />);
+    await userEvent.click(screen.getByRole("combobox", { name: "Project order" }));
+    await userEvent.click(page.getByRole("option", { name: "Manual" }));
+    const keys = () => useUiStateStore.getState().projectOrder;
+    expect(keys()).toEqual([b, a, c].map(getProjectOrderKey));
+    await userEvent.click(screen.getByRole("button", { name: "Move Alpha up" }));
+    expect(keys()).toEqual([a, b, c].map(getProjectOrderKey));
+    await userEvent.click(screen.getByRole("button", { name: "Move Beta down" }));
+    expect(keys()).toEqual([a, c, b].map(getProjectOrderKey));
+    await userEvent.dragAndDrop(
+      screen.getByTestId("project-drag-handle-Alpha"),
+      screen.getByTestId("project-drag-handle-Gamma"),
+      { steps: 10 },
+    );
+    expect(keys()).toEqual([c, a, b].map(getProjectOrderKey));
+    vi.mocked(useQuietThreadShells).mockReturnValue([threadShell(b.id, 1)]);
+    await screen.rerender(<ProjectOrderSetting />);
+    await expect.element(screen.getByRole("button", { name: "Move Gamma up" })).toBeDisabled();
+    await expect.element(screen.getByRole("button", { name: "Move Beta down" })).toBeDisabled();
+  });
+
+  it("reorders the open project menu immediately and still lets a row select its scope", async () => {
+    await page.viewport(1200, 900);
+    const a = project("Alpha");
+    const b = project("Beta");
+    using _state = setup([b, a]);
+    await using screen = await render(sidebar());
+    await userEvent.click(screen.getByLabelText("Projects", { exact: true }));
+    const list = page.getByRole("listbox");
+    const options = list.getByRole("option");
+    await expect.element(options.nth(2)).toHaveAccessibleName(/Alpha/);
+    await expect.element(options.nth(3)).toHaveAccessibleName(/Beta/);
+    await userEvent.hover(list.getByRole("option", { name: "Alpha" }));
+    await userEvent.dragAndDrop(
+      list.getByTestId("project-drag-handle-Alpha"),
+      list.getByRole("option", { name: "Beta" }),
+      { steps: 10 },
+    );
+    await expect.element(list).toBeVisible();
+    await expect.element(options.nth(2)).toHaveAccessibleName(/Beta/);
+    await expect.element(options.nth(3)).toHaveAccessibleName(/Alpha/);
+    expect(getClientSettings().sidebarProjectSortOrder).toBe("manual");
+    await vi.waitFor(() =>
+      expect(JSON.parse(localStorage.getItem(PERSISTED_STATE_KEY) ?? "{}").projectOrder).toEqual(
+        [b, a].map(getProjectOrderKey),
+      ),
+    );
+    await userEvent.click(list.getByRole("option", { name: "Alpha" }));
+    await expect.element(screen.getByLabelText("Projects: Alpha")).toBeVisible();
+  });
+
+  it("moves folders from the context menu and by drag, keeping the unpinned folder after settlement", async () => {
+    await page.viewport(1200, 900);
+    const a = project("Alpha");
+    const b = project("Beta");
+    using _state = setup([a, b], true);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          a.environmentId,
+          { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    const first = threadShell(a.id, 0);
+    const second = threadShell(b.id, 1);
+    vi.mocked(useQuietThreadShells).mockReturnValue([first, second]);
+    const show = vi.fn().mockResolvedValue("move-down");
+    vi.mocked(readLocalApi).mockReturnValue({ contextMenu: { show } } as unknown as LocalApi);
+    await using screen = await render(sidebar());
+    const folders = screen.getByTestId("sidebar-project-folder");
+    const folder = (name: string) => screen.getByRole("button", { name, exact: true });
+    await userEvent.click(folder("Alpha"), { button: "right" });
+    await expect
+      .element(folders.nth(0).getByRole("button", { name: "Beta", exact: true }))
+      .toBeVisible();
+    expect(show.mock.lastCall?.[0]).toContainEqual(expect.objectContaining({ id: "move-down" }));
+    expect(show.mock.lastCall?.[0]).not.toContainEqual(expect.objectContaining({ id: "move-up" }));
+    expect(getClientSettings().sidebarProjectSortOrder).toBe("manual");
+    await userEvent.dragAndDrop(folder("Alpha"), folder("Beta"), { steps: 10 });
+    expect(useUiStateStore.getState().projectOrder).toEqual([a, b].map(getProjectOrderKey));
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      { ...first, settledOverride: "settled", settledAt: first.createdAt },
+      { ...second, archivedAt: second.createdAt },
+    ]);
+    await screen.rerender(sidebar());
+    await expect.element(screen.getByTestId("sidebar-row-folder")).not.toBeInTheDocument();
+    await expect
+      .element(folders.nth(0).getByRole("button", { name: "Alpha", exact: true }))
+      .toBeVisible();
+    await expect
+      .element(folders.nth(1).getByRole("button", { name: "Beta", exact: true }))
+      .toBeVisible();
   });
 });
 

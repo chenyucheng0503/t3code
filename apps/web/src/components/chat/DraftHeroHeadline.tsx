@@ -1,3 +1,4 @@
+import { useClientSettings } from "~/hooks/useSettings";
 import type { DraftId } from "~/composerDraftStore";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { resolveEnvironmentMachineKind, type ScopedProjectRef } from "@t3tools/contracts";
@@ -87,6 +88,7 @@ export function DraftHeroHeadline({
   const environmentLabelById = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
+  const sortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
   const projectGroups = useSortedProjectGroups(environmentLabelById);
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const environmentMachineById = new Map(
@@ -99,7 +101,7 @@ export function DraftHeroHeadline({
     ),
   );
   const projectPickerEntries = buildSidebarProjectPickerEntries({
-    groups: pickableProjectGroups(projectGroups),
+    groups: pickableProjectGroups(projectGroups, { respectPinned: sortOrder !== "manual" }),
     preferredProjectRef: activeProjectRef,
   });
   const projectEntryByKey = new Map(

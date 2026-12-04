@@ -15,6 +15,8 @@ import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
+const PROJECT_FOLDER_DRAG_TYPE = "application/x-t3-project-folder";
+
 const FOLDER_DOT_CLASS_NAME = {
   attention: "bg-warning",
   failed: "bg-error",
@@ -43,6 +45,8 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   group: SidebarProjectSnapshot;
   collapsed: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
+  movable: boolean;
+  onMove: (from: string, to: string) => void;
   onToggle: (group: SidebarProjectSnapshot) => void;
   onNewThread: (group: SidebarProjectSnapshot) => void;
   onContextMenu: (
@@ -80,6 +84,23 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         type="button"
         data-sidebar-row={rowId}
         aria-expanded={!collapsed}
+        draggable={props.movable}
+        onDragStart={(event) => {
+          event.dataTransfer.setData(PROJECT_FOLDER_DRAG_TYPE, group.projectKey);
+          event.dataTransfer.effectAllowed = "move";
+        }}
+        onDragOver={(event) => {
+          if (!props.movable || !event.dataTransfer.types.includes(PROJECT_FOLDER_DRAG_TYPE))
+            return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "move";
+        }}
+        onDrop={(event) => {
+          if (!props.movable || !event.dataTransfer.types.includes(PROJECT_FOLDER_DRAG_TYPE))
+            return;
+          event.preventDefault();
+          props.onMove(event.dataTransfer.getData(PROJECT_FOLDER_DRAG_TYPE), group.projectKey);
+        }}
         onClick={() => props.onToggle(group)}
         onContextMenu={(event) => {
           event.preventDefault();

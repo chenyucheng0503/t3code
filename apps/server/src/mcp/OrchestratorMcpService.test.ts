@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
+  withMessageSenderNote,
   ContextTransferId,
   EnvironmentId,
   GitCommandError,
@@ -76,7 +77,7 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as ServerSettings from "../serverSettings.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
-import type { McpInvocationScope } from "./McpInvocationContext.ts";
+import { mcpMessageProvenance, type McpInvocationScope } from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { resolveRuntimeMode } from "./delegatedTaskModes.ts";
@@ -5776,7 +5777,7 @@ describe("OrchestratorMcpService thread lookup", () => {
     }),
   );
 
-  it.effect("records the linked environment's thread that sent a message", () =>
+  it.effect("preserves sender identity when sending as a local client or a linked agent", () =>
     Effect.gen(function* () {
       const target = liveThreadShell(ThreadId.make("thread:target"));
       const sender = {
@@ -5818,7 +5819,33 @@ describe("OrchestratorMcpService thread lookup", () => {
           return inputs[0];
         });
 
-      const fromLink = yield* sendAs(linked(sender));
+      const local: McpInvocationScope = {
+        ...client,
+        client: { ...client.client!, actAsUser: true },
+      };
+      const native = yield* sendAs(local);
+      assert.isDefined(native);
+      assert.equal(native.createdBy, "user");
+      assert.equal(native.creationSource, "web");
+      assert.equal(withMessageSenderNote(native, native.text), native.text);
+      const ordinary = yield* sendAs(client);
+      assert.isDefined(ordinary);
+      assert.equal(ordinary.createdBy, "agent");
+      assert.equal(ordinary.creationSource, "mcp");
+      assert.include(withMessageSenderNote(ordinary, ordinary.text), "[T3 Code:");
+      const peer = linked(sender);
+      const fromLink = yield* sendAs({ ...peer, client: { ...peer.client!, actAsUser: true } });
+      assert.equal(fromLink?.createdBy, "agent");
+      assert.equal(fromLink?.creationSource, "mcp");
+      const thread = {
+        threadId: target.id,
+        providerSessionId: "test",
+        providerInstanceId: target.providerInstanceId,
+      };
+      assert.deepStrictEqual(mcpMessageProvenance({ ...local, thread }), {
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
       assert.deepStrictEqual(fromLink?.linkedSender, sender);
       assert.isUndefined(fromLink?.senderThreadId);
       assert.isUndefined((yield* sendAs(linked()))?.linkedSender);

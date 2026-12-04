@@ -1706,18 +1706,22 @@ it.effect.each([
     mimeType: "image/png",
     sizeBytes: 12,
   });
+  const native = clientScope("full-access");
+  const nativeScope = { ...native, client: { ...native.client!, actAsUser: true } };
   return Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
-    const result = yield* server
-      .callTool({
-        name: "t3_thread_send_attachments",
-        arguments: { threadId: sendTargetId, message: "See the file.", attachments: [stored] },
-      })
-      .pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
-        Effect.provideService(McpSchema.McpServerClient, client),
-      );
-    expect(declaredFailure(result)).toEqual(reply);
+    for (const invocation of [scope, nativeScope]) {
+      const result = yield* server
+        .callTool({
+          name: "t3_thread_send_attachments",
+          arguments: { threadId: sendTargetId, message: "See the file.", attachments: [stored] },
+        })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+      expect(declaredFailure(result)).toEqual(reply);
+    }
   }).pipe(
     Effect.provide(
       McpHttpServer.layerAttachmentToolkit.pipe(
@@ -1732,7 +1736,14 @@ it.effect.each([
                 ),
                 messages: [{ attachments: [stored] }],
               } as never),
-            sendToThread: () => Effect.fail(refusal),
+            sendToThread: (input) => {
+              expect(input).toMatchObject(
+                input.senderThreadId === undefined
+                  ? { createdBy: "user", creationSource: "web" }
+                  : { createdBy: "agent", creationSource: "mcp" },
+              );
+              return Effect.fail(refusal);
+            },
           }),
         ),
         Layer.provide(AssetSigner.layer.pipe(Layer.provideMerge(ServerSecretStore.layer))),

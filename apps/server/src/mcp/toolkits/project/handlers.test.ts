@@ -55,6 +55,7 @@ import { ProjectToolkit } from "./tools.ts";
 const clientLaunchHarness = (input: {
   readonly runtimeModeCeiling: RuntimeMode;
   readonly linked?: boolean;
+  readonly actAsUser?: boolean;
   readonly defaultRuntimeMode?: RuntimeMode;
   readonly newWorktreesStartFromOrigin?: boolean;
   readonly defaultThreadEnvMode?: "local" | "worktree";
@@ -128,6 +129,7 @@ const clientLaunchHarness = (input: {
               sessionId: "session-1",
               label: "Claude Code",
               access: input.runtimeModeCeiling,
+              actAsUser: input.actAsUser,
               ...(input.linked ? { linked: true } : {}),
               hostedAppUrl: input.hostedAppUrl,
             }
@@ -234,16 +236,19 @@ it.effect(
           readonly outputSchema?: { readonly type: "object" };
           readonly runtimeMode?: RuntimeMode;
           readonly targeted?: false;
+          readonly actAsUser?: boolean;
           readonly overrideModel?: ModelSelection;
           readonly hostedAppUrl?: string;
           readonly refusedByCeiling?: true;
         },
       ) {
-        const { targeted, overrideModel, hostedAppUrl, refusedByCeiling, ...input } = params;
+        const { targeted, actAsUser, overrideModel, hostedAppUrl, refusedByCeiling, ...input } =
+          params;
         const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
         const { projectId, modelSelection, dependencies } = clientLaunchHarness({
           runtimeModeCeiling,
           defaultRuntimeMode,
+          ...(actAsUser ? { actAsUser } : {}),
           launched,
           ...(overrideModel === undefined ? {} : { overrideModel }),
           ...(hostedAppUrl === undefined ? {} : { hostedAppUrl }),
@@ -271,6 +276,24 @@ it.effect(
         modelSelection: belowCeiling.modelSelection,
         link: `[Fix](t3-thread://v2/environment/${belowCeiling.launched[0]?.threadId})`,
       });
+      expect(belowCeiling.launched[0]).toMatchObject({ createdBy: "agent", creationSource: "mcp" });
+      const native = yield* launchWith("full-access", "approval-required", {
+        title: "Fix",
+        message: "Fix it",
+        actAsUser: true,
+      });
+      expect(native.launched[0]).toMatchObject({
+        createdBy: "user",
+        creationSource: "web",
+        initialMessage: { text: "Fix it" },
+      });
+      const logout = yield* launchWith("full-access", "approval-required", {
+        title: "Logout",
+        message: "/logout",
+        actAsUser: true,
+      });
+      expect(logout.result).toMatchObject({ code: "capability_denied" });
+      expect(logout.launched).toHaveLength(0);
       expect(belowCeiling.launched[0]?.runtimeMode).toBe("approval-required");
       expect(belowCeiling.launched[0]?.initialMessage?.senderThreadId).toBeUndefined();
       expect(belowCeiling.launched[0]?.generateTitle).toBeUndefined();

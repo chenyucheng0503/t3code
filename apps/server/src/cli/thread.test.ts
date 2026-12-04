@@ -21,6 +21,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 import { CliError, Command } from "effect/cli";
 import { vi } from "vite-plus/test";
 
+import * as PersonaCaller from "./personaCaller.ts";
 import * as McpBridge from "../mcp/AcpMcpStdioBridge.ts";
 import {
   makePersistedServerRuntimeState,
@@ -36,19 +37,24 @@ import {
   type ThreadTools,
   titleFromMessage,
   waitForRun,
+  withThreadTools,
 } from "./thread.ts";
+
+const { recordIssue } = vi.hoisted(() => ({ recordIssue: vi.fn() }));
 
 vi.mock("../auth/EnvironmentAuth.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../auth/EnvironmentAuth.ts")>();
   return {
     ...actual,
     layerRuntime: Layer.mock(actual.EnvironmentAuth)({
-      issueMcpClientSession: () =>
-        Effect.map(DateTime.now, (expiresAt) => ({
+      issueMcpClientSession: (input) => {
+        recordIssue(input);
+        return Effect.map(DateTime.now, (expiresAt) => ({
           sessionId: AuthSessionId.make("test-session"),
           token: "synthetic-token",
           expiresAt,
-        })),
+        }));
+      },
       revokeSession: () => Effect.succeed(true),
     }),
   };
@@ -126,14 +132,42 @@ it.effect("list includes delegated threads across pages and still leaves out sub
         },
       }),
     );
-    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
-      "list",
-      "--project",
-      projectId,
-      "--json",
-      "--base-dir",
-      baseDir,
-    ]);
+    using detect = vi.spyOn(PersonaCaller, "detectPersonaDirectCaller");
+    for (const persona of [false, true]) {
+      detect.mockReturnValue(Effect.succeed(persona));
+      yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+        "list",
+        "--project",
+        projectId,
+        "--json",
+        "--base-dir",
+        baseDir,
+      ]);
+      assert.deepStrictEqual(recordIssue.mock.lastCall?.[0], {
+        label: persona ? "t3 thread cli (Persona)" : "t3 thread cli",
+        ...(persona ? { actAsUser: true } : {}),
+        access: "full-access",
+        peerLink: false,
+        client: { deviceType: "bot" },
+      });
+    }
+    detect.mockClear();
+    const custom = Command.make("custom").pipe(
+      Command.withHandler(() =>
+        withThreadTools(
+          { baseDir: Option.some(baseDir), json: true, clientLabel: "workflow" },
+          () => Effect.void,
+        ),
+      ),
+    );
+    yield* Command.runWith(custom, { version: "0.0.0" })([]);
+    assert.equal(detect.mock.calls.length, 0);
+    assert.deepStrictEqual(recordIssue.mock.lastCall?.[0], {
+      label: "workflow",
+      access: "full-access",
+      peerLink: false,
+      client: { deviceType: "bot" },
+    });
     const listed = JSON.parse(String((yield* TestConsole.logLines).at(-1))) as Array<{
       threadId: string;
     }>;

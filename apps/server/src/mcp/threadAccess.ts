@@ -24,11 +24,26 @@ import { hasPendingBackgroundSubagent } from "@t3tools/shared/orchestrationV2Pen
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 
+import { isProviderSignOutPrompt } from "../orchestration-v2/CommandPolicy.ts";
 import type { OrchestratorV2Error } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import { fencingLinkOrigin } from "./linkOrigin.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+
+/** MCP sessions have orchestration access only. A native-looking message must not grant providers:manage. */
+export const mcpPromptProvenance = (
+  scope: Pick<McpInvocationContext.McpInvocationScope, "thread" | "client">,
+  message: Parameters<typeof isProviderSignOutPrompt>[0],
+) =>
+  McpInvocationContext.isNativeUserMcpCaller(scope) && isProviderSignOutPrompt(message)
+    ? Effect.fail(
+        new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Sign out of the provider in Settings.",
+        }),
+      )
+    : Effect.succeed(McpInvocationContext.mcpMessageProvenance(scope));
 
 const delegatedTaskPrefix = "thread:delegated-task:";
 

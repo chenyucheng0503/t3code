@@ -3476,6 +3476,23 @@ it.live(
         assert.isNull(unnamed.thread.worktreePath);
         assert.equal(yield* ran, "");
 
+        const native = yield* launches.launch({
+          ...launchInput({
+            command: "mcp:local",
+            thread: "mcp:local",
+            message: "Start",
+            workspace: { type: "worktree", baseRef: "main", branch: "feature/persona" },
+          }),
+          runtimeMode: "auto",
+        });
+        const prepared = yield* preparationSettled(native.threadId);
+        assert.equal(
+          prepared.messages.find((message) => message.role === "user")?.createdBy,
+          "user",
+        );
+        assert.equal(prepared.runs[0]?.status, "failed");
+        assert.equal(yield* ran, "");
+
         // The thread that asked decides, whatever modes it gave the new one.
         const below = yield* launch("below", "full-access", yield* asker("below", "auto"));
         assert.equal(below.runs[0]?.status, "failed");

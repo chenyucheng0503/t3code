@@ -18,6 +18,7 @@ import {
   type ProviderOptionDescriptor,
   type ServerProvider,
   ThreadId,
+  withMessageSenderNote,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -815,6 +816,38 @@ describe("orchestrator MCP toolkit", () => {
             .filter(({ fields }) => fields.includes("runs") || fields.includes("contextTransfers"))
             .map(({ threadId }) => threadId),
         ).toEqual([delegated.childThreadId]);
+
+        const reply = "Continue with the review.";
+        const delivered = yield* invoke(
+          "t3_thread_send",
+          {
+            threadId: parentThreadId,
+            message: reply,
+            mode: "queue",
+          },
+          {
+            ...invocation,
+            requestNamespace: "client:local-persona",
+            thread: undefined,
+            client: {
+              sessionId: "local-persona",
+              label: "t3 thread cli (Persona)",
+              access: "full-access",
+              actAsUser: true,
+            },
+          },
+        );
+        const { messageId } = yield* decodeThreadSendResult(delivered.structuredContent);
+        const stored = (yield* orchestrator.getThreadProjection(parentThreadId)).messages.find(
+          (message) => message.id === messageId,
+        );
+        expect(stored).toMatchObject({
+          role: "user",
+          createdBy: "user",
+          creationSource: "web",
+          text: reply,
+        });
+        expect(withMessageSenderNote(stored!, stored!.text)).toBe(reply);
       }).pipe(Effect.provide(layerTest));
     }),
   );

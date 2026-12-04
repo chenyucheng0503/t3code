@@ -401,6 +401,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       expect((yield* sessions.verify(uncapped.token)).runtimeModeCeiling).toBeUndefined();
     }).pipe(Effect.provide(layerSessionStore())),
   );
+  it.effect("round-trips local user provenance only on a signed session", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const local = yield* sessions.issue({ actAsUser: true });
+      const ordinary = yield* sessions.issue();
+      expect((yield* sessions.verify(local.token)).actAsUser).toBe(true);
+      expect((yield* sessions.verify(ordinary.token)).actAsUser).toBeUndefined();
+      const [payload] = local.token.split(".");
+      const [, signature] = ordinary.token.split(".");
+      expect(yield* sessions.verify(`${payload}.${signature}`).pipe(Effect.isFailure)).toBe(true);
+    }).pipe(Effect.provide(layerSessionStore())),
+  );
+
   it.effect("takes scopes from the session record", () =>
     Effect.gen(function* () {
       const sessions = yield* SessionStore.SessionStore;

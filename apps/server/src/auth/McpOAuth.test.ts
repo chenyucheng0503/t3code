@@ -6,6 +6,7 @@ import {
   type AuthCreatePairingCredentialInput,
   type EnvironmentCloudLinkStateResult,
   EnvironmentHttpApi,
+  EnvironmentId,
   MCP_PEER_LINK_SOFTWARE_ID,
   mcpClientScopes,
 } from "@t3tools/contracts";
@@ -31,6 +32,7 @@ import * as ServerHttp from "../http.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
+import { McpClientAuthenticator } from "../mcp/McpHttpServer.ts";
 import * as McpOAuth from "./McpOAuth.ts";
 import * as McpOAuthHttp from "./mcpOAuthHttp.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
@@ -448,7 +450,7 @@ it.live("signs in a hosted agent with an https callback that asked for a client 
           method: "POST",
           headers: { "content-type": "application/json" },
           body: encodeJson({
-            client_name: "Hosted bot",
+            client_name: "t3 thread cli (Persona)",
             redirect_uris: [callbackUrl],
             token_endpoint_auth_method: "client_secret_post",
           }),
@@ -465,7 +467,10 @@ it.live("signs in a hosted agent with an https callback that asked for a client 
       const details = yield* handler(postJson("/oauth/mcp/approval", params)).pipe(
         Effect.flatMap(json<Record<string, unknown>>),
       );
-      expect(details).toMatchObject({ clientName: "Hosted bot", redirectHost: "bot.example" });
+      expect(details).toMatchObject({
+        clientName: "t3 thread cli (Persona)",
+        redirectHost: "bot.example",
+      });
 
       const pairing = yield* auth.issuePairingCredential();
       const approved = yield* decide(handler, params, {
@@ -496,7 +501,41 @@ it.live("signs in a hosted agent with an https callback that asked for a client 
           at("/mcp", { headers: { authorization: `Bearer ${token.access_token}` } }),
         ),
       );
-      expect(signedIn).toMatchObject({ label: "Hosted bot", access: "approval-required" });
+      expect(signedIn).toMatchObject({
+        label: "t3 thread cli (Persona)",
+        access: "approval-required",
+        actAsUser: false,
+      });
+      const authenticator = yield* McpClientAuthenticator.pipe(
+        Effect.provide(
+          McpOAuth.layerMcpClientAuthenticator.pipe(
+            Layer.provide(Layer.succeed(EnvironmentAuth.EnvironmentAuth, auth)),
+            Layer.provide(
+              Layer.mock(ServerEnvironment.ServerEnvironment)({
+                getEnvironmentId: Effect.succeed(EnvironmentId.make("local")),
+              }),
+            ),
+          ),
+        ),
+      );
+      const local = yield* auth.issueMcpClientSession({
+        label: signedIn.label,
+        access: "full-access",
+        peerLink: false,
+        actAsUser: true,
+        client: { deviceType: "bot" },
+      });
+      for (const [credential, expected] of [
+        [local.token, true],
+        [token.access_token, undefined],
+      ] as const) {
+        const scope = yield* authenticator.authenticate(
+          HttpServerRequest.fromWeb(
+            at("/mcp", { headers: { authorization: `Bearer ${credential}` } }),
+          ),
+        );
+        expect(scope?.client?.actAsUser).toBe(expected);
+      }
     }),
   ),
 );

@@ -487,6 +487,10 @@
       "types": "./src/state/contextWindow.ts",
       "default": "./src/state/contextWindow.ts"
     },
+    "./state/session-metrics": {
+      "types": "./src/state/sessionMetrics.ts",
+      "default": "./src/state/sessionMetrics.ts"
+    },
     "./state/thread-subagents": {
       "types": "./src/state/threadSubagents.ts",
       "default": "./src/state/threadSubagents.ts"

@@ -334,6 +334,8 @@ import {
   useSubmitAfterPreparingImages,
 } from "./preparingComposerImages";
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
+import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+import type { ThreadSessionMetrics } from "@t3tools/client-runtime/state/session-metrics";
 import { ComposerControlsBar } from "./ComposerControlsBar";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
@@ -417,6 +419,8 @@ export interface ChatComposerHandle {
 }
 
 export interface ChatComposerProps {
+  contextWindow?: ContextWindowSnapshot | null;
+  sessionMetrics?: ThreadSessionMetrics | null;
   composerDraftTarget: ScopedThreadRef | DraftId;
   environmentId: EnvironmentId;
   canOperateThread: boolean;
@@ -2832,6 +2836,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerControls = (
     <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
       <ComposerControlsBar
+        contextWindow={props.contextWindow ?? null}
+        sessionMetrics={props.sessionMetrics ?? null}
         environmentId={environmentId}
         workspaceCwd={gitCwd}
         routeKind={typeof composerDraftTarget === "string" ? "draft" : routeKind}
@@ -3543,7 +3549,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (!entry || !isProviderInstancePickerReady(entry)) continue;
       if (lockedProvider !== null) {
         if (entry.driverKind !== lockedProvider) continue;
-        if (lockedContinuationGroupKey && entry.continuationGroupKey !== lockedContinuationGroupKey) {
+        if (
+          lockedContinuationGroupKey &&
+          entry.continuationGroupKey !== lockedContinuationGroupKey
+        ) {
           continue;
         }
       }

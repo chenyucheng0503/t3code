@@ -89,20 +89,31 @@ vi.mock("../state/use-atom-command", () => ({
 }));
 vi.mock("../state/use-atom-query-runner", () => ({
   useAtomQueryRunner: (family: unknown) => async (environmentId: string) =>
-    family === "threadFamily"
-      ? state.familyLookupFails
-        ? AsyncResult.failure(Cause.fail(new Error("Family lookup failed")))
-        : AsyncResult.success({ threads: state.familyThreads })
-      : state.sessionLookupFails
-        ? AsyncResult.failure(Cause.fail(new Error("Session lookup failed")))
-        : AsyncResult.success({
-            authenticated: true,
-            scopes: [...(state.scopes.get(environmentId) ?? [])],
-            auth: { serverUpdateScope: "environment:maintain" },
-          }),
+    family === "threadLinkMetadata"
+      ? AsyncResult.success(
+          Object.fromEntries(
+            state.threads
+              .filter((t) => t.lineage.sideChat === false)
+              .map((t) => [t.id, { title: t.title, projectId: t.projectId }]),
+          ),
+        )
+      : family === "threadFamily"
+        ? state.familyLookupFails
+          ? AsyncResult.failure(Cause.fail(new Error("Family lookup failed")))
+          : AsyncResult.success({ threads: state.familyThreads })
+        : state.sessionLookupFails
+          ? AsyncResult.failure(Cause.fail(new Error("Session lookup failed")))
+          : AsyncResult.success({
+              authenticated: true,
+              scopes: [...(state.scopes.get(environmentId) ?? [])],
+              auth: { serverUpdateScope: "environment:maintain" },
+            }),
 }));
 vi.mock("../state/orchestration", () => ({
-  orchestrationEnvironment: { threadFamily: "threadFamily" },
+  orchestrationEnvironment: {
+    threadFamily: "threadFamily",
+    threadLinkMetadata: "threadLinkMetadata",
+  },
 }));
 vi.mock("../state/server", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../state/server")>();
@@ -478,6 +489,23 @@ describe("thread action permissions", () => {
       expect.arrayContaining(["release-uploads:side-chat", "clear-draft:side-chat"]),
     );
     expect(state.localEffects).not.toContain("clear-draft:fork");
+  });
+
+  it("preserves a side chat draft when promotion wins the parent deletion race", async () => {
+    state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
+    const parent = state.threads[0]!;
+    const child = {
+      ...parent,
+      id: ThreadId.make("promoted"),
+      lineage: { ...parent.lineage, parentThreadId: parent.id, sideChat: true },
+    };
+    state.threads.push(child);
+    state.afterRequest = () => {
+      child.lineage = { ...child.lineage, sideChat: false };
+    };
+    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
+    expect(state.localEffects).not.toContain("clear-draft:promoted");
+    expect(state.localEffects).not.toContain("release-uploads:promoted");
   });
 
   it("does not request worktree removal after its grant is revoked during delete", async () => {

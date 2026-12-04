@@ -1,3 +1,4 @@
+import { isSideChatOriginLineage } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import {
@@ -139,7 +140,7 @@ const make = Effect.gen(function* () {
     let current = thread;
     while (
       current.forkedFrom?.type === "run" &&
-      current.lineage.sideChat !== true &&
+      !isSideChatOriginLineage(current.lineage) &&
       !seen.has(current.forkedFrom.threadId)
     ) {
       const { threadId, runId } = current.forkedFrom;

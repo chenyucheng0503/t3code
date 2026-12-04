@@ -539,6 +539,22 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       assert.deepEqual((yield* search.search({ query: "ab" })).matches, []);
       assert.lengthOf((yield* search.search({ query: "renam be" })).matches, 1);
       assert.lengthOf((yield* search.search({ query: "renam ab" })).matches, 0);
+      const hidden = yield* projections.getThread(sideChat);
+      yield* projections.apply({
+        id: EventId.make("promote"),
+        type: "thread.metadata-updated",
+        threadId: sideChat,
+        occurredAt: at(2),
+        payload: {
+          ...hidden,
+          updatedAt: at(2),
+          lineage: { ...hidden.lineage, sideChat: false, sideChatOrigin: true },
+        },
+      });
+      assert.include(
+        (yield* search.search({ query: "search servi" })).matches.map((match) => match.threadId),
+        sideChat,
+      );
     }),
   );
 

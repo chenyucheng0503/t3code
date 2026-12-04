@@ -15,6 +15,7 @@ const lineage = (
     parentThreadId: ThreadId | null;
     relationshipToParent: "fork" | "subagent" | null;
     sideChat: boolean;
+    sideChatOrigin: boolean;
   }>,
 ) => ({
   lineage: {
@@ -35,6 +36,7 @@ describe("sideThreadKindOf", () => {
       { ...lineage({ relationshipToParent: "subagent" }), creationSource: "provider" as const },
       "provider-subagent",
     ],
+    ["a promoted side chat", lineage({ relationshipToParent: "fork", sideChatOrigin: true }), null],
     ["a fork", lineage({ relationshipToParent: "fork" }), null],
     ["a top-level thread", lineage({ parentThreadId: null }), null],
     // The flag alone does not make a tab: a side chat is beside some thread.

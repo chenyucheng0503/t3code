@@ -487,6 +487,39 @@ it("shows a side chat's full title in its tooltip", async () => {
   );
 });
 
+it("moves a promoted side chat into related forks", async () => {
+  setup();
+  const row = {
+    id: "promoted",
+    title: "Promoted conversation",
+    lineage: {
+      parentThreadId: threadId,
+      rootThreadId: threadId,
+      relationshipToParent: "fork",
+      sideChat: true,
+    },
+  };
+  state.relatedShells = [row];
+  const panel = () => (
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={threadId}
+      showLineage
+      showSideChats
+    />
+  );
+  await using screen = await render(panel());
+  expect(document.querySelector("[data-thread-side-chats-panel]")?.textContent).toContain(
+    row.title,
+  );
+  state.relatedShells = [
+    { ...row, lineage: { ...row.lineage, sideChat: false, sideChatOrigin: true } },
+  ];
+  await screen.rerender(panel());
+  await expect.element(screen.getByText(row.title, { exact: true })).toBeVisible();
+  expect(document.querySelector("[data-thread-side-chats-panel]")).toBeNull();
+});
+
 it("shows a remote subagent's current title and falls back when disconnected", async () => {
   setup();
   const longTitle = "Investigate a remote subagent issue across linked environments";
@@ -919,7 +952,7 @@ it("updates the lineage row icon, badge, and hover card when a delegated child s
   const activeRow = screen.getByRole("button", { name: new RegExp(title) });
   await expect.element(activeRow).toBeVisible();
   expect(activeRow.element().textContent).toContain("G2");
-  expect(activeRow.element().querySelector('svg[viewBox="0 0 128 128"] image')).not.toBeNull();
+  expect(activeRow.element().querySelector('img[src$="antigravity-provider.png"]')).not.toBeNull();
 
   // Once idle and omitted from the shell, expanding Previous agents loads the family
   // so the row icon, badge, and hover card reflect Antigravity (G2) instead of Claude.
@@ -930,12 +963,14 @@ it("updates the lineage row icon, badge, and hover card when a delegated child s
   const previousRow = screen.getByRole("button", { name: new RegExp(title) });
   await expect.element(previousRow).toBeVisible();
   expect(previousRow.element().textContent).toContain("G2");
-  expect(previousRow.element().querySelector('svg[viewBox="0 0 128 128"] image')).not.toBeNull();
+  expect(
+    previousRow.element().querySelector('img[src$="antigravity-provider.png"]'),
+  ).not.toBeNull();
 
   await userEvent.hover(previousRow);
   await vi.waitFor(() => {
     const popup = document.querySelector('[data-slot="tooltip-popup"]');
     expect(popup?.textContent).toContain("4 Neon · Gemini 2");
-    expect(popup?.querySelector('svg[viewBox="0 0 128 128"] image')).not.toBeNull();
+    expect(popup?.querySelector('img[src$="antigravity-provider.png"]')).not.toBeNull();
   });
 });

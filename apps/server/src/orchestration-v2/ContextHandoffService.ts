@@ -1,3 +1,4 @@
+import { isSideChatOriginLineage } from "@t3tools/contracts";
 import {
   type OrchestrationV2AppThread,
   OrchestrationV2ContextHandoff,
@@ -157,7 +158,7 @@ const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHis
     throughRun: Pick<OrchestrationV2Run, "ordinal">,
     fork: OrchestrationV2AppThread,
   ) {
-    const inheritedRunIds = fork.lineage.sideChat
+    const inheritedRunIds = isSideChatOriginLineage(fork.lineage)
       ? null
       : new Set(yield* projectionStore.getForkSourceRunIds(fork.id));
     const throughRuns = source.runs
@@ -199,7 +200,7 @@ export const readInheritedHandoffItems = Effect.fn(
   let current = thread;
   while (
     current.forkedFrom?.type === "run" &&
-    current.lineage.sideChat !== true &&
+    !isSideChatOriginLineage(current.lineage) &&
     !seen.has(current.forkedFrom.threadId)
   ) {
     const { threadId, runId } = current.forkedFrom;

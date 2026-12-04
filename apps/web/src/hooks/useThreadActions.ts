@@ -471,6 +471,40 @@ export function useThreadActions() {
     return archiveResult;
   };
 
+  const loadThreadMetadata = useAtomQueryRunner(orchestrationEnvironment.threadLinkMetadata, {
+    reportFailure: false,
+    refresh: true,
+  });
+  const clearDeletedDrafts = async (
+    target: ScopedThreadRef,
+    threads: ReadonlyArray<{
+      id: ThreadId;
+      lineage: { parentThreadId: ThreadId | null; sideChat?: boolean | undefined };
+    }>,
+  ) => {
+    releaseComposerDraftUploads(target);
+    clearComposerDraftForThread(target);
+    const children = threads
+      .filter(
+        (entry) =>
+          entry.lineage.sideChat === true && entry.lineage.parentThreadId === target.threadId,
+      )
+      .map((entry) => entry.id);
+    if (children.length === 0) return;
+    // A side chat promoted on another client may have escaped this deletion.
+    const remaining = await loadThreadMetadata({
+      environmentId: target.environmentId,
+      input: { threadIds: children },
+    });
+    if (remaining._tag !== "Success") return;
+    for (const id of children) {
+      if (Object.hasOwn(remaining.value, id)) continue;
+      const ref = scopeThreadRef(target.environmentId, id);
+      releaseComposerDraftUploads(ref);
+      clearComposerDraftForThread(ref);
+    }
+  };
+
   const deleteThread = async (
     target: ScopedThreadRef,
     opts: { deletedThreadKeys?: ReadonlySet<string> } = {},
@@ -498,18 +532,7 @@ export function useThreadActions() {
         input: { threadId: target.threadId },
       });
       if (result._tag === "Success") {
-        for (const ref of [
-          target,
-          ...threads
-            .filter(
-              (entry) =>
-                entry.lineage.sideChat === true && entry.lineage.parentThreadId === target.threadId,
-            )
-            .map((entry) => scopeThreadRef(target.environmentId, entry.id)),
-        ]) {
-          releaseComposerDraftUploads(ref);
-          clearComposerDraftForThread(ref);
-        }
+        await clearDeletedDrafts(target, threads);
         expireThreadUndos(target, [...LIST_PLACEMENT_UNDO_KINDS, "archive"]);
         refreshArchivedThreadsForEnvironment(target.environmentId);
         clearTerminalUiState(target);
@@ -644,17 +667,7 @@ export function useThreadActions() {
     }
     expireThreadUndos(threadRef, [...LIST_PLACEMENT_UNDO_KINDS, "archive"]);
     refreshArchivedThreadsForEnvironment(threadRef.environmentId);
-    releaseComposerDraftUploads(threadRef);
-    clearComposerDraftForThread(threadRef);
-    // The server deletes the thread's side chats with it.
-    for (const entry of threads) {
-      if (entry.lineage.sideChat !== true || entry.lineage.parentThreadId !== threadRef.threadId) {
-        continue;
-      }
-      const sideChatRef = scopeThreadRef(threadRef.environmentId, entry.id);
-      releaseComposerDraftUploads(sideChatRef);
-      clearComposerDraftForThread(sideChatRef);
-    }
+    await clearDeletedDrafts(threadRef, threads);
     clearProjectDraftThreadById(
       scopeProjectRef(threadRef.environmentId, thread.projectId),
       threadRef,
@@ -683,6 +696,13 @@ export function useThreadActions() {
       return deleteResult;
     }
 
+    if (environmentConfig?.shellThreadFamilies === true) {
+      const occupants = await loadWorktreeThreadIds({
+        environmentId: threadRef.environmentId,
+        input: { worktreePath: orphanedWorktreePath },
+      });
+      if (occupants._tag !== "Success" || occupants.value.threadIds.length > 0) return deleteResult;
+    }
     const removeResult = readEnvironmentScope(threadRef.environmentId, AuthSourceControlWriteScope)
       ? await removeWorktree({
           environmentId: threadRef.environmentId,

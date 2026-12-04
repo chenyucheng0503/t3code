@@ -1990,6 +1990,34 @@ describe("deleted thread worktrees", () => {
       }).pipe(Effect.provide(cleanupTestLayer)),
   );
 
+  it.effect("keeps a promoted side chat's worktree when its parent is deleted", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const fixture = yield* cleanupFixture({
+        ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+        worktreeAfterDays: null,
+        worktreeOnDelete: true,
+      });
+      const owner = parent(fixture.worktree);
+      fixture.setDeletedThreads([owner]);
+      fixture.setThreads([
+        shell({
+          id: ThreadId.make("promoted"),
+          branch: owner.branch,
+          worktreePath: owner.worktreePath,
+          lineage: {
+            parentThreadId: owner.id,
+            rootThreadId: owner.id,
+            relationshipToParent: "fork",
+            sideChatOrigin: true,
+          },
+        }),
+      ]);
+      yield* fixture.service.runNow;
+      expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
+    }).pipe(Effect.provide(cleanupTestLayer)),
+  );
+
   it.effect("leaves a deleted owner's subagent on the owner's saved branch", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);

@@ -1,3 +1,4 @@
+import { isSideChatOriginLineage, sideChatPromotionBlocker } from "@t3tools/contracts";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
@@ -676,6 +677,7 @@ export function threadHasUnfinishedWork(records: {
 function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
   switch (command.type) {
     case "thread.create":
+    case "thread.side-chat.promote":
     case "thread.archive":
     case "thread.unarchive":
     case "thread.delete":
@@ -800,7 +802,7 @@ function hasTitleSetBeforeFirstMessage(
   const title = thread.title.trim();
   return (
     thread.forkedFrom === null &&
-    thread.lineage.sideChat !== true &&
+    !isSideChatOriginLineage(thread.lineage) &&
     title.length > 0 &&
     title !== "New thread" &&
     !isPlaceholderThreadTitle(title) &&
@@ -9378,7 +9380,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ?.providerTurnId ??
           undefined);
     const sideChatFork =
-      pendingForkTransfer !== undefined && projection.thread.lineage.sideChat === true;
+      pendingForkTransfer !== undefined && isSideChatOriginLineage(projection.thread.lineage);
     // Opened during the parent's first turn: the digest is the whole context.
     const sideChatWithoutSource =
       sideChatFork && pendingForkTransfer.sourcePoint.runId === undefined;
@@ -16804,6 +16806,50 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
         break;
       }
+      case "thread.side-chat.promote": {
+        const records = yield* loadProjectionForCommand(
+          command,
+          ["runs", "messages", "contextTransfers", "contextHandoffs"],
+          { messageRoles: ["user"], recentMessageLimit: 1, contextTransferStatuses: ["pending"] },
+        );
+        const { thread } = records;
+        const reject = (cause: string) =>
+          new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause,
+          });
+        if (thread.archivedAt !== null || thread.deletedAt !== null)
+          return yield* reject("The side chat is archived or deleted.");
+        if (thread.lineage.sideChat !== true) {
+          if (thread.lineage.sideChatOrigin === true) break;
+          return yield* reject("Only side chats can be promoted.");
+        }
+        const blocker = sideChatPromotionBlocker(records, thread.id);
+        if (blocker !== null)
+          return yield* reject(
+            {
+              empty: "Send a message before promoting the side chat.",
+              busy: "Wait for the side chat run to finish.",
+              handoff: "Wait for the side chat context to be delivered.",
+            }[blocker],
+          );
+        const now = yield* DateTime.now;
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.metadata-updated",
+          threadId: thread.id,
+          occurredAt: now,
+          payload: {
+            ...thread,
+            updatedAt: now,
+            lineage: { ...thread.lineage, sideChat: false, sideChatOrigin: true },
+          },
+        });
+        break;
+      }
       case "thread.delete": {
         const now = yield* DateTime.now;
         const planDeletion = Effect.fn("Orchestrator.planDeletion")(function* (
@@ -17357,6 +17403,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // A pending restart may already have a stop marker from another command.
           pendingRestartStop !== undefined ||
           isUnobservedAcknowledgement(command) ||
+          command.type === "thread.side-chat.promote" ||
           command.type === "thread.background-work.settle" ||
           // A stale visit changes no read state.
           command.type === "thread.visit" ||
@@ -17634,6 +17681,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
         dispatch,
       );
+    }
+    if (command.type === "thread.side-chat.promote") {
+      const parentId = (yield* findThread(command.threadId))?.lineage.parentThreadId;
+      return yield* parentId != null && parentId !== command.threadId
+        ? threadDispatch.withLock(parentId, dispatch)
+        : dispatch;
     }
     // A fork holds its source's lock, so a source deletion and its fork never interleave. A
     // parent's lock comes before its side chats' locks. A side chat fork from a side chat or a

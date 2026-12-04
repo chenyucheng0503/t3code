@@ -235,10 +235,14 @@ export const OrchestrationV2AppThreadLineage = Schema.Struct({
   relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
   rootThreadId: ThreadId,
   sideChat: Schema.optional(Schema.Boolean),
+  sideChatOrigin: Schema.optional(Schema.Boolean),
   /** An agent step of a workflow run, which the thread's `workflowRun` names. */
   workflowStep: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2AppThreadLineage = typeof OrchestrationV2AppThreadLineage.Type;
+
+export const isSideChatOriginLineage = (lineage: OrchestrationV2AppThreadLineage): boolean =>
+  lineage.sideChat === true || lineage.sideChatOrigin === true;
 
 /**
  * Subagents and side chats live inside their parent's view, and a workflow run's agent steps
@@ -2485,6 +2489,45 @@ export const OrchestrationV2ThreadProjection = Schema.Struct({
 });
 export type OrchestrationV2ThreadProjection = typeof OrchestrationV2ThreadProjection.Type;
 
+export function sideChatPromotionBlocker(
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "runs" | "messages" | "contextTransfers" | "contextHandoffs"
+  >,
+  threadId: ThreadId,
+  hasUserMessage = false,
+): "empty" | "busy" | "handoff" | null {
+  if (
+    !hasUserMessage &&
+    !projection.messages.some((message) => message.role === "user") &&
+    !projection.runs.some((run) => run.status === "completed")
+  )
+    return "empty";
+  if (
+    projection.runs.some((run) =>
+      ["preparing", "starting", "queued", "running", "waiting"].includes(run.status),
+    )
+  )
+    return "busy";
+  if (
+    projection.contextTransfers.some(
+      (transfer) =>
+        transfer.type === "fork" &&
+        transfer.targetThreadId === threadId &&
+        transfer.status === "pending",
+    ) ||
+    projection.contextHandoffs.some(
+      (handoff) =>
+        handoff.strategy === "manual_context" &&
+        handoff.transferId != null &&
+        handoff.status !== "superseded" &&
+        (handoff.delivery === undefined || handoff.delivery.status === "pending"),
+    )
+  )
+    return "handoff";
+  return null;
+}
+
 export const OrchestrationV2ThreadTranscript = Schema.Struct({
   threadId: ThreadId,
   title: Schema.String,
@@ -3491,6 +3534,11 @@ export const OrchestrationV2Command = Schema.Union([
         workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
       }),
     ),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.side-chat.promote"),
+    commandId: CommandId,
+    threadId: ThreadId,
   }),
   Schema.Struct({
     type: Schema.Literal("thread.archive"),

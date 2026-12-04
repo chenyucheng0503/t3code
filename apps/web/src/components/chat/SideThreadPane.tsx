@@ -34,6 +34,8 @@ import {
 } from "../../threadRoutes";
 import { useOpenThreadFamily } from "../ThreadRouteView";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { PromoteSideChatButton } from "./PromoteSideChatButton";
+import { useOpenSurfaceInMainView } from "../../hooks/useOpenSurfaceInMainView";
 import ChatView from "../ChatView";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
@@ -88,8 +90,8 @@ export default function SideThreadPane(props: {
   });
   const projection = useQuietThreadProjection(threadRef)?.projection;
   const thread = shell ?? projection?.thread ?? null;
-  // A tab opens for side chats and subagents only, so an unloaded one is still one of them.
-  const kind = sideThreadKindOf(thread) ?? "subagent";
+  const openInMainView = useOpenSurfaceInMainView(parentRef);
+  const kind = sideThreadKindOf(thread);
   const isSideChat = kind === "side-chat";
   const canOperate = useEnvironmentScope(parentRef.environmentId, AuthOrchestrationOperateScope);
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
@@ -142,6 +144,19 @@ export default function SideThreadPane(props: {
     }
   };
 
+  if (thread !== null && kind === null)
+    return (
+      <div
+        data-side-chat-pane={threadId}
+        data-testid="side-thread-pane"
+        className="flex h-full min-h-0 flex-col items-center justify-center p-4"
+      >
+        <Button variant="ghost" size="sm" onClick={() => openInMainView(surface)}>
+          <T>Open in main view</T>
+        </Button>
+      </div>
+    );
+
   const title =
     thread === null
       ? isSideChat
@@ -178,6 +193,7 @@ export default function SideThreadPane(props: {
             }
             side="bottom"
           />
+          <PromoteSideChatButton threadRef={threadRef} onPromoted={() => openInMainView(surface)} />
           <Button
             variant="ghost"
             size="icon-xs"

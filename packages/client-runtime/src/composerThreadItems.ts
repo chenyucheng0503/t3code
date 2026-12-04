@@ -5,10 +5,22 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
-import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
+import {
+  foldSearchQuery,
+  rankSearchItems,
+  scoreThreadSearch,
+  threadRecentUse,
+} from "@t3tools/shared/paletteSearch";
 
+import * as Order from "effect/Order";
 import type { EnvironmentProject, EnvironmentThreadShell } from "./state/models.ts";
-import { threadSearchSubject, type ThreadSearchShell } from "./state/threadSearch.ts";
+import { scopeThreadRef, scopedThreadKey } from "./environment/scoped.ts";
+import {
+  threadSearchRecency,
+  threadSearchSubject,
+  type ThreadSearchShell,
+} from "./state/threadSearch.ts";
+import { toSortableTimestamp } from "./state/threadSort.ts";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -56,6 +68,31 @@ export interface ComposerThreadItem {
   readonly description: string;
 }
 
+function rankRecentThreads(
+  candidates: readonly ComposerThreadCandidate[],
+  visitKeys: readonly string[] = [],
+) {
+  const visits = new Map(visitKeys.map((key, index) => [key, index]));
+  return candidates
+    .map((item) => ({
+      item,
+      visit:
+        visits.get(scopedThreadKey(scopeThreadRef(item.environmentId, item.id))) ?? visits.size,
+      recentUse: threadRecentUse(threadSearchRecency(item)),
+      updatedAt: toSortableTimestamp(item.updatedAt) ?? 0,
+      createdAt: toSortableTimestamp(item.createdAt) ?? 0,
+    }))
+    .sort(
+      (a, b) =>
+        a.visit - b.visit ||
+        b.recentUse - a.recentUse ||
+        b.updatedAt - a.updatedAt ||
+        b.createdAt - a.createdAt ||
+        Order.String(a.item.id, b.item.id) ||
+        Order.String(a.item.environmentId, b.item.environmentId),
+    );
+}
+
 /**
  * Threads to reference from the composer, matched and ranked like the command
  * palette, without subagent threads or other threads' side chats. The agent reads threads
@@ -70,13 +107,15 @@ export function matchComposerThreadItems(
     linkedEnvironments: ReadonlyMap<EnvironmentId, string>;
     excludeThreadId: ThreadId | null;
     query: string;
+    /** Scoped thread keys visited in this window, newest first. */
+    recentVisitKeys?: readonly string[] | undefined;
     /** Recency is measured against this time. */
     now: number;
   },
   resolve: M = mFallback,
 ): ComposerThreadItem[] {
   const query = foldSearchQuery(input.query);
-  if (query.length === 0) return [];
+  if (query.length === 0 && input.query.trim() !== "") return [];
   // Closing an unused side chat deletes it, so only one with a message is offered.
   const isOwnSideChat = (shell: ComposerThreadCandidate) =>
     shell.lineage.sideChat === true &&
@@ -91,30 +130,32 @@ export function matchComposerThreadItems(
       shell.archivedAt === null &&
       (isListedThreadLineage(shell.lineage) || isOwnSideChat(shell)),
   );
-  return rankSearchItems(candidates, (shell, options) =>
-    scoreThreadSearch(query, threadSearchSubject(shell, null), input.now, {
-      ...options,
-      picks: false,
-    }),
-  )
-    .slice(0, COMPOSER_THREAD_RESULT_LIMIT)
-    .map(({ item: shell }) => {
-      const machine =
-        shell.environmentId === input.environmentId
-          ? undefined
-          : input.linkedEnvironments.get(shell.environmentId);
-      return {
-        id: `thread:${shell.environmentId}:${shell.id}`,
-        type: "thread",
-        thread: { environmentId: shell.environmentId, threadId: shell.id },
-        label: shell.title,
-        description: isOwnSideChat(shell)
-          ? resolve(msg("Side chat"))
-          : machine === undefined
-            ? resolve(msg({ context: "noun, search result type" })`Thread`)
-            : resolve(msg`Thread on ${{ machine }}`),
-      };
-    });
+  const ranked =
+    query.length === 0
+      ? rankRecentThreads(candidates, input.recentVisitKeys)
+      : rankSearchItems(candidates, (shell, options) =>
+          scoreThreadSearch(query, threadSearchSubject(shell, null), input.now, {
+            ...options,
+            picks: false,
+          }),
+        );
+  return ranked.slice(0, COMPOSER_THREAD_RESULT_LIMIT).map(({ item: shell }) => {
+    const machine =
+      shell.environmentId === input.environmentId
+        ? undefined
+        : input.linkedEnvironments.get(shell.environmentId);
+    return {
+      id: `thread:${shell.environmentId}:${shell.id}`,
+      type: "thread",
+      thread: { environmentId: shell.environmentId, threadId: shell.id },
+      label: shell.title,
+      description: isOwnSideChat(shell)
+        ? resolve(msg("Side chat"))
+        : machine === undefined
+          ? resolve(msg({ context: "noun, search result type" })`Thread`)
+          : resolve(msg`Thread on ${{ machine }}`),
+    };
+  });
 }
 
 export interface ComposerEnvironmentCandidate {
@@ -135,7 +176,7 @@ export interface ComposerEnvironmentItem {
 /**
  * The machines the `@` picker offers, so the agent can link or work there: the client's paired
  * machines and those the composer's environment links to. The composer's own environment is
- * left out. Like threads, they need a query: bare `@` stays a file picker.
+ * left out. Machine suggestions require a search query.
  */
 export function matchComposerEnvironmentItems(
   input: {

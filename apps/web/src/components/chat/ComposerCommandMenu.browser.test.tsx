@@ -1,3 +1,5 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -116,4 +118,61 @@ it("keeps descriptions closed when slash search results arrive after focus leave
   await expect.element(screen.getByText("/command-0", { exact: true })).toBeVisible();
   await expect.element(outside).toHaveFocus();
   expect(tooltipText()).toBeNull();
+});
+
+it("groups recent threads above files and shows a clipped title on highlight", async () => {
+  const environmentId = EnvironmentId.make("menu");
+  const thread: ComposerCommandItem = {
+    type: "thread",
+    id: "thread:menu:long",
+    thread: { environmentId, threadId: ThreadId.make("long") },
+    label: "一个需要完整显示在提示框中的很长的中文会话标题".repeat(3),
+    description: "Thread",
+  };
+  const file: ComposerCommandItem = {
+    type: "path",
+    id: "path:file:notes.md",
+    path: "notes.md",
+    pathKind: "file",
+    searchTarget: { environmentId, cwd: "/", query: "" },
+    label: "notes.md",
+    description: "",
+  };
+  const select = vi.fn();
+  function Picker() {
+    const [active, setActive] = useState<string | null>(file.id);
+    return (
+      <div className="w-80">
+        <ComposerCommandMenu
+          listId="mentions"
+          items={[thread, file]}
+          triggerKind="path"
+          isBarePathTrigger
+          resolvedTheme="light"
+          isLoading={false}
+          activeItemId={active}
+          onHighlightedItemChange={setActive}
+          onSelect={select}
+        />
+      </div>
+    );
+  }
+  await using screen = await render(<Picker />);
+  const recent = screen.getByRole("group", { name: "Recent Threads" });
+  const files = screen.getByRole("group", { name: "Files and folders" });
+  const row = recent.getByRole("option");
+  await expect.element(files.getByRole("option")).toHaveTextContent("notes.md");
+  expect(recent.element().getBoundingClientRect().top).toBeLessThan(
+    files.element().getBoundingClientRect().top,
+  );
+  const title = row.getByText(thread.label).element();
+  expect(title.clientWidth).toBeGreaterThan(row.element().clientWidth / 2);
+  expect(title.scrollWidth).toBeGreaterThan(title.clientWidth);
+  await userEvent.hover(row);
+  await expect.element(row).toHaveAttribute("aria-selected", "true");
+  await vi.waitFor(() => expect(tooltipText()).toBe(thread.label));
+  await userEvent.click(row);
+  expect(select).toHaveBeenCalledWith(thread);
+  await userEvent.hover(files.getByRole("option"));
+  await vi.waitFor(() => expect(tooltipText()).toBeNull());
 });

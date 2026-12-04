@@ -125,3 +125,20 @@ it("places stats before context, exposes tooltip details, and reclaims stats wid
   expect(desktop.minimumFixedWidth - mobile.minimumFixedWidth).toBe(reclaimed);
   expect(desktop.naturalFixedWidth - mobile.naturalFixedWidth).toBe(reclaimed);
 });
+
+it("renders Cache on the Chinese stats button and localizes its detailed rate", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1024, 768);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  await using screen = await render(
+    <ComposerSessionMetrics contextWindow={null} sessionMetrics={metrics} size="sm" />,
+    { locale: "zh" },
+  );
+  const stats = screen.getByRole("button", { name: /Cache 95%/ });
+  await userEvent.hover(stats);
+  await expect
+    .element(page.getByRole("tooltip").getByText("缓存命中率：94.9%", { exact: true }))
+    .toBeVisible();
+});

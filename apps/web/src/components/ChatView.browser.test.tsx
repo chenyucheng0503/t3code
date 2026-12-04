@@ -1720,6 +1720,57 @@ it("picking /clear while editing a queued message does not arm a fresh session",
     .not.toBeInTheDocument();
 });
 
+it("attaches recent threads from bare @ in an empty workspace and restores them after search", async () => {
+  const host = threadWithHistory("mention-host", 1);
+  const first = threadWithHistory("mention-alpha", 1);
+  const second = threadWithHistory("mention-zeta", 1);
+  using _environment = installFakeEnvironment([host, first, second]);
+  using _emptyWorkspace = answerRpc(WS_METHODS.projectsSearchEntries, () =>
+    Effect.succeed({ entries: [], truncated: false }),
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${host.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await insertText("@");
+  const recent = page.getByRole("group", { name: "Recent Threads" });
+  const alpha = page.getByRole("option", { name: /mention-alpha/ });
+  const zeta = page.getByRole("option", { name: /mention-zeta/ });
+  await expect.element(recent).toBeVisible();
+  await expect.element(alpha).toHaveAttribute("aria-selected", "true");
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.element(zeta).toHaveAttribute("aria-selected", "true");
+  await userEvent.keyboard("{ArrowUp}");
+  await expect.element(alpha).toHaveAttribute("aria-selected", "true");
+  await insertText("z");
+  await expect.element(alpha).not.toBeInTheDocument();
+  await expect.element(recent).not.toBeInTheDocument();
+  await expect.element(zeta).toHaveAttribute("aria-selected", "true");
+  await userEvent.keyboard("{Backspace}");
+  await expect.element(recent).toBeVisible();
+  await expect.element(alpha).toHaveAttribute("aria-selected", "true");
+  await userEvent.keyboard("{Tab}");
+  await expect.element(editor.getByRole("link", { name: `Thread, ${first.title}` })).toBeVisible();
+  await insertText("@");
+  await expect.element(recent).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(recent).not.toBeInTheDocument();
+  await userEvent.keyboard("{Backspace}");
+  await insertText("@");
+  await zeta.click();
+  await expect.element(editor.getByRole("link", { name: `Thread, ${second.title}` })).toBeVisible();
+});
+
 it("highlights the top match when a second @ mention search resolves after kept results", async () => {
   const draftId = DraftId.make("draft-mention-second-query");
   using _environment = installFakeEnvironment([]);

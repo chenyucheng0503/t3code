@@ -28,9 +28,10 @@ import { msg, useGT, useMessages, type Msg } from "gt-react";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { type ComposerSlashCommand, type ComposerTriggerKind } from "../../composer-logic";
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
-import { Command, CommandGroup, CommandItem, CommandList } from "../ui/command";
+import { Command, CommandGroup, CommandGroupLabel, CommandItem, CommandList } from "../ui/command";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PierreEntryIcon } from "./PierreEntryIcon";
@@ -121,6 +122,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   resolvedTheme: "light" | "dark";
   isLoading: boolean;
   triggerKind: ComposerTriggerKind | null;
+  isBarePathTrigger?: boolean;
   emptyStateText?: string;
   activeItemId: string | null;
   onHighlightedItemChange: (itemId: string | null) => void;
@@ -192,6 +194,20 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
     };
   }, [props.listId]);
 
+  const groups =
+    props.isBarePathTrigger && props.items.some((item) => item.type === "thread")
+      ? [
+          {
+            label: msg("Recent Threads"),
+            items: props.items.filter((item) => item.type === "thread"),
+          },
+          {
+            label: msg("Files and folders"),
+            items: props.items.filter((item) => item.type === "path"),
+          },
+        ].filter((group) => group.items.length > 0)
+      : [{ label: null, items: props.items }];
+
   return (
     <Command
       autoHighlight={false}
@@ -226,21 +242,24 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
             className="min-h-0 scroll-pb-6"
             scrollAreaClassName="max-h-72"
           >
-            <CommandGroup>
-              {props.items.map((item) => (
-                <ComposerCommandMenuItem
-                  key={item.id}
-                  optionId={composerSuggestionOptionId(props.listId, item.id)}
-                  item={item}
-                  triggerKind={props.triggerKind}
-                  resolvedTheme={props.resolvedTheme}
-                  isActive={props.activeItemId === item.id}
-                  descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
-                  onHighlight={props.onHighlightedItemChange}
-                  onSelect={props.onSelect}
-                />
-              ))}
-            </CommandGroup>
+            {groups.map((group) => (
+              <CommandGroup key={group.label ?? "results"}>
+                {group.label && <CommandGroupLabel>{m(group.label)}</CommandGroupLabel>}
+                {group.items.map((item) => (
+                  <ComposerCommandMenuItem
+                    key={item.id}
+                    optionId={composerSuggestionOptionId(props.listId, item.id)}
+                    item={item}
+                    triggerKind={props.triggerKind}
+                    resolvedTheme={props.resolvedTheme}
+                    isActive={props.activeItemId === item.id}
+                    descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
+                    onHighlight={props.onHighlightedItemChange}
+                    onSelect={props.onSelect}
+                  />
+                ))}
+              </CommandGroup>
+            ))}
           </CommandList>
         ) : (
           <div className="px-5 pt-3.5 pb-7">
@@ -282,15 +301,19 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
     props.triggerKind === "slash-command" && props.item.type === "skill" ? props.item.skill : null;
   const pullRequestPresentation =
     props.item.type === "pull-request" ? resolvePullRequestState(props.item.pullRequest, m) : null;
-  const descriptionRef = useRef<HTMLSpanElement>(null);
-  const [descriptionTruncated, setDescriptionTruncated] = useState(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the rendered description so only cut-off text gets a tooltip
+  const isThread = props.item.type === "thread";
+  const tooltipText = isThread ? props.item.label : props.item.description;
+  const textRef = useRef<HTMLSpanElement>(null);
+  const [truncated, setTruncated] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the active row's tooltip depends on rendered text overflow
   useLayoutEffect(() => {
-    const description = descriptionRef.current;
-    setDescriptionTruncated(
-      props.isActive && !!description && description.scrollWidth > description.clientWidth,
-    );
-  }, [props.isActive]);
+    const node = textRef.current;
+    if (!props.isActive || !node) return;
+    const measure = () =>
+      setTruncated(tooltipText.length > 0 && node.scrollWidth > node.clientWidth);
+    measure();
+    return observeResize(node, measure);
+  }, [props.isActive, tooltipText]);
 
   return (
     <CommandItem
@@ -344,30 +367,40 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         />
       ) : null}
       <span className="flex min-w-0 flex-1 items-center gap-2">
-        <span className="min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium">
-          {isSlashSkill ? (
-            <>
-              <span className="text-secondary-label">/skill:</span>
-              {formatProviderSkillDisplayName(isSlashSkill)}
-            </>
-          ) : (
-            props.item.label
-          )}
-        </span>
-        <Tooltip open={descriptionTruncated && !props.descriptionDismissed}>
+        {!isThread && (
+          <span className="min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium">
+            {isSlashSkill ? (
+              <>
+                <span className="text-secondary-label">/skill:</span>
+                {formatProviderSkillDisplayName(isSlashSkill)}
+              </>
+            ) : (
+              props.item.label
+            )}
+          </span>
+        )}
+        <Tooltip open={props.isActive && truncated && !props.descriptionDismissed}>
           <TooltipTrigger
             tabIndex={-1}
             render={
               <span
-                ref={descriptionRef}
-                className="min-w-0 flex-1 truncate text-left text-secondary-label text-xs"
+                ref={textRef}
+                className={cn(
+                  "min-w-0 flex-1 truncate text-xs",
+                  isThread ? "font-sans font-medium" : "text-left text-secondary-label",
+                )}
               />
             }
           >
-            {props.item.description}
+            {tooltipText}
           </TooltipTrigger>
-          <TooltipPopup>{props.item.description}</TooltipPopup>
+          <TooltipPopup>{tooltipText}</TooltipPopup>
         </Tooltip>
+        {isThread && (
+          <span className="max-w-[45%] shrink-0 truncate text-secondary-label text-xs">
+            {props.item.description}
+          </span>
+        )}
         {skillSourceKind ? (
           <SkillSourceBadge
             kind={skillSourceKind}

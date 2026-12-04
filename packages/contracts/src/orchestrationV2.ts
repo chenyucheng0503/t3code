@@ -4356,6 +4356,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getThreadProjection: "orchestration.getThreadProjection",
   getWorkflowScript: "orchestration.getWorkflowScript",
   getNativeChildWork: "orchestration.getNativeChildWork",
+  getThreadContextBreakdown: "orchestration.getThreadContextBreakdown",
   stopWorkflow: "orchestration.stopWorkflow",
   forceStopThread: "orchestration.forceStopThread",
   getTurnItem: "orchestration.getTurnItem",
@@ -4833,6 +4834,68 @@ export const OrchestrationV2GetWorkflowScriptResult = Schema.Struct({
 export type OrchestrationV2GetWorkflowScriptResult =
   typeof OrchestrationV2GetWorkflowScriptResult.Type;
 
+export const OrchestrationV2ContextBreakdownCategoryKind = Schema.Literals([
+  "system_prompt",
+  "rules",
+  "tools",
+  "mcp_tools",
+  "skills",
+  "memory",
+  "subagents",
+  "plugins",
+  "messages",
+  "other",
+]);
+export type OrchestrationV2ContextBreakdownCategoryKind =
+  typeof OrchestrationV2ContextBreakdownCategoryKind.Type;
+
+export const OrchestrationV2ContextBreakdownItem = Schema.Struct({
+  name: Schema.String,
+  tokens: NonNegativeInt,
+});
+export type OrchestrationV2ContextBreakdownItem = typeof OrchestrationV2ContextBreakdownItem.Type;
+
+export const OrchestrationV2ContextBreakdownCategory = Schema.Struct({
+  kind: OrchestrationV2ContextBreakdownCategoryKind,
+  label: Schema.String,
+  tokens: NonNegativeInt,
+  isStatic: Schema.Boolean,
+  items: Schema.Array(OrchestrationV2ContextBreakdownItem),
+});
+export type OrchestrationV2ContextBreakdownCategory =
+  typeof OrchestrationV2ContextBreakdownCategory.Type;
+
+export const OrchestrationV2GetThreadContextBreakdownInput = Schema.Struct({ threadId: ThreadId });
+export type OrchestrationV2GetThreadContextBreakdownInput =
+  typeof OrchestrationV2GetThreadContextBreakdownInput.Type;
+
+export const OrchestrationV2GetThreadContextBreakdownResult = Schema.Struct({
+  status: Schema.Literals(["available", "unavailable", "unsupported"]),
+  source: Schema.optional(Schema.Literals(["native", "estimated"])),
+  provider: Schema.optional(ProviderDriverKind),
+  model: Schema.optional(Schema.NullOr(Schema.String)),
+  usedTokens: Schema.optional(Schema.NullOr(NonNegativeInt)),
+  maxTokens: Schema.optional(Schema.NullOr(PositiveInt)),
+  autoCompactThreshold: Schema.optional(Schema.NullOr(PositiveInt)),
+  totalCategoryTokens: NonNegativeInt,
+  categories: Schema.Array(OrchestrationV2ContextBreakdownCategory),
+  updatedAt: Schema.optional(Schema.NullOr(Schema.String)),
+});
+export type OrchestrationV2GetThreadContextBreakdownResult =
+  typeof OrchestrationV2GetThreadContextBreakdownResult.Type;
+
+export class OrchestrationV2GetThreadContextBreakdownError extends Schema.TaggedError<OrchestrationV2GetThreadContextBreakdownError>()(
+  "OrchestrationV2GetThreadContextBreakdownError",
+  {
+    threadId: ThreadId,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return "Failed to read the thread context breakdown.";
+  }
+}
+
 /** Names a provider-native subagent's child thread. */
 export const OrchestrationV2GetNativeChildWorkInput = Schema.Struct({
   threadId: ThreadId,
@@ -5071,6 +5134,10 @@ export const OrchestrationV2RpcSchemas = {
   getNativeChildWork: {
     input: OrchestrationV2GetNativeChildWorkInput,
     output: OrchestrationV2GetNativeChildWorkResult,
+  },
+  getThreadContextBreakdown: {
+    input: OrchestrationV2GetThreadContextBreakdownInput,
+    output: OrchestrationV2GetThreadContextBreakdownResult,
   },
   getTurnItem: {
     input: OrchestrationV2GetTurnItemInput,

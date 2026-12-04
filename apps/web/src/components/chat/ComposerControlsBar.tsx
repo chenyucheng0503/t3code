@@ -14,6 +14,7 @@ import {
 } from "./ComposerFooterControls";
 import {
   type EnvironmentId,
+  type ThreadId,
   type ModelSelection,
   type ProviderDriverKind,
   type ProviderInstanceId,
@@ -45,6 +46,7 @@ export function ComposerControlsBar(props: {
   contextWindow?: ChatComposerProps["contextWindow"];
   sessionMetrics?: ChatComposerProps["sessionMetrics"];
   environmentId: EnvironmentId;
+  threadId?: ThreadId | null;
   workspaceCwd: string | null;
   routeKind: ChatComposerProps["routeKind"];
   routeThreadRef: ChatComposerProps["routeThreadRef"];
@@ -270,6 +272,8 @@ export function ComposerControlsBar(props: {
     <>
       {!composerControlsCollapsed && (
         <ComposerSessionMetrics
+          environmentId={environmentId}
+          threadId={props.threadId}
           contextWindow={props.contextWindow ?? null}
           sessionMetrics={props.sessionMetrics ?? null}
           size={controlSize}

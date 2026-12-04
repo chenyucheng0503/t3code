@@ -1,3 +1,4 @@
+import { isSideChatOriginLineage } from "@t3tools/contracts";
 import { WORKSPACE_MISSING_ERROR_CODE } from "@t3tools/contracts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
@@ -327,7 +328,8 @@ const nativeSessionMissesKeptTurns = (
   if (newest === undefined) return false;
   // Inherited fork history is kept even when every local run was rolled back.
   const keepsHistory =
-    (projection.thread.forkedFrom?.type === "run" && projection.thread.lineage.sideChat !== true) ||
+    (projection.thread.forkedFrom?.type === "run" &&
+      !isSideChatOriginLineage(projection.thread.lineage)) ||
     accepted.some((attempt) => {
       const source = runsById.get(attempt.runId);
       return (
@@ -739,7 +741,7 @@ export const layer: Layer.Layer<
                     ))),
             )));
       const isSideChatHandoff = (handoff: OrchestrationV2ContextHandoff) =>
-        projection.thread.lineage.sideChat === true &&
+        isSideChatOriginLineage(projection.thread.lineage) &&
         ContextHandoffService.isSideChatContextHandoff(handoff);
       const handoffs = projection.contextHandoffs.filter(
         (handoff) =>

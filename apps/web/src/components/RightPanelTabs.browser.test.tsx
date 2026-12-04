@@ -1,6 +1,6 @@
 import "~/index.css";
 
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
@@ -12,6 +12,20 @@ import { act, render, stubGlobal } from "../../test/render";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import { RightPanelTabs, type RightPanelTabsProps } from "./RightPanelTabs";
 import { subscribePreviewAction } from "./preview/previewActionBus";
+
+const promotion = vi.hoisted(() => ({
+  supported: false,
+  promote: vi.fn(async () => true),
+  blocker: null as string | null,
+}));
+vi.mock("../hooks/usePromoteSideChat", () => ({
+  usePromoteSideChat: () => promotion,
+  readPromotionBlocker: () => promotion.blocker,
+}));
+vi.mock("../state/entities", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../state/entities")>()),
+  readThreadShell: () => ({ lineage: { sideChat: true } }),
+}));
 
 const navigateHistory = vi.hoisted(() => vi.fn());
 vi.mock("../navigationHistory", () => ({ canNavigateHistory: () => true, navigateHistory }));
@@ -255,6 +269,37 @@ it("shows scroll arrows only when the panel tabs and add button cannot fit", asy
   await expect.element(arrows).toBeVisible();
   container.style.width = `${fitWidth + 3}px`;
   await expect.element(arrows).not.toBeInTheDocument();
+});
+
+it("offers promotion on a side chat tab and moves the promoted conversation to the main view", async () => {
+  const surface = {
+    id: "thread:promote",
+    kind: "thread",
+    threadId: ThreadId.make("promote"),
+  } as const;
+  const open = vi.fn();
+  promotion.supported = true;
+  promotion.blocker = "busy";
+  try {
+    await using screen = await render(
+      <RightPanelTabs
+        {...(panel(surface).props as RightPanelTabsProps)}
+        surfaces={[surface]}
+        onOpenInMainView={open}
+      />,
+    );
+    const tab = screen.container.querySelector<HTMLElement>("[data-active-tab]")!;
+    await userEvent.click(page.elementLocator(tab), { button: "right" });
+    const item = page.getByRole("menuitem", { name: "Promote to thread" });
+    await expect.element(item).toBeDisabled();
+    dismissContextMenu();
+    promotion.blocker = null;
+    await userEvent.click(page.elementLocator(tab), { button: "right" });
+    await item.click();
+    expect(open).toHaveBeenCalledExactlyOnceWith(surface);
+  } finally {
+    promotion.supported = false;
+  }
 });
 
 it("drags a Shift-clicked range and closes it from a selected tab's menu", async () => {

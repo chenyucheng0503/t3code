@@ -611,6 +611,17 @@ export const resolveGuestMessage = Effect.fn("EnvironmentCommands.resolveGuestMe
   });
 });
 
+export const promoteSideChat = Effect.fn("EnvironmentCommands.promoteSideChat")(function* (input: {
+  readonly threadId: ThreadId;
+  readonly commandId: CommandId;
+}) {
+  return yield* dispatch({
+    type: "thread.side-chat.promote",
+    threadId: input.threadId,
+    commandId: input.commandId,
+  });
+});
+
 export const archiveThread = Effect.fn("EnvironmentCommands.archiveThread")(function* (
   input: ArchiveThreadInput,
 ) {

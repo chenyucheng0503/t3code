@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/shell";
 import {
   useProjects,
+  readThreadShell,
   useQuietThreadShell,
   useServerConfigs,
   useThreadShells,
@@ -78,6 +79,7 @@ import {
 
 import { isElectron } from "~/env";
 import type { DesktopPreviewOverlay } from "~/previewStateStore";
+import { usePromoteSideChat, readPromotionBlocker } from "../hooks/usePromoteSideChat";
 import { linkedThreadTitle } from "~/linkedThreadSurface";
 import type { RightPanelSurface } from "~/rightPanelStore";
 import { cn } from "~/lib/utils";
@@ -244,6 +246,7 @@ const SURFACE_UNAVAILABLE_HINTS = {
 } as const;
 
 type TabContextMenuAction =
+  | "promote-side-chat"
   | "open-in-main-view"
   | "rename"
   | "copy-path"
@@ -783,7 +786,7 @@ function SideChatTabIcon(props: { environmentId: EnvironmentId | null; threadId:
     props.environmentId === null ? null : scopeThreadRef(props.environmentId, props.threadId),
   );
   const state = sideChatTabState(shell);
-  const Icon = shell !== null && shell.lineage.sideChat !== true ? Bot : MessagesSquare;
+  const Icon = shell?.lineage.relationshipToParent === "subagent" ? Bot : MessagesSquare;
   return (
     <>
       <Icon className="size-3 shrink-0" />
@@ -1069,7 +1072,7 @@ function RightPanelTab(
   const title =
     sideChatShell === null
       ? props.title
-      : sideChatShell.lineage.sideChat === true
+      : sideChatShell.lineage.relationshipToParent !== "subagent"
         ? sideChatShell.title
         : formatSubagentDisplayTitle(sideChatShell.title);
   const sideChatState = sideChatTabState(sideChatShell);
@@ -1206,6 +1209,7 @@ function RightPanelTab(
 }
 
 export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+  const promotion = usePromoteSideChat(props.environmentId);
   const gt = useGT();
   const messages = useMessages();
   const focusedSurface = props.surfaces.find((surface) => surface.id === props.activeSurfaceId);
@@ -1414,6 +1418,19 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     if ((surface.kind === "thread" || surface.kind === "linked-thread") && props.onOpenInMainView) {
       items.push({ id: "open-in-main-view", label: gt`Open in main view` });
     }
+    const promotionRef =
+      surface.kind === "thread" &&
+      props.environmentId !== null &&
+      props.onOpenInMainView &&
+      promotion.supported
+        ? scopeThreadRef(props.environmentId, surface.threadId)
+        : null;
+    if (promotionRef && readThreadShell(promotionRef)?.lineage.sideChat === true)
+      items.push({
+        id: "promote-side-chat",
+        label: gt`Promote to thread`,
+        disabled: readPromotionBlocker(promotionRef) !== null,
+      });
     if (surface.kind === "device" && props.onRenameDevice)
       items.push({ id: "rename", label: gt`Rename` });
     if (surface.kind === "file" && surface.attachment === undefined) {
@@ -1466,6 +1483,10 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       contextMenuSourceOf(event),
     );
     switch (action) {
+      case "promote-side-chat":
+        if (promotionRef && surface.kind === "thread" && (await promotion.promote(promotionRef)))
+          props.onOpenInMainView?.(surface);
+        break;
       case "open-in-main-view":
         if (surface.kind === "thread" || surface.kind === "linked-thread") {
           props.onOpenInMainView?.(surface);

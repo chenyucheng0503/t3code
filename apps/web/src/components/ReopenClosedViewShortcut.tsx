@@ -162,6 +162,10 @@ export function ReopenClosedViewShortcut() {
           panel,
         };
       }
+      const tabThread =
+        entry.kind === "panel-tab" && entry.surface.kind === "thread"
+          ? readThreadShell(scopeThreadRef(ref.environmentId, entry.surface.threadId))
+          : null;
       return {
         environmentKnown: catalog.entries.has(ref.environmentId),
         catalogReady: catalog.isReady,
@@ -169,10 +173,12 @@ export function ReopenClosedViewShortcut() {
         sideChatExists:
           entry.kind !== "panel-tab" ||
           entry.surface.kind !== "thread" ||
-          readThreadShell(scopeThreadRef(ref.environmentId, entry.surface.threadId)) !== null ||
-          // The shell leaves idle subagents out, so one it does not list may still exist.
-          appAtomRegistry.get(serverEnvironment.configValueAtom(ref.environmentId))
-            ?.shellThreadFamilies === true,
+          (tabThread !== null
+            ? tabThread.lineage.relationshipToParent === "subagent" ||
+              tabThread.lineage.sideChat === true
+            : // The shell leaves idle subagents out, so one it does not list may still exist.
+              appAtomRegistry.get(serverEnvironment.configValueAtom(ref.environmentId))
+                ?.shellThreadFamilies === true),
         shellLive:
           appAtomRegistry.get(environmentShell.stateValueAtom(ref.environmentId)).status === "live",
         panel,

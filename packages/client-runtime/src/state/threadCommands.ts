@@ -7,6 +7,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   WS_METHODS,
   type EnvironmentId,
+  type OrchestrationV2Command,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
@@ -32,6 +33,7 @@ import {
   type InterruptThreadTurnInput,
   type UpdateThreadMetadataInput,
   archiveThread,
+  promoteSideChat,
   closeGuestShare,
   resolveGuestMessage,
   cancelQueuedRun,
@@ -287,6 +289,14 @@ export function createThreadEnvironmentAtoms<R, E>(
     resolveGuestMessage: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:resolve-guest-message",
       execute: resolveGuestMessage,
+      scheduler,
+      concurrency,
+    }),
+    promoteSideChat: createEnvironmentRpcCommand(runtime, {
+      tag: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+      label: "environment-data:commands:thread:promote-side-chat",
+      execute: (input: Extract<OrchestrationV2Command, { type: "thread.side-chat.promote" }>) =>
+        promoteSideChat(input),
       scheduler,
       concurrency,
     }),

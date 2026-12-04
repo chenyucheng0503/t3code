@@ -26,6 +26,16 @@ it("routes a side chat to its parent with the side chat tab active", () => {
       lineage: { sideChat: false, parentThreadId: null } as never,
     }),
   ).toBe(mainRef);
+  expect(
+    resolveThreadOpenRoute(sideChatRef, {
+      lineage: {
+        rootThreadId: mainRef.threadId,
+        parentThreadId: mainRef.threadId,
+        relationshipToParent: "fork",
+        sideChatOrigin: true,
+      },
+    }),
+  ).toBe(sideChatRef);
 });
 
 it("opens a side thread beside the thread the click was in, or in its place", () => {

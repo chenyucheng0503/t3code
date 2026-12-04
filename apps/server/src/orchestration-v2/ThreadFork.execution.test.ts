@@ -28,6 +28,8 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
+import { shellStreamItemFromThreadShell } from "./ShellStream.ts";
+import { applyToProjection } from "./ProjectionStore.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -881,6 +883,184 @@ const askSideChat = (
       creationSource: "web",
     });
   });
+
+it.effect.each([false, true])(
+  "promotion preserves the side chat and serializes parent deletion (concurrent=%s)",
+  (concurrent) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const parent = ThreadId.make("promote-parent");
+      const child = ThreadId.make("promote-child");
+      const promote = (threadId: ThreadId, id: string) =>
+        orchestrator.dispatch({
+          type: "thread.side-chat.promote",
+          threadId,
+          commandId: CommandId.make(id),
+        });
+      const now = yield* DateTime.now;
+      yield* createParent(parent);
+      yield* writeParentRun({
+        threadId: parent,
+        runId: RunId.make("parent-only"),
+        ordinal: 1,
+        status: "completed",
+        text: "Parent only",
+        stable: true,
+      });
+      yield* forkSideChat("fork", parent, child);
+      const subagent = ThreadId.make("subagent");
+      yield* createParent(subagent);
+      const agent = (yield* orchestrator.getThreadProjection(subagent)).thread;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("subagent-lineage"),
+            type: "thread.metadata-updated",
+            threadId: subagent,
+            occurredAt: now,
+            payload: {
+              ...agent,
+              lineage: {
+                parentThreadId: parent,
+                rootThreadId: parent,
+                relationshipToParent: "subagent",
+              },
+            },
+          },
+        ],
+      });
+      assert.include(
+        String((yield* promote(subagent, "agent").pipe(Effect.flip)).cause),
+        "Only side chats",
+      );
+      assert.include(
+        String((yield* promote(parent, "ordinary").pipe(Effect.flip)).cause),
+        "Only side chats",
+      );
+      assert.include(
+        String((yield* promote(child, "empty").pipe(Effect.flip)).cause),
+        "Send a message",
+      );
+      yield* askSideChat(child, "first-message");
+      assert.include(
+        String((yield* promote(child, "active").pipe(Effect.flip)).cause),
+        "run to finish",
+      );
+      const started = yield* orchestrator.getThreadProjection(child);
+      const run = started.runs[0]!;
+      const handoff = started.contextHandoffs[0]!;
+      const setRun = (status: "waiting" | "completed") =>
+        sink.write({
+          events: [
+            {
+              id: EventId.make(status),
+              type: "run.updated",
+              threadId: child,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status },
+            },
+          ],
+        });
+      yield* setRun("waiting");
+      assert.include(
+        String((yield* promote(child, "checkpoint").pipe(Effect.flip)).cause),
+        "run to finish",
+      );
+      yield* setRun("completed");
+      assert.include(
+        String((yield* promote(child, "handoff").pipe(Effect.flip)).cause),
+        "context to be delivered",
+      );
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("delivery"),
+            type: "context-handoff.updated",
+            threadId: child,
+            occurredAt: now,
+            payload: {
+              ...handoff,
+              delivery: {
+                status: "inline",
+                nativeThreadId: "native",
+                itemIds: [],
+                omittedItemIds: [],
+              },
+            },
+          },
+        ],
+      });
+      assert.include(
+        String((yield* promote(child, "transfer").pipe(Effect.flip)).cause),
+        "context to be delivered",
+      );
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("consume"),
+            type: "context-transfer.updated",
+            threadId: child,
+            occurredAt: now,
+            payload: { ...started.contextTransfers[0]!, status: "consumed" },
+          },
+        ],
+      });
+      const before = yield* orchestrator.getThreadProjection(child);
+      const page = () => orchestrator.getTimelinePage(child, { view: "messages", limit: 10 });
+      const beforePage = yield* page();
+      const remove = orchestrator.dispatch({
+        type: "thread.delete",
+        threadId: parent,
+        commandId: CommandId.make("delete"),
+      });
+      if (concurrent) {
+        const [result] = yield* Effect.all([promote(child, "race").pipe(Effect.result), remove], {
+          concurrency: "unbounded",
+        });
+        const after = yield* orchestrator.getThreadProjection(child);
+        assert.equal(after.thread.deletedAt === null, result._tag === "Success");
+        assert.equal(after.thread.lineage.sideChat === true, result._tag === "Failure");
+        return;
+      }
+      const promoted = yield* promote(child, "promote");
+      assert.deepEqual(
+        promoted.storedEvents.map(({ event }) => event.type),
+        ["thread.metadata-updated"],
+      );
+      const after = yield* orchestrator.getThreadProjection(child);
+      assert.deepEqual(after.thread, {
+        ...before.thread,
+        updatedAt: after.thread.updatedAt,
+        lineage: { ...before.thread.lineage, sideChat: false, sideChatOrigin: true },
+      });
+      assert.deepEqual(
+        applyToProjection(before, promoted.storedEvents[0]!.event).thread,
+        after.thread,
+      );
+      assert.deepEqual(after.providerThreads, before.providerThreads);
+      const update = shellStreamItemFromThreadShell({
+        stored: promoted.storedEvents[0]!,
+        shell: yield* orchestrator.getThreadShell(child),
+      });
+      assert.equal(update.kind, "thread.updated");
+      if (update.kind === "thread.updated")
+        assert.deepEqual(update.thread.lineage, after.thread.lineage);
+      assert.deepEqual((yield* page()).items, beforePage.items);
+      assert.deepEqual(after.messages, before.messages);
+      assert.deepEqual(after.visibleTurnItems, before.visibleTurnItems);
+      assert.isEmpty((yield* promote(child, "retry")).storedEvents);
+      yield* orchestrator.dispatch({
+        type: "thread.archive",
+        threadId: parent,
+        commandId: CommandId.make("archive"),
+      });
+      assert.isNull((yield* orchestrator.getThreadProjection(child)).thread.archivedAt);
+      yield* remove;
+      assert.isNull((yield* orchestrator.getThreadProjection(child)).thread.deletedAt);
+    }).pipe(Effect.provide(forkCases[0]!.layer)),
+);
 
 it.effect("resolves an explicit checkpoint fork to its source run", () =>
   Effect.gen(function* () {

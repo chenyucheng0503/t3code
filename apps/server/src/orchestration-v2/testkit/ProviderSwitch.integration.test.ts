@@ -2752,6 +2752,18 @@ describe("orchestration v2 provider switching", () => {
       withholds: ["favourite colour is teal", "favourite animal is an otter"],
     },
     {
+      name: "an ACP rollback after a side chat was promoted",
+      instanceId: GROK_MODEL_SELECTION.instanceId,
+      driver: GROK_DRIVER,
+      capabilities: AcpProviderCapabilitiesV2,
+      modelSelection: GROK_MODEL_SELECTION,
+      rollback: "replaces_native_thread",
+      failResumeAfterRollback: false,
+      history: "promoted_side_chat",
+      delivers: ["favourite colour is teal"],
+      withholds: ["home town is Oslo", "favourite animal is an otter"],
+    },
+    {
       name: "an ACP rollback in a thread restarted with fresh context",
       instanceId: GROK_MODEL_SELECTION.instanceId,
       driver: GROK_DRIVER,
@@ -2837,7 +2849,8 @@ describe("orchestration v2 provider switching", () => {
                 branch: null,
                 worktreePath: null,
               });
-            if (scenario.history === "forked_to_baseline") {
+            const toBaseline = scenario.history === "forked_to_baseline";
+            if (toBaseline || scenario.history === "promoted_side_chat") {
               const sourceThreadId = ThreadId.make(`${name}:source`);
               yield* createThread(sourceThreadId);
               yield* runToCompletion(
@@ -2848,6 +2861,7 @@ describe("orchestration v2 provider switching", () => {
               yield* orchestrator.dispatch({
                 type: "thread.fork",
                 commandId: CommandId.make(`${name}:fork`),
+                ...(scenario.history === "promoted_side_chat" ? { sideChat: true } : {}),
                 sourceThreadId,
                 targetThreadId: threadId,
                 sourcePoint: {
@@ -2861,15 +2875,27 @@ describe("orchestration v2 provider switching", () => {
               yield* createThread(threadId);
             }
             // Runs before a fresh-context run never reach a provider again.
-            const first = scenario.history === "after_fresh_context" ? 2 : 1;
-            if (first === 2) {
+            if (scenario.history === "promoted_side_chat") {
+              yield* runToCompletion(1, "Start a side conversation.");
+              yield* orchestrator.dispatch({
+                type: "thread.side-chat.promote",
+                threadId,
+                commandId: CommandId.make("promote"),
+              });
+            }
+            const first =
+              scenario.history === "after_fresh_context" ||
+              scenario.history === "promoted_side_chat"
+                ? 2
+                : 1;
+            if (scenario.history === "after_fresh_context") {
               yield* runToCompletion(1, "My home town is Oslo. Reply with only the word: noted");
             }
             yield* runToCompletion(
               first,
               "My favourite colour is teal. Reply with only the word: noted",
               threadId,
-              first === 2,
+              scenario.history === "after_fresh_context",
             );
             yield* runToCompletion(
               first + 1,
@@ -2889,7 +2915,7 @@ describe("orchestration v2 provider switching", () => {
                 ),
               });
             }
-            const keptOrdinal = scenario.history === "forked_to_baseline" ? 0 : first;
+            const keptOrdinal = toBaseline ? 0 : first;
             const keptCheckpoint = beforeRollback.checkpoints.find(
               (checkpoint) =>
                 (checkpoint.appRunOrdinal ?? 0) === keptOrdinal && checkpoint.status === "ready",
@@ -2919,7 +2945,7 @@ describe("orchestration v2 provider switching", () => {
             yield* worker.drain();
             assert.deepEqual(
               (yield* orchestrator.getThreadProjection(threadId)).runs.map((run) => run.status),
-              scenario.history === "forked_to_baseline"
+              toBaseline
                 ? ["rolled_back", "rolled_back"]
                 : [...(first === 2 ? ["completed"] : []), "completed", "rolled_back"],
             );

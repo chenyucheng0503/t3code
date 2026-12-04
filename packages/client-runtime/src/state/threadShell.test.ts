@@ -385,6 +385,17 @@ describe("v2 thread shell lists", () => {
     expect(registry.get(parent)?.pendingSubagentRequest).toBeNull();
     expect(registry.get(sideChats).map((thread) => thread.pendingSubagentRequest)).toEqual([null]);
     expect(registry.get(inputs)).toEqual([]);
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        root,
+        { ...sideChat, lineage: { ...sideChat.lineage, sideChat: false, sideChatOrigin: true } },
+      ],
+    });
+    expect(registry.get(sideChats)).toEqual([]);
+    expect(registry.get(threads.navigationThreadShellsAtom).map((thread) => thread.id)).toContain(
+      sideChat.id,
+    );
     disposeSideChats();
     disposeNavigation();
     disposeInputs();

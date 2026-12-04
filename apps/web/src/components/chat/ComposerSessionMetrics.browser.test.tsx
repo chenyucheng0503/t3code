@@ -1,6 +1,14 @@
 import { deriveLatestContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import type { ThreadSessionMetrics } from "@t3tools/client-runtime/state/session-metrics";
-import { expect, it } from "vite-plus/test";
+import {
+  EnvironmentId,
+  ThreadId,
+  type OrchestrationV2GetThreadContextBreakdownResult as Breakdown,
+} from "@t3tools/contracts";
+import { Atom, AsyncResult } from "effect/reactivity";
+import { orchestrationEnvironment } from "../../state/orchestration";
+import { ThreadDetailsContext } from "./ThreadDetailsUsage";
+import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
@@ -101,11 +109,11 @@ it("places stats before context, exposes tooltip details, and reclaims stats wid
   const ring = screen.getByRole("button", { name: "Context: 85% used" });
   await userEvent.hover(ring);
   for (const line of [
-    "8,500 of 10,000 tokens",
-    "1,500 tokens remaining",
-    "Compacts automatically at about 9,000 tokens.",
+    "8.5k / 10k",
+    "1.5k remaining",
+    "Compacts automatically at about 9k tokens.",
   ]) {
-    await expect.element(tooltip.getByText(line, { exact: true })).toBeVisible();
+    await expect.element(page.getByText(line, { exact: true })).toBeVisible();
   }
   const desktop = measureRestingComposerControls(controls)!;
   const desktopWidth = group.getBoundingClientRect().width;
@@ -142,3 +150,126 @@ it("renders Cache on the Chinese stats button and localizes its detailed rate", 
     .element(page.getByRole("tooltip").getByText("缓存命中率：94.9%", { exact: true }))
     .toBeVisible();
 });
+
+const target = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+const categories: Breakdown["categories"] = (
+  ["system_prompt", "rules", "tools", "mcp_tools", "messages"] as const
+).map((kind) => ({
+  kind,
+  label: kind,
+  tokens: 20_000,
+  isStatic: kind !== "messages",
+  items: [{ name: kind === "rules" ? "AGENTS.md" : kind, tokens: 20_000 }],
+}));
+
+it("loads on hover, expands categories and uses the native limit when the ring has none", async () => {
+  const result: Breakdown = {
+    status: "available",
+    source: "native",
+    maxTokens: 1_048_576,
+    totalCategoryTokens: 100_000,
+    categories,
+  };
+  const fetch = vi
+    .fn()
+    .mockReturnValueOnce(result)
+    .mockReturnValue({ ...result, usedTokens: 125_000 });
+  using read = vi
+    .spyOn(orchestrationEnvironment, "threadContextBreakdown")
+    .mockReturnValue(Atom.make(() => AsyncResult.success<Breakdown>(fetch())));
+  await using screen = await render(
+    <ComposerSessionMetrics
+      {...target}
+      contextWindow={context(100_000, null)}
+      sessionMetrics={null}
+      size="xs"
+    />,
+  );
+  expect(read).not.toHaveBeenCalled();
+  await userEvent.hover(screen.getByRole("button", { name: "Context: 100k tokens used" }));
+  await expect.element(page.getByText("100k / 1049k", { exact: true })).toBeVisible();
+  expect(read).toHaveBeenCalledWith({
+    environmentId: target.environmentId,
+    input: { threadId: target.threadId },
+  });
+  await expect.element(page.getByText("949k remaining", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Fixed overhead: 80k · 7.6% of window")).toBeVisible();
+  for (const label of [
+    "System prompt",
+    "Rules & AGENTS.md",
+    "Tools",
+    "MCP tools",
+    "Messages & tool history",
+  ]) {
+    await expect.element(page.getByText(label, { exact: true })).toBeVisible();
+  }
+  expect(document.querySelectorAll("[data-context-category]")).toHaveLength(5);
+  const rules = page.getByRole("button", { name: /Rules & AGENTS.md/ });
+  await rules.click();
+  await expect.element(page.getByText("AGENTS.md", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("20k", { exact: true }).first()).toBeVisible();
+  await rules.click();
+  await expect.element(page.getByText("AGENTS.md", { exact: true })).not.toBeInTheDocument();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  await screen.rerender(
+    <ComposerSessionMetrics
+      {...target}
+      sessionMetrics={null}
+      size="xs"
+      contextWindow={{ ...context(125_000, null)!, updatedAt: "2026-10-01T02:00:00Z" }}
+    />,
+  );
+  await expect.element(page.getByText("125k / 1049k", { exact: true })).toBeVisible();
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("opens a historical thread with no projected counters and renders its session usage in Chinese", async () => {
+  const result: Breakdown = {
+    status: "available",
+    source: "estimated",
+    usedTokens: 57_300,
+    maxTokens: 258_400,
+    categories,
+    totalCategoryTokens: 100_000,
+  };
+  using read = vi
+    .spyOn(orchestrationEnvironment, "threadContextBreakdown")
+    .mockReturnValue(Atom.make(AsyncResult.success(result)));
+  await using screen = await render(
+    <ComposerSessionMetrics {...target} contextWindow={null} sessionMetrics={null} size="sm" />,
+    { locale: "zh" },
+  );
+  expect(read).not.toHaveBeenCalled();
+  await userEvent.hover(screen.getByRole("button"));
+  await expect.element(page.getByText("57.3k / 258k", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("规则与 AGENTS.md", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("根据会话历史估算", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("剩余 201k", { exact: true })).toBeVisible();
+});
+
+it.each(["unsupported", "unavailable"] as const)(
+  "opens the shared Chinese context card from thread details when %s",
+  async (status) => {
+    using _read = vi
+      .spyOn(orchestrationEnvironment, "threadContextBreakdown")
+      .mockReturnValue(
+        Atom.make(
+          AsyncResult.success<Breakdown>({ status, categories: [], totalCategoryTokens: 0 }),
+        ),
+      );
+    await using screen = await render(
+      <ThreadDetailsContext
+        {...target}
+        usage={{ ...context(12_000, 200_000)!, inputTokens: 8500 }}
+      />,
+      { locale: "zh" },
+    );
+    await userEvent.hover(screen.getByRole("button"));
+    await expect.element(page.getByText("上下文窗口", { exact: true }).last()).toBeVisible();
+    await expect.element(page.getByText("输入 Token", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("8.5k", { exact: true })).toBeVisible();
+    const note = page.getByText("此提供方暂不支持上下文用量明细");
+    if (status === "unsupported") await expect.element(note).toBeVisible();
+    else await expect.element(note).not.toBeInTheDocument();
+  },
+);

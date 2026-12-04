@@ -2840,6 +2840,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerControls = (
     <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
       <ComposerControlsBar
+        threadId={
+          routeKind === "server" && (props.contextWindow || activeThread?.activeProviderThreadId)
+            ? props.activeThreadId
+            : null
+        }
         contextWindow={props.contextWindow ?? null}
         sessionMetrics={props.sessionMetrics ?? null}
         environmentId={environmentId}

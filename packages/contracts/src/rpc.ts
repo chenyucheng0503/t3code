@@ -292,6 +292,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationGetWorkflowScriptError,
   OrchestrationV2GetNativeChildWorkError,
+  OrchestrationV2GetThreadContextBreakdownError,
   OrchestrationV2StopWorkflowError,
   OrchestrationV2ForceStopThreadError,
   OrchestrationV2DispatchCommandError,
@@ -2364,6 +2365,17 @@ const WsOrchestrationV2GetNativeChildWorkRpc = Rpc.make(
     error: Schema.Union([OrchestrationV2GetNativeChildWorkError, EnvironmentAuthorizationError]),
   },
 );
+const WsOrchestrationV2GetThreadContextBreakdownRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.getThreadContextBreakdown,
+  {
+    payload: OrchestrationV2RpcSchemas.getThreadContextBreakdown.input,
+    success: OrchestrationV2RpcSchemas.getThreadContextBreakdown.output,
+    error: Schema.Union([
+      OrchestrationV2GetThreadContextBreakdownError,
+      EnvironmentAuthorizationError,
+    ]),
+  },
+);
 
 const WsOrchestrationV2GetTurnItemRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.getTurnItem, {
   payload: OrchestrationV2RpcSchemas.getTurnItem.input,
@@ -2853,6 +2865,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2DispatchCommandRpc,
   WsOrchestrationV2GetWorkflowScriptRpc,
   WsOrchestrationV2GetNativeChildWorkRpc,
+  WsOrchestrationV2GetThreadContextBreakdownRpc,
   WsOrchestrationV2StopWorkflowRpc,
   WsOrchestrationV2ForceStopThreadRpc,
   WsOrchestrationV2GetTurnItemRpc,

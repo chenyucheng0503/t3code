@@ -24,8 +24,6 @@ import type {
   EnvironmentId,
   PullRequestDetailView,
   PullRequestDiffSide,
-  PullRequestDiffResult,
-  PullRequestOmittedFileStat,
   PullRequestRef,
   PullRequestReviewPosition,
   PullRequestReviewThread,
@@ -36,18 +34,9 @@ import { SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts";
 import {
   ChevronDownIcon,
   ChevronRightIcon,
-  Columns2Icon,
-  FlaskConicalOffIcon,
-  FolderTreeIcon,
   InfoIcon,
   MessageSquareOffIcon,
-  PilcrowIcon,
-  Rows3Icon,
-  Settings2Icon,
-  TextWrapIcon,
   TriangleAlertIcon,
-  ChevronsDownUpIcon,
-  ChevronsUpDownIcon,
 } from "lucide-react";
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -63,13 +52,13 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
-import { mFallback, msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
 
 import { m } from "~/i18n/messages";
 
 import { observeIntersection } from "~/lib/observeIntersection";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
-import { useClientSettings, updateClientSettings } from "~/hooks/useSettings";
+import { useClientSettings } from "~/hooks/useSettings";
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { areAllDiffFilesCollapsed } from "~/lib/diffCollapse";
 import {
@@ -83,7 +72,12 @@ import {
 } from "@t3tools/client-runtime/pull-request-editing";
 import { fileDiffRows } from "@t3tools/client-runtime/review-guide-tour";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
-import { orderDiffFilesForReview } from "@t3tools/client-runtime/diff-file-order";
+import {
+  diffModel,
+  parseSlice,
+  REPLACE_FILE_COUNTS_CSS,
+  type DiffSlice,
+} from "./pullRequestDiffModel";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import {
   buildFileDiffContentVersion,
@@ -91,11 +85,9 @@ import {
   buildFileDiffRenderKey,
   fnv1a32,
   getDiffLineStat,
-  getRenderablePatch,
   useDiffThemeName,
   resolveFileDiffPath,
   resolveFileDiffPreviousPath,
-  type RenderablePatch,
 } from "~/lib/diffRendering";
 import { APP_BASE_NAME } from "~/branding";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
@@ -116,7 +108,7 @@ import { DiffPanelLoadingState } from "../DiffPanelShell";
 import { useDiffWorkerPool, useDiffWorkerPoolReady } from "../DiffWorkerPoolProvider";
 import { DiffCommentAnnotation } from "../diffs/DiffCommentAnnotation";
 import { DiffFileTree } from "../diffs/DiffFileTree";
-import { getDiffHeaderFileKey } from "../diffs/diffHeaderClick";
+import { toggleDiffHeader } from "../diffs/diffHeaderClick";
 import { FileExplorerPane } from "../files/FileExplorerPane";
 import { useCodeViewFileReveal } from "../diffs/useCodeViewFileReveal";
 import { useHideTestFiles } from "../diffs/useHideTestFiles";
@@ -127,16 +119,14 @@ import { Checkbox } from "../ui/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import {
   DropdownMenu,
-  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../ui/menu";
 import { toastManager } from "../ui/toast";
-import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { DiffDisplayControls, PULL_REQUEST_FILE_TREE_STORAGE_KEY } from "./DiffDisplayControls";
 import {
   getReviewPositionAnchor,
   InlineReviewThreads,
@@ -194,97 +184,7 @@ type ReviewAnnotation = DiffLineAnnotation<ReviewAnnotationGroup>;
 
 const COMMIT_PAGE_SIZE = 10;
 
-const PULL_REQUEST_FILE_TREE_STORAGE_KEY = "t3code.pullRequestFileTreeOpen";
-
-interface DiffSlice {
-  readonly source: PullRequestDiffResult;
-  readonly cursor: string | null;
-  readonly patch: string;
-  readonly truncated: boolean;
-  readonly nextCursor: string | null;
-  readonly omittedFileStats: ReadonlyArray<PullRequestOmittedFileStat>;
-}
-
-// Show host counts outside the shadow root; hunk totals are zero when hosts withhold hunks.
-const REPLACE_FILE_COUNTS_CSS = `
-[data-diffs-header] [data-additions-count],
-[data-diffs-header] [data-deletions-count] {
-  display: none !important;
-}`;
-
 const NO_SLICES: ReadonlyArray<DiffSlice> = [];
-
-// Query results outlive the panel's slices, so their parses survive closing and reopening
-// without retaining anything beyond the query cache's lifetime.
-const sliceParses = new WeakMap<PullRequestDiffResult, Map<string, RenderablePatch | null>>();
-
-function parseSlice(slice: DiffSlice, cacheKey: string, ignoreWhitespace: boolean) {
-  let parses = sliceParses.get(slice.source);
-  if (parses === undefined) {
-    parses = new Map();
-    sliceParses.set(slice.source, parses);
-  }
-  if (parses.has(cacheKey)) return parses.get(cacheKey) ?? null;
-  const parsed = getRenderablePatch(
-    slice.patch,
-    cacheKey,
-    { compactPartialHunkOffsets: true, ignoreWhitespace },
-    // Cached parses keep a raw patch's reason in English; the view resolves it in the UI language.
-    mFallback,
-  );
-  parses.set(cacheKey, parsed);
-  return parsed;
-}
-
-type DiffModel = {
-  readonly parsedSlices: ReadonlyArray<RenderablePatch | null>;
-  readonly loadedFiles: ReadonlyArray<Extract<RenderablePatch, { kind: "files" }>["files"][number]>;
-  readonly sourceFileStats: ReadonlyMap<string, ReturnType<typeof getDiffLineStat>>;
-};
-const diffModels = new WeakMap<ReadonlyArray<DiffSlice>, Map<string, DiffModel>>();
-const patchHashes = new WeakMap<DiffSlice, number>();
-
-// Hashing, ordering and counting every file of a huge pull request costs a second, and the tab
-// renders far more often than its slices change, so the model is kept per slice list.
-function diffModel(
-  slices: ReadonlyArray<DiffSlice>,
-  keyPrefix: string,
-  ignoreWhitespace: boolean,
-): DiffModel {
-  let models = diffModels.get(slices);
-  if (models === undefined) diffModels.set(slices, (models = new Map()));
-  const cached = models.get(keyPrefix);
-  if (cached !== undefined) return cached;
-  const parsedSlices = slices.map((slice) => {
-    let hash = patchHashes.get(slice);
-    if (hash === undefined) patchHashes.set(slice, (hash = fnv1a32(slice.patch)));
-    // The cache key carries the theme, which the tokenizer caches against, and the patch's
-    // hash: a refreshed page reuses its cursor, so position alone would return a stale parse.
-    return parseSlice(slice, `${keyPrefix}:${slice.cursor ?? "first"}:${hash}`, ignoreWhitespace);
-  });
-  const model: DiffModel = {
-    parsedSlices,
-    loadedFiles: orderDiffFilesForReview(
-      parsedSlices.flatMap((parsed) => (parsed?.kind === "files" ? parsed.files : [])),
-      resolveFileDiffPath,
-    ),
-    sourceFileStats: new Map(
-      parsedSlices.flatMap((parsed) =>
-        parsed?.kind === "files"
-          ? parsed.files.map(
-              (file, index) =>
-                [
-                  buildFileDiffRenderKey(file),
-                  getDiffLineStat([parsed.sourceFiles[index] ?? file]),
-                ] as const,
-            )
-          : [],
-      ),
-    ),
-  };
-  models.set(keyPrefix, model);
-  return model;
-}
 
 const threadsByPathCache = new WeakMap<
   ReadonlyArray<PullRequestReviewThread>,
@@ -1688,163 +1588,21 @@ function PullRequestCodeTab({
           ) : null}
         </PullRequestMetaLine>
       </div>
-      <div className="flex shrink-0 items-center gap-1">
-        <DropdownMenu>
-          <SharedTooltipTrigger
-            render={
-              <DropdownMenuTrigger
-                render={<Button size="icon-sm" variant="ghost" />}
-                className="@lg:hidden"
-                aria-label={gt`Diff options`}
-              />
-            }
-            label={
-              <>
-                <T>Diff options</T>
-              </>
-            }
-          >
-            <Settings2Icon className="size-3.5" />
-          </SharedTooltipTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuCheckboxItem
-              checked={ignoreWhitespace}
-              onCheckedChange={(checked) => changeIgnoreWhitespace(checked)}
-            >
-              <T>Hide whitespace changes</T>
-            </DropdownMenuCheckboxItem>
-            <DropdownMenuCheckboxItem
-              checked={wordWrap}
-              onCheckedChange={(checked) => setWordWrapOverride(checked)}
-            >
-              <T>Wrap lines</T>
-            </DropdownMenuCheckboxItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuRadioGroup
-              value={diffLayout}
-              onValueChange={(value) => {
-                if (value === "stacked" || value === "split") {
-                  updateClientSettings({ diffLayout: value });
-                }
-              }}
-            >
-              <DropdownMenuRadioItem value="stacked" closeOnClick>
-                <T context="diff layout">Stacked</T>
-              </DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="split" closeOnClick>
-                <T context="diff layout">Split</T>
-              </DropdownMenuRadioItem>
-            </DropdownMenuRadioGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <div className="hidden items-center gap-1 @lg:flex">
-          <SharedTooltipTrigger
-            render={
-              <Toggle
-                aria-label={
-                  ignoreWhitespace ? gt`Show whitespace changes` : gt`Hide whitespace changes`
-                }
-                variant="ghost"
-                size="sm"
-                pressed={ignoreWhitespace}
-                onPressedChange={(pressed) => changeIgnoreWhitespace(Boolean(pressed))}
-              />
-            }
-            label={ignoreWhitespace ? gt`Show whitespace changes` : gt`Hide whitespace changes`}
-          >
-            <PilcrowIcon className="size-3.5" />
-          </SharedTooltipTrigger>
-          <ToggleGroup
-            aria-label={gt`Diff layout`}
-            className="shrink-0"
-            variant="segmented"
-            value={[diffLayout]}
-            onValueChange={(value) => {
-              const next = value[0];
-              if (next === "stacked" || next === "split") {
-                updateClientSettings({ diffLayout: next });
-              }
-            }}
-          >
-            <Toggle aria-label={gt`Stacked diff view`} value="stacked">
-              <Rows3Icon className="size-3.5" />
-            </Toggle>
-            <Toggle aria-label={gt`Split diff view`} value="split">
-              <Columns2Icon className="size-3.5" />
-            </Toggle>
-          </ToggleGroup>
-          <SharedTooltipTrigger
-            render={
-              <Toggle
-                aria-label={
-                  wordWrap ? gt`Disable diff line wrapping` : gt`Enable diff line wrapping`
-                }
-                variant="ghost"
-                size="sm"
-                pressed={wordWrap}
-                onPressedChange={(pressed) => {
-                  setWordWrapOverride(Boolean(pressed));
-                }}
-              />
-            }
-            label={wordWrap ? gt`Disable line wrapping` : gt`Enable line wrapping`}
-          >
-            <TextWrapIcon className="size-3.5" />
-          </SharedTooltipTrigger>
-        </div>
-        {fileKeys.length > 0 ? (
-          <SharedTooltipTrigger
-            render={
-              <Button
-                type="button"
-                size="icon-sm"
-                variant="ghost"
-                aria-label={allFilesCollapsed ? gt`Expand all files` : gt`Collapse all files`}
-                onClick={toggleAllFiles}
-              />
-            }
-            label={allFilesCollapsed ? gt`Expand all files` : gt`Collapse all files`}
-          >
-            {allFilesCollapsed ? (
-              <ChevronsUpDownIcon className="size-3.5" />
-            ) : (
-              <ChevronsDownUpIcon className="size-3.5" />
-            )}
-          </SharedTooltipTrigger>
-        ) : null}
-        {testFileCount > 0 ? (
-          <SharedTooltipTrigger
-            render={
-              <Toggle
-                aria-label={gt`Hide test files`}
-                variant="ghost"
-                size="sm"
-                pressed={hideTestFiles}
-                onPressedChange={(pressed) => setHideTestFiles(Boolean(pressed))}
-              />
-            }
-            label={hideTestFiles ? gt`Show test files` : gt`Hide test files`}
-          >
-            <FlaskConicalOffIcon className="size-3.5" />
-          </SharedTooltipTrigger>
-        ) : null}
-        {fileKeys.length > 0 ? (
-          <SharedTooltipTrigger
-            render={
-              <Toggle
-                aria-label={fileTreeOpen ? gt`Hide file tree` : gt`Show file tree`}
-                variant="ghost"
-                size="sm"
-                pressed={fileTreeOpen}
-                onPressedChange={(pressed) => setFileTreeOpen(Boolean(pressed))}
-              />
-            }
-            label={fileTreeOpen ? gt`Hide file tree` : gt`Show file tree`}
-          >
-            <FolderTreeIcon className="size-3.5" />
-          </SharedTooltipTrigger>
-        ) : null}
-      </div>
+      <DiffDisplayControls
+        diffLayout={diffLayout}
+        hasFiles={fileKeys.length > 0}
+        hasTests={testFileCount > 0}
+        ignoreWhitespace={ignoreWhitespace}
+        changeIgnoreWhitespace={changeIgnoreWhitespace}
+        wordWrap={wordWrap}
+        setWordWrapOverride={setWordWrapOverride}
+        hideTestFiles={hideTestFiles}
+        setHideTestFiles={setHideTestFiles}
+        fileTreeOpen={fileTreeOpen}
+        setFileTreeOpen={setFileTreeOpen}
+        allFilesCollapsed={allFilesCollapsed}
+        toggleAllFiles={toggleAllFiles}
+      />
     </div>
   );
   // A file not loaded yet pages forward each time a slice arrives; once loaded, the viewer
@@ -2070,22 +1828,7 @@ function PullRequestCodeTab({
           onTouchStartCapture={codeViewReveal.cancel}
           onPointerDownCapture={codeViewReveal.cancel}
           onKeyDownCapture={codeViewReveal.cancel}
-          // Headers live in shadow DOM; composedPath crosses that boundary.
-          onClickCapture={(event) => {
-            const composedPath = event.nativeEvent.composedPath?.() ?? [];
-            for (const node of composedPath) {
-              if (!(node instanceof HTMLElement)) continue;
-              if (node instanceof HTMLButtonElement || node instanceof HTMLAnchorElement) {
-                return;
-              }
-              if (node.hasAttribute("data-viewed-toggle")) return;
-              if (node.hasAttribute("data-diffs-header")) {
-                const fileKey = getDiffHeaderFileKey(node);
-                if (fileKey) toggleFile(fileKey);
-                return;
-              }
-            }
-          }}
+          onClickCapture={(event) => toggleDiffHeader(event.nativeEvent, toggleFile)}
         >
           {/* The viewer must own its scroll element to position virtual rows within it. */}
           <FileViewedToggleContext value={fileViewedToggle}>

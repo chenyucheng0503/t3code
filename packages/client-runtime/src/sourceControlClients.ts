@@ -12,6 +12,8 @@ export {
   isMonochromeSourceControlIcon,
   UNKNOWN_SOURCE_CONTROL_CLIENT,
   type ChangeRequestLink,
+  type CompareLink,
+  type ParsedCompareUrl,
   type ChangeRequestTerminology,
   type HostAccountChoice,
   type HostCredentialSettings,

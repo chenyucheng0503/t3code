@@ -633,6 +633,8 @@ function surfaceTitle(
         terminalLabelsById.get(surface.activeTerminalId) ??
         getTerminalLabel(surface.activeTerminalId, resolve)
       );
+    case "compare":
+      return surface.baseRef + (surface.straight ? ".." : "...") + surface.headRef;
     case "pull-request":
       return `#${surface.number}`;
     case "pull-requests":
@@ -712,6 +714,7 @@ function SurfaceIcon({
   switch (surface.kind) {
     case "preview":
       return <PreviewFavicon capturedUrl={previewCapturedUrl} url={previewUrl} />;
+    case "compare":
     case "diff":
       return <FileDiff className="size-3 shrink-0" />;
     case "files":

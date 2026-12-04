@@ -767,6 +767,29 @@ export const PullRequestDiffResult = Schema.Struct({
 });
 export type PullRequestDiffResult = typeof PullRequestDiffResult.Type;
 
+export const PullRequestCompareDiffInput = Schema.Struct({
+  projectId: ProjectId,
+  host: Schema.optional(TrimmedNonEmptyString),
+  repository: TrimmedNonEmptyString,
+  baseRef: TrimmedNonEmptyString,
+  headRef: TrimmedNonEmptyString,
+  straight: Schema.optional(Schema.Boolean),
+  path: Schema.optional(Schema.NonEmptyString),
+});
+export type PullRequestCompareDiffInput = typeof PullRequestCompareDiffInput.Type;
+
+export const PullRequestCompareDiffResult = Schema.Struct({
+  ...PullRequestDiffResult.fields,
+  changedFiles: Schema.Number,
+  additions: Schema.Number,
+  deletions: Schema.Number,
+  baseRef: TrimmedNonEmptyString,
+  headRef: TrimmedNonEmptyString,
+  straight: Schema.Boolean,
+  url: TrimmedNonEmptyString,
+});
+export type PullRequestCompareDiffResult = typeof PullRequestCompareDiffResult.Type;
+
 export const PullRequestDiffFileContentsInput = Schema.Struct({
   ...PullRequestRef.fields,
   commit: Schema.optional(TrimmedNonEmptyString),

@@ -11,8 +11,46 @@ import {
   findProjectOnChangeRequestHost,
   projectChangeRequestUrl,
   resolveChangeRequestLinkTarget,
+  resolveCompareLinkTarget,
   resolvePullRequestPreviewTarget,
 } from "./changeRequestLinks.ts";
+
+it("routes comparisons by repository, then host, then current or any project in the loaded environment", () => {
+  const local = EnvironmentId.make("local"),
+    remote = EnvironmentId.make("remote");
+  const folder = { id: ProjectId.make("folder"), environmentId: local };
+  const project = (path: string) => ({
+    ...folder,
+    id: ProjectId.make(path),
+    repositoryIdentity: {
+      canonicalKey: "code.byted.org/" + path,
+      provider: SourceControlProviderKind.make("codebase"),
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "https://code.byted.org/" + path,
+      },
+    },
+  });
+  const match = project("ad/nora"),
+    sibling = project("ad/other");
+  const input = {
+    url: "https://code.byted.org/ad/nora/compare/main...dev",
+    primaryEnvironmentId: local,
+    configLoaded: () => true,
+    projectId: folder.id,
+  };
+  const away = { ...match, environmentId: remote };
+  const resolve = (projects: ReadonlyArray<typeof folder>) =>
+    resolveCompareLinkTarget({ ...input, projects })?.project;
+  expect(resolve([folder, sibling, match])).toBe(match);
+  expect(resolve([away, folder, sibling])).toBe(sibling);
+  expect(resolve([away, folder])).toBe(folder);
+  expect(resolve([away])).toBeUndefined();
+  expect(
+    resolveCompareLinkTarget({ ...input, projects: [match], configLoaded: () => false }),
+  ).toBeNull();
+});
 
 describe("findProjectForChangeRequest", () => {
   const project = (identity: Record<string, unknown>) =>

@@ -3,6 +3,8 @@ import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";
 import {
   EnvironmentAuthInvalidError,
   type PullRequestDiffInput,
+  type PullRequestCompareDiffInput,
+  type PullRequestCompareDiffResult,
   type PullRequestDiffResult,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -24,7 +26,7 @@ export class PullRequestDiffCredentialRejectedError extends Schema.TaggedError<P
   "PullRequestDiffCredentialRejectedError",
   {
     repository: Schema.String,
-    number: Schema.Number,
+    number: Schema.optional(Schema.Number),
     traceId: Schema.String,
     cause: EnvironmentAuthInvalidError,
   },
@@ -81,6 +83,10 @@ export const fetchEnvironmentPullRequestDiff = Effect.fn(
 export class PullRequestDiffLoader extends Context.Service<
   PullRequestDiffLoader,
   {
+    readonly loadCompareDiff: (
+      prepared: PreparedConnection,
+      input: PullRequestCompareDiffInput,
+    ) => Effect.Effect<PullRequestCompareDiffResult, PullRequestDiffLoadError>;
     readonly load: (
       prepared: PreparedConnection,
       input: PullRequestDiffInput,
@@ -98,6 +104,31 @@ export const layer: Layer.Layer<PullRequestDiffLoader, never, HttpClient.HttpCli
     );
     // The HTTP fetch owns the load span.
     return PullRequestDiffLoader.of({
+      loadCompareDiff: Effect.fn("PullRequestDiffLoader.loadCompareDiff")(
+        function* (prepared, input) {
+          return yield* executeAuthenticatedEnvironmentHttpRequest({
+            prepared,
+            signer,
+            remoteAuthorization,
+            group: "pullRequests",
+            method: "POST",
+            url: (urls) => urls.compareDiff(),
+            timeoutMs: DEFAULT_PULL_REQUEST_DIFF_TIMEOUT_MS,
+            request: ({ client, headers }) => client.compareDiff({ payload: input, headers }),
+          }).pipe(
+            Effect.mapError((error) =>
+              error._tag === "EnvironmentAuthInvalidError" && error.reason === "invalid_credential"
+                ? new PullRequestDiffCredentialRejectedError({
+                    repository: input.repository,
+                    traceId: error.traceId,
+                    cause: error,
+                  })
+                : error,
+            ),
+          );
+        },
+        Effect.provideService(HttpClient.HttpClient, httpClient),
+      ),
       load: Effect.fnUntraced(
         function* (prepared, input) {
           return yield* fetchEnvironmentPullRequestDiff({

@@ -50,6 +50,19 @@ export interface ParsedChangeRequestUrl extends ChangeRequestLink {
   readonly repositoryUrl: string;
 }
 
+export interface CompareLink {
+  readonly host: string;
+  readonly repository: string;
+  readonly baseRef: string;
+  readonly headRef: string;
+  readonly straight: boolean;
+}
+
+export interface ParsedCompareUrl extends CompareLink {
+  readonly repositoryUrl: string;
+  readonly url: string;
+}
+
 export interface CommitLink {
   readonly host: string;
   readonly repository: string;
@@ -284,6 +297,7 @@ export interface SourceControlDefinition {
   readonly changeRequestUrl: (input: ChangeRequestUrlInput) => string | null;
   readonly commitUrl?: (input: CommitUrlInput) => string | null;
   /** `known` is set when the caller already knows this host serves the URL's repository. */
+  readonly parseCompareUrl?: (url: URL) => ParsedCompareUrl | null;
   readonly parseCommitUrl?: (url: URL, known: boolean) => CommitLink | null;
   /** Null when the URL is not one of this host's change requests. */
   readonly parseChangeRequestUrl: (url: URL) => ParsedChangeRequestUrl | null;
@@ -712,6 +726,9 @@ export interface SourceControlDefinitionRegistry {
     url: string,
     kind?: SourceControlProviderKind,
   ) => { readonly definition: SourceControlDefinition; readonly link: IssueLink } | null;
+  readonly parseCompareUrl: (
+    url: string,
+  ) => { readonly definition: SourceControlDefinition; readonly link: ParsedCompareUrl } | null;
   readonly parseCommitUrl: (url: string, kind?: SourceControlProviderKind) => ParsedCommit | null;
   readonly findByChangeRequestUrl: (url: string) => SourceControlDefinition | undefined;
   readonly hostLabelForChangeRequestUrl: (url: string) => string;
@@ -888,6 +905,15 @@ export function makeSourceControlDefinitionRegistry(
       for (const definition of kind === undefined ? claimOrder : preferred ? [preferred] : []) {
         const link = definition.parseIssueUrl?.(url, preferred !== undefined) ?? null;
         if (link !== null) return { definition, link };
+      }
+      return null;
+    },
+    parseCompareUrl: (value) => {
+      const url = httpUrl(value);
+      if (url === null) return null;
+      for (const definition of claimOrder) {
+        const link = definition.parseCompareUrl?.(url);
+        if (link != null) return { definition, link };
       }
       return null;
     },

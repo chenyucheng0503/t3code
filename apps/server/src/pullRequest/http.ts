@@ -12,13 +12,22 @@ export const layer = HttpApiBuilder.group(
   "pullRequests",
   Effect.fnUntraced(function* (handlers) {
     const pullRequests = yield* PullRequestService.PullRequestService;
-    return handlers.handle(
-      "diff",
-      Effect.fn("environment.pullRequests.diff")(function* (args) {
-        yield* annotateEnvironmentRequest(args.endpoint.name);
-        yield* requireEnvironmentScope(AuthOrchestrationReadScope);
-        return yield* pullRequests.diff(args.payload).pipe(traceLocalHandlerWork);
-      }),
-    );
+    return handlers
+      .handle(
+        "diff",
+        Effect.fn("environment.pullRequests.diff")(function* (args) {
+          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          return yield* pullRequests.diff(args.payload).pipe(traceLocalHandlerWork);
+        }),
+      )
+      .handle(
+        "compareDiff",
+        Effect.fn("environment.pullRequests.compareDiff")(function* (args) {
+          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          return yield* pullRequests.compareDiff(args.payload).pipe(traceLocalHandlerWork);
+        }),
+      );
   }),
 );

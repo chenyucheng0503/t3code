@@ -25,6 +25,8 @@ import type {
   PullRequestMergeQueueRemoval,
   PullRequestMergeability,
   PullRequestOmittedFileStat,
+  PullRequestCompareDiffResult,
+  PullRequestCompareDiffInput,
   PullRequestReaction,
   PullRequestReactionContent,
   PullRequestReviewCommentDraft,
@@ -308,6 +310,8 @@ export interface ProviderDiffSlice {
   readonly withheldFilesReadable?: boolean;
 }
 
+export type ProviderCompareDiffResult = PullRequestCompareDiffResult;
+
 export interface ProviderDiffFileContents {
   readonly oldContents: string;
   readonly newContents: string;
@@ -511,6 +515,10 @@ export interface PullRequestProviderApi {
       readonly includeUpdateBranch?: boolean;
     },
   ) => Effect.Effect<PullRequestViewerPermissions, PullRequestProviderError>;
+
+  readonly getCompareDiff?: (
+    input: ProviderRepositoryRef & Omit<PullRequestCompareDiffInput, "projectId" | "host">,
+  ) => Effect.Effect<ProviderCompareDiffResult, PullRequestProviderError>;
 
   readonly getDiff: (
     input: ProviderRepositoryRef & {

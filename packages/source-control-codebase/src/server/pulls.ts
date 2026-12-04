@@ -4,7 +4,7 @@ import type {
   PullRequestProviderApi,
   ProviderRepositoryRef,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
-import { definition, HOST } from "../shared/definition.ts";
+import { definition, HOST, validCompareRef } from "../shared/definition.ts";
 import { failure, type Cli } from "./cli.ts";
 import {
   Auth,
@@ -247,6 +247,74 @@ export function makePulls(read: Cli): PullRequestProviderApi {
         commentsTruncated: false,
         reviewThreads,
         commits: [],
+      };
+    }),
+    getCompareDiff: Effect.fn("Codebase.getCompareDiff")(function* (input) {
+      const { baseRef, headRef, repository, cwd, path, straight = false } = input;
+      if (!validCompareRef(baseRef) || !validCompareRef(headRef))
+        return yield* failure("repo compare", "Invalid comparison ref.");
+      const args = [
+        "repo",
+        "compare",
+        "-R",
+        repository,
+        "--base=" + baseRef,
+        "--head=" + headRef,
+        ...(straight ? ["--straight"] : []),
+      ];
+      const diff = read(cwd, [...args, ...(path === undefined ? [] : ["--file", path])], Diff);
+      const [result, stats] = yield* Effect.all(
+        [
+          diff,
+          path === undefined
+            ? read(cwd, [...args, "--stat"], Stats)
+            : Effect.succeed({ Files: [] }),
+        ],
+        { concurrency: 2 },
+      );
+      const statsByPath = new Map(stats.Files.map((file) => [file.Path, file]));
+      const files = new Map(result.Files.map((file) => [file.Path, file]));
+      const fromStatsOnly = new Set<string>();
+      // Keep header-only entries for files the host omitted entirely, so they can be opened.
+      for (const stat of stats.Files) {
+        if (!files.has(stat.Path)) {
+          fromStatsOnly.add(stat.Path);
+          files.set(stat.Path, { Path: stat.Path, ChangeType: stat.ChangeType ?? "modified" });
+        }
+      }
+      const omittedFileStats = [];
+      let additions = 0;
+      let deletions = 0;
+      const patches: string[] = [];
+      for (const file of files.values()) {
+        const stat = statsByPath.get(file.Path);
+        const inserted = stat?.LinesInserted ?? file.RawPatch?.match(/^\+/gmu)?.length ?? 0;
+        const deleted = stat?.LinesDeleted ?? file.RawPatch?.match(/^-/gmu)?.length ?? 0;
+        additions += inserted;
+        deletions += deleted;
+        const withheld =
+          file.TooLarge === true ||
+          fromStatsOnly.has(file.Path) ||
+          (!file.RawPatch && !file.IsBinary && (inserted > 0 || deleted > 0));
+        if (withheld)
+          omittedFileStats.push({ path: file.Path, additions: inserted, deletions: deleted });
+        patches.push(
+          filePatch(withheld && path === undefined ? { ...file, RawPatch: undefined } : file),
+        );
+      }
+      return {
+        patch: patches.join(""),
+        truncated: omittedFileStats.length > 0,
+        omittedFileStats,
+        nextCursor: null,
+        withheldFilesReadable: true,
+        changedFiles: files.size,
+        additions,
+        deletions,
+        baseRef,
+        headRef,
+        straight,
+        url: `https://${HOST}/${repository}/compare/${encodeURIComponent(baseRef)}${straight ? ".." : "..."}${encodeURIComponent(headRef)}`,
       };
     }),
     getDiff: Effect.fn(function* (input) {

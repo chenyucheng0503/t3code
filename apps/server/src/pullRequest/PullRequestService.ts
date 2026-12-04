@@ -33,6 +33,8 @@ import {
   type PullRequestDiffFileContentsResult,
   type PullRequestDiffStat,
   type PullRequestDiffInput,
+  type PullRequestCompareDiffInput,
+  type PullRequestCompareDiffResult,
   type PullRequestChangeBreakdown,
   type PullRequestFilesViewedResult,
   type PullRequestDiffResult,
@@ -266,6 +268,9 @@ export class PullRequestService extends Context.Service<
     readonly threadComments: (
       input: PullRequestThreadCommentsInput,
     ) => Effect.Effect<PullRequestThreadCommentsResult, PullRequestError>;
+    readonly compareDiff: (
+      input: PullRequestCompareDiffInput,
+    ) => Effect.Effect<PullRequestCompareDiffResult, PullRequestError>;
     readonly diff: (
       input: PullRequestDiffInput,
     ) => Effect.Effect<PullRequestDiffResult, PullRequestError>;
@@ -626,6 +631,7 @@ function withRateLimitBackoff(
           getReviewThreadComments: wrap("getReviewThreadComments", api.getReviewThreadComments),
         }),
     getViewerPermissions: interactive("getViewerPermissions", api.getViewerPermissions),
+    ...(api.getCompareDiff && { getCompareDiff: wrap("getCompareDiff", api.getCompareDiff) }),
     getDiff: wrap("getDiff", api.getDiff),
     ...(api.getDiffFilePaths === undefined
       ? {}
@@ -1076,7 +1082,9 @@ export const make = Effect.gen(function* () {
     );
 
   // Azure derives organization from the checkout; require the matching repository.
-  const requireProject = (ref: PullRequestRef): Effect.Effect<SupportedProject, PullRequestError> =>
+  const requireProject = (
+    ref: Pick<PullRequestRef, "projectId" | "host" | "repository">,
+  ): Effect.Effect<SupportedProject, PullRequestError> =>
     listWorkspaceProjects({ projectId: ref.projectId }).pipe(
       Effect.flatMap(({ supported }): Effect.Effect<SupportedProject, PullRequestError> => {
         const own = supported[0];
@@ -4332,6 +4340,22 @@ export const make = Effect.gen(function* () {
     addressedProject,
     preview: credentialCached(preview),
     threadComments,
+    compareDiff: Effect.fn("PullRequestService.compareDiff")(function* (input) {
+      const project = yield* requireProject(input);
+      if (!project.api.getCompareDiff)
+        return yield* new PullRequestOperationError({
+          operation: "compareDiff",
+          detail: "This host cannot compare repository refs.",
+        });
+      return yield* project.api
+        .getCompareDiff({
+          ...input,
+          cwd: project.project.workspaceRoot,
+          repository: project.repository,
+          host: project.host,
+        })
+        .pipe(Effect.mapError(toPullRequestError("compareDiff")));
+    }),
     diff: credentialCached(diff),
     diffFileContents,
     filesViewed: credentialCached(filesViewed),

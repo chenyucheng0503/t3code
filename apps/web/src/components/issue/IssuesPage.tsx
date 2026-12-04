@@ -61,6 +61,7 @@ import {
   type IssueListPreferences,
 } from "~/components/issue/issueListPreferences";
 import { IssueGlyph, issueTrackerPresentation } from "~/components/issue/issuePresentation";
+import { CompareDiffPanel } from "../pullRequest/CompareDiffPanel";
 import { PullRequestDetailPanel } from "~/components/pullRequest/PullRequestDetailPanel";
 import { PullRequestMarkdownPanelContext } from "~/components/pullRequest/PullRequestMarkdown";
 import { PullRequestListGhost } from "~/components/pullRequest/PullRequestGhosts";
@@ -406,7 +407,9 @@ export function IssuesPage() {
     selectSelectedRightPanelSurface(state.byThreadKey, rightPanelRef),
   );
   const panelSurface =
-    selectedSurface?.kind === "issue" || selectedSurface?.kind === "pull-request"
+    selectedSurface?.kind === "compare" ||
+    selectedSurface?.kind === "issue" ||
+    selectedSurface?.kind === "pull-request"
       ? selectedSurface
       : null;
   const { active: panelAnimationsActive, durationMs } = usePanelAnimationSettings();
@@ -843,6 +846,7 @@ export function IssuesPage() {
           <RightPanelTabs
             ref={rightPanelTabsRef}
             mode="inline"
+            maximized={renderedSurface.kind === "compare" && rightPanelState.maximized === true}
             open={rightPanelState.isOpen}
             keybindings={keybindings}
             getShortcutContext={getShortcutContext}
@@ -899,7 +903,14 @@ export function IssuesPage() {
             deviceAvailable={false}
           >
             <PullRequestMarkdownPanelContext value={rightPanelRef}>
-              {renderedSurface.kind === "issue" ? (
+              {renderedSurface.kind === "compare" ? (
+                <CompareDiffPanel
+                  key={renderedSurface.id}
+                  surface={renderedSurface}
+                  environmentId={panelEnvironmentId}
+                  onClose={() => closeSurfaces([renderedSurface])}
+                />
+              ) : renderedSurface.kind === "issue" ? (
                 <IssueDetailPanel
                   key={`${panelEnvironmentId}:${renderedSurface.id}`}
                   environmentId={panelEnvironmentId}

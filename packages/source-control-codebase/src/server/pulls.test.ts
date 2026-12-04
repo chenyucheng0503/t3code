@@ -3,7 +3,9 @@ import * as S from "effect/Schema";
 import { expect, it } from "@effect/vitest";
 import { makePulls } from "./pulls.ts";
 import { filePatch, summary, MR, checkStatus } from "./model.ts";
-import type { Cli } from "./cli.ts";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
+import { makeCli, type Cli } from "./cli.ts";
 
 const repository = "example/project";
 const ref = { repository, host: "code.byted.org", cwd: "." };
@@ -99,3 +101,133 @@ it("preserves in-progress, failed and action-required CI results", () => {
     expect(checkStatus({ Name: "build", Status: status, Conclusion: conclusion })).toBe(expected);
   }
 });
+
+it.effect("reads a direct comparison's patch and authoritative stats, then one withheld file", () =>
+  Effect.gen(function* () {
+    const calls: string[][] = [];
+    const raw = "@@ -1 +1 @@\n-old\n+new\n";
+    const read: Cli = (_cwd, args, schema) => {
+      calls.push([...args]);
+      const files = args.includes("--stat")
+        ? [
+            { Path: "a", LinesInserted: 1, LinesDeleted: 1 },
+            { Path: "large", LinesInserted: 7, LinesDeleted: 2 },
+            { Path: "absent", LinesInserted: 8 },
+          ]
+        : args.includes("--file")
+          ? [{ Path: "large", ChangeType: "modified", RawPatch: raw }]
+          : [
+              { Path: "a", ChangeType: "modified", RawPatch: raw },
+              { Path: "large", ChangeType: "modified", TooLarge: true },
+            ];
+      return Effect.succeed(S.decodeSync(schema)({ Files: files }));
+    };
+    const compare = makePulls(read).getCompareDiff!;
+    const input = { ...ref, baseRef: "main", headRef: "release/foo", straight: true };
+    const result = yield* compare(input);
+    const command = [
+      "repo",
+      "compare",
+      "-R",
+      repository,
+      "--base=main",
+      "--head=release/foo",
+      "--straight",
+    ];
+    expect(calls).toEqual(expect.arrayContaining([command, [...command, "--stat"]]));
+    expect(result).toMatchObject({
+      changedFiles: 3,
+      additions: 16,
+      deletions: 3,
+      straight: true,
+      truncated: true,
+      nextCursor: null,
+      withheldFilesReadable: true,
+      omittedFileStats: [
+        { path: "large", additions: 7, deletions: 2 },
+        { path: "absent", additions: 8, deletions: 0 },
+      ],
+    });
+    expect(result.patch).toContain(raw);
+    expect(result.patch).toContain("diff --git a/absent b/absent");
+    const file = yield* compare({ ...input, path: "large" });
+    expect(calls.slice(2)).toEqual([[...command, "--file", "large"]]);
+    expect(file.patch).toContain(raw);
+    expect(file.truncated).toBe(false);
+  }),
+);
+
+it.effect("does not flag pure renames or empty added files as withheld", () =>
+  Effect.gen(function* () {
+    const read: Cli = (_cwd, args, schema) => {
+      const files = args.includes("--stat")
+        ? [
+            { Path: "renamed.ts", LinesInserted: 0, LinesDeleted: 0 },
+            { Path: "empty.txt", LinesInserted: 0, LinesDeleted: 0 },
+          ]
+        : [
+            { Path: "renamed.ts", FromPath: "old.ts", ChangeType: "renamed" },
+            { Path: "empty.txt", ChangeType: "added" },
+          ];
+      return Effect.succeed(S.decodeSync(schema)({ Files: files }));
+    };
+    const compare = makePulls(read).getCompareDiff!;
+    const result = yield* compare({ ...ref, baseRef: "main", headRef: "feat" });
+    expect(result).toMatchObject({
+      changedFiles: 2,
+      additions: 0,
+      deletions: 0,
+      truncated: false,
+      omittedFileStats: [],
+    });
+    expect(result.patch).toContain("rename from old.ts\nrename to renamed.ts");
+  }),
+);
+
+it.effect("returns an empty merge-base comparison and propagates ref lookup failures", () =>
+  Effect.gen(function* () {
+    const read = yield* makeCli.pipe(
+      Effect.provideService(SourceControlHost.SourceControlHost, {
+        get settings(): never {
+          throw new Error("Unexpected settings read");
+        },
+        get git(): never {
+          throw new Error("Unexpected checkout access");
+        },
+        process: {
+          run: ({ args }) => {
+            expect(args).not.toContain("--straight");
+            return Effect.succeed({
+              exitCode: ChildProcessSpawner.ExitCode(0),
+              stderr: "",
+              stdoutTruncated: false,
+              stderrTruncated: false,
+              stdout: JSON.stringify(
+                args.includes("--head=missing")
+                  ? { Code: "NotFound.Commit", Message: "Unknown commit" }
+                  : { Files: [] },
+              ),
+            });
+          },
+        },
+      }),
+    );
+    const compare = makePulls(read).getCompareDiff!;
+    const input = { ...ref, baseRef: "main", headRef: "main" };
+    expect(yield* compare(input)).toMatchObject({
+      patch: "",
+      changedFiles: 0,
+      additions: 0,
+      deletions: 0,
+      truncated: false,
+      straight: false,
+    });
+    expect((yield* Effect.flip(compare({ ...input, headRef: "missing" }))).reason).toBe(
+      "not-found",
+    );
+    for (const baseRef of ["-bad", "a b", "a\u0000b", ""])
+      expect((yield* Effect.flip(compare({ ...input, baseRef }))).detail).toBe(
+        "Invalid comparison ref.",
+      );
+  }),
+);

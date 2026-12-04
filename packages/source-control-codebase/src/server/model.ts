@@ -106,6 +106,7 @@ export const Stats = S.Struct({
   Files: S.Array(
     S.Struct({
       Path: S.String,
+      ChangeType: string,
       LinesInserted: S.optional(S.Number),
       LinesDeleted: S.optional(S.Number),
     }),

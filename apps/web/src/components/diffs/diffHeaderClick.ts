@@ -17,10 +17,27 @@ export function getDiffHeaderClickAction(event: MouseEvent) {
   return fileKey ? { type: "toggle" as const, fileKey } : null;
 }
 
-export function getDiffHeaderFileKey(header: HTMLElement) {
+function getDiffHeaderFileKey(header: HTMLElement) {
   const root = header.getRootNode();
   // Pierre renders the prefix through a slot; its React controls live on the shadow host.
   return root instanceof ShadowRoot
     ? (root.host.querySelector("[data-diff-file-key]")?.getAttribute("data-diff-file-key") ?? null)
     : null;
+}
+
+/** MR and compare file headers toggle anywhere outside their own controls. */
+export function toggleDiffHeader(event: MouseEvent, toggleFile: (key: string) => void): void {
+  const composedPath = event.composedPath?.() ?? [];
+  for (const node of composedPath) {
+    if (!(node instanceof HTMLElement)) continue;
+    if (node instanceof HTMLButtonElement || node instanceof HTMLAnchorElement) {
+      return;
+    }
+    if (node.hasAttribute("data-viewed-toggle")) return;
+    if (node.hasAttribute("data-diffs-header")) {
+      const fileKey = getDiffHeaderFileKey(node);
+      if (fileKey) toggleFile(fileKey);
+      return;
+    }
+  }
 }

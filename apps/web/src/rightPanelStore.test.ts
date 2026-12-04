@@ -41,6 +41,40 @@ async function reloadRightPanelStore() {
 }
 
 describe("rightPanelStore", () => {
+  it("deduplicates comparisons, restores peer tabs and clears maximize on close", async () => {
+    const store = useRightPanelStore.getState();
+    const target = {
+      projectId: "folder",
+      host: "code.byted.org",
+      repository: "ad/nora",
+      baseRef: "master",
+      headRef: "feature",
+      url: "https://code.byted.org/ad/nora/compare/master...feature",
+    };
+    store.openCompare(refA, target);
+    store.openCompare(refA, {
+      ...target,
+      projectId: "another",
+      straight: false,
+      environmentId: refA.environmentId,
+    });
+    const panel = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(panel()).toMatchObject({
+      isOpen: true,
+      maximized: true,
+      surfaces: [{ kind: "compare" }],
+    });
+    store.openCompare(refA, { ...target, straight: true });
+    const before = panel();
+    expect(before.surfaces).toHaveLength(2);
+    await reloadRightPanelStore();
+    expect(panel().surfaces).toEqual(before.surfaces);
+    expect(panel().activeSurfaceId).toBe(before.activeSurfaceId);
+    store.close(refA);
+    expect(panel().maximized).toBeUndefined();
+  });
+
   it("opens a hosted side chat's panel actions in its parent's panel until unhosted", () => {
     const store = useRightPanelStore.getState();
     const unhost = hostRightPanel(refB, refA);

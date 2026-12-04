@@ -80,6 +80,37 @@ const CODEX_NO_HOOK_ARGS = [
   "--config",
   "features.hooks=false",
 ] as const;
+const CODEX_SUGGESTION_LIGHTWEIGHT_ARGS = [
+  "--config",
+  "features.memories=false",
+  "--config",
+  "memories.use_memories=false",
+  "--config",
+  "memories.generate_memories=false",
+  "--config",
+  "agents.enabled=false",
+  "--config",
+  "project_doc_max_bytes=0",
+] as const;
+const CODEX_SUGGESTION_SHADOW_CONFIG = [
+  "project_doc_max_bytes = 0",
+  "",
+  "[features]",
+  "apps = false",
+  "plugins = false",
+  "hooks = false",
+  "memories = false",
+  "",
+  "[memories]",
+  "generate_memories = false",
+  "use_memories = false",
+  "",
+  "[agents]",
+  "enabled = false",
+  "",
+].join("\n");
+const CODEX_CUSTOM_PROVIDER_CONFIG_RE =
+  /^\s*(?:\[model_providers\b|model_provider\s*=|chatgpt_base_url\s*=|openai_base_url\s*=|cli_auth_credentials_store\s*=)/m;
 
 function isolatedLaunchArgs(args: ReadonlyArray<string>, servers: ReadonlyArray<string>) {
   const off = codexMcpServersOff(servers);
@@ -328,24 +359,65 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     };
   });
 
+  const prepareIsolatedSuggestionEnv = Effect.fn(
+    "CodexTextGeneration.prepareIsolatedSuggestionEnv",
+  )(function* (launch: WarmLaunch) {
+    if (launch.launchArgs.some((arg) => /\bmcp_servers\b/.test(arg))) {
+      return undefined;
+    }
+    const sourceCodexHome =
+      launch.env.CODEX_HOME?.trim() ||
+      (launch.env.HOME ? path.join(launch.env.HOME, ".codex") : undefined);
+    if (!sourceCodexHome) return undefined;
+    const authPath = path.join(sourceCodexHome, "auth.json");
+    const hasAuthFile = yield* fileSystem.exists(authPath).pipe(Effect.orElseSucceed(() => false));
+    if (!hasAuthFile) return undefined;
+    const sourceConfig = yield* fileSystem
+      .readFileString(path.join(sourceCodexHome, "config.toml"))
+      .pipe(Effect.orElseSucceed(() => ""));
+    if (CODEX_CUSTOM_PROVIDER_CONFIG_RE.test(sourceConfig)) return undefined;
+
+    const shadowHome = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "t3-codex-suggestion-home-",
+    });
+    const shadowAuthPath = path.join(shadowHome, "auth.json");
+    yield* fileSystem
+      .symlink(authPath, shadowAuthPath)
+      .pipe(Effect.catch(() => fileSystem.copyFile(authPath, shadowAuthPath)));
+    yield* fileSystem.writeFileString(
+      path.join(shadowHome, "config.toml"),
+      CODEX_SUGGESTION_SHADOW_CONFIG,
+    );
+    return {
+      ...launch.env,
+      CODEX_HOME: shadowHome,
+      HOME: shadowHome,
+    };
+  });
+
   const warmRunner = yield* makeWarmPromptSuggestionRunner(
     Effect.fn("CodexTextGeneration.openSuggestionServer")(function* (launch: WarmLaunch) {
       const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-suggestion-" });
-      const servers = yield* listEnabledMcpServers({
-        ...launch,
-        cwd,
-        launchArgs: codexMcpListLaunchArgs(launch.launchArgs),
-      });
+      const isolatedEnv = yield* prepareIsolatedSuggestionEnv(launch);
+      const servers = isolatedEnv
+        ? []
+        : yield* listEnabledMcpServers({
+            ...launch,
+            cwd,
+            launchArgs: codexMcpListLaunchArgs(launch.launchArgs),
+          });
+      const spawnEnv = isolatedEnv ?? launch.env;
       const args = [
         "app-server",
         ...isolatedLaunchArgs(launch.launchArgs, servers),
         ...CODEX_NO_HOOK_ARGS,
+        ...CODEX_SUGGESTION_LIGHTWEIGHT_ARGS,
       ];
-      const command = yield* resolveSpawnCommand(launch.binary, args, { env: launch.env });
+      const command = yield* resolveSpawnCommand(launch.binary, args, { env: spawnEnv });
       const child = yield* commandSpawner.spawn(
         ChildProcess.make(command.command, command.args, {
           cwd,
-          env: launch.env,
+          env: spawnEnv,
           shell: command.shell,
           forceKillAfter: "1 second",
         }),
@@ -527,7 +599,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       },
       Effect.scoped,
       Effect.timeoutOrElse({
-        duration: "15 seconds",
+        duration: "25 seconds",
         orElse: () =>
           Effect.fail(
             new TextGenerationError({

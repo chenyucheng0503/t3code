@@ -199,7 +199,7 @@ export const start = Effect.fn("PromptSuggestionWorker.start")(function* () {
             .slice(0, 400) || undefined,
         ),
       })
-      .pipe(Effect.timeout("15 seconds"));
+      .pipe(Effect.timeout("25 seconds"));
     if (!suggestion || repeatsAttachmentPrompt({ message }, suggestion)) return;
     if (
       !(yield* preferences.getSettings).promptSuggestionsEnabled ||

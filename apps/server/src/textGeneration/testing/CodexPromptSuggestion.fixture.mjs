@@ -8,13 +8,17 @@ if (process.argv.includes("list")) {
   console.log('[{"name":"test","enabled":true}]');
   process.exit(0);
 }
+const requireMcpOverride = process.argv.includes("mcp_servers.test.enabled=true");
 if (
   !process.argv.includes("app-server") ||
   ![
     "features.plugins=false",
     "features.codex_hooks=false",
     "features.hooks=false",
-    "mcp_servers.test.enabled=false",
+    "features.memories=false",
+    "agents.enabled=false",
+    "project_doc_max_bytes=0",
+    ...(requireMcpOverride ? ["mcp_servers.test.enabled=false"] : []),
   ].every((arg) => process.argv.includes(arg))
 )
   process.exit(2);
@@ -23,10 +27,23 @@ if (
   args.includes("--enable=hooks") ||
   args.includes("--listen") ||
   !args.includes("thread_unload_delay_secs=0") ||
-  !args.includes("--cloud-skills-snapshot") ||
-  args.lastIndexOf("mcp_servers.test.enabled=false") < args.indexOf("mcp_servers.test.enabled=true")
+  (requireMcpOverride &&
+    (!args.includes("--cloud-skills-snapshot") ||
+      args.lastIndexOf("mcp_servers.test.enabled=false") <
+        args.indexOf("mcp_servers.test.enabled=true")))
 )
   process.exit(5);
+if (process.env.EXPECT_SHADOW_HOME === "1") {
+  const codexHome = process.env.CODEX_HOME;
+  if (
+    !codexHome ||
+    codexHome === process.env.SOURCE_CODEX_HOME ||
+    process.env.HOME !== codexHome ||
+    !NodeFS.existsSync(`${codexHome}/auth.json`) ||
+    !NodeFS.readFileSync(`${codexHome}/config.toml`, "utf8").includes("project_doc_max_bytes = 0")
+  )
+    process.exit(7);
+}
 record("app-server");
 let count = 0;
 const send = (frame) => console.log(JSON.stringify(frame));

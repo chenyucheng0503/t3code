@@ -308,10 +308,77 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
           yield* probe.started;
           if (mode === "hang") yield* Fiber.interrupt(fiber);
           expect(Exit.isFailure(yield* Fiber.await(fiber))).toBe(true);
-          const calls = yield* fs.readFileString(log);
+          if (mode === "hang") {
+            expect(
+              yield* service.generateNextTurnSuggestion({
+                cwd: dir,
+                recentTurns: [{ role: "user", text: "warm" }],
+                modelSelection: createModelSelection(
+                  ProviderInstanceId.make("codex"),
+                  "gpt-6-luna",
+                  [{ id: "serviceTier", value: "priority" }],
+                ),
+              }),
+            ).toEqual({ suggestion: "运行测试" });
+          }
+          const calls = (yield* fs.readFileString(log)).trim().split("\n");
           expect(calls).toContain("turn/interrupt");
+          if (mode === "hang") {
+            expect(calls.filter((line) => line === "app-server")).toHaveLength(1);
+          }
           if (mode === "tool") expect(calls).toContain("approval response");
         }
+      }),
+  );
+
+  it.effect(
+    "isolates CODEX_HOME and HOME to skip mcp list and skills when auth.json is present",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped();
+        const sourceCodexHome = path.join(dir, "source-codex-home");
+        yield* fs.makeDirectory(sourceCodexHome, { recursive: true });
+        yield* fs.writeFileString(path.join(sourceCodexHome, "auth.json"), '{"token":"test"}');
+        yield* fs.writeFileString(
+          path.join(sourceCodexHome, "config.toml"),
+          "[features]\nhooks = true\nmemories = true\n",
+        );
+        const log = path.join(dir, "requests");
+        const probe = yield* makeProcessProbe;
+        const fixture = yield* fs.readFileString(
+          yield* path.fromFileUrl(
+            new URL("./testing/CodexPromptSuggestion.fixture.mjs", import.meta.url),
+          ),
+        );
+        const binaryPath = writeFakeCli({
+          directory: dir,
+          name: "codex",
+          source: fixture,
+          env: {
+            SUGGESTION_LOG: log,
+            SUGGESTION_PROBE: String(probe.port),
+            EXPECT_SHADOW_HOME: "1",
+            SOURCE_CODEX_HOME: sourceCodexHome,
+          },
+        });
+        const service = yield* makeCodexTextGeneration(decodeCodexSettings({ binaryPath }), {
+          ...process.env,
+          CODEX_HOME: sourceCodexHome,
+        });
+        expect(
+          yield* service.generateNextTurnSuggestion({
+            cwd: dir,
+            recentTurns: [{ role: "user", text: "warm" }],
+            modelSelection: createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna", [
+              { id: "serviceTier", value: "priority" },
+            ]),
+          }),
+        ).toEqual({ suggestion: "运行测试" });
+        const calls = (yield* fs.readFileString(log)).trim().split("\n");
+        expect(calls.filter((line) => line === "app-server")).toHaveLength(1);
+        expect(calls.filter((line) => line === "mcp list")).toHaveLength(0);
       }),
   );
 

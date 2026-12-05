@@ -495,6 +495,7 @@ export interface AcpAdapterV2Flavor {
   readonly normalizeSessionUpdate?: (
     notification: EffectAcpSchema.SessionNotification,
   ) => EffectAcpSchema.SessionNotification;
+  readonly transformContextUsage?: (usage: ThreadTokenUsageSnapshot) => ThreadTokenUsageSnapshot;
   /** Extract provider-specific context usage while preserving the original session update. */
   readonly extractContextUsage?: (
     notification: EffectAcpSchema.SessionNotification,
@@ -1851,6 +1852,16 @@ function selectAutoApprovedPermissionOption(
 const ACP_FENCE_OPEN_RE = /^[ ]{0,3}(`{3,}|~{3,})(.*)$/;
 const ACP_FENCE_CLOSE_RE = /^[ ]{0,3}(`{3,}|~{3,})[ \t]*$/;
 
+export function acpUsageAfterCompaction(
+  usage: ThreadTokenUsageSnapshot | null,
+  reportedDuringPrompt: boolean,
+  completedAt: string,
+) {
+  if (!reportedDuringPrompt || usage === null) return null;
+  // The synthetic item and the reading it confirms describe the same post-compaction state.
+  return usage.reportedAt === undefined ? usage : { ...usage, reportedAt: completedAt };
+}
+
 /**
  * Returns true when unnamed streaming ACP text ends inside an unclosed code fence or inline code
  * span, where splitting the message before a new tool call would break the Markdown.
@@ -1964,6 +1975,7 @@ interface ActiveAcpTurn {
       }
     | undefined;
   contextUsage: ThreadTokenUsageSnapshot | null;
+  receivedPromptUsage?: boolean;
   nativeMetadata: OrchestrationV2ProviderThreadNativeMetadata | null;
   readonly tools: Map<string, AcpToolCallState & { readonly backgroundCommandTaskId?: string }>;
   /** Confirmed T3 MCP tool outputs keyed by `${toolCallId}\0${tool}\0${inputHash}`. */
@@ -3421,6 +3433,26 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ...(context === null ? { sessionScoped: true } : {}),
           });
         });
+        const recordContextUsage = Effect.fnUntraced(function* (
+          sessionId: string,
+          reported: ThreadTokenUsageSnapshot,
+          context: ActiveAcpTurn | null,
+          live: boolean,
+        ) {
+          const transformed = flavor.transformContextUsage?.(reported);
+          const usage =
+            transformed && live
+              ? { ...transformed, reportedAt: DateTime.formatIso(yield* DateTime.now) }
+              : (transformed ?? reported);
+          yield* Ref.update(contextUsageBySessionId, (current) =>
+            new Map(current).set(sessionId, usage),
+          );
+          if (context?.nativeThreadId === sessionId) {
+            context.contextUsage = usage;
+            if (live && (yield* Deferred.isDone(context.promptDispatched)))
+              context.receivedPromptUsage = true;
+          }
+        });
         // Replayed history only records the snapshot; `ensureThread` publishes it.
         const projectExtractedContextUsage = Effect.fnUntraced(function* (
           notification: EffectAcpSchema.SessionNotification,
@@ -3430,16 +3462,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const reportedUsage = flavor.extractContextUsage?.(notification);
           if (reportedUsage === undefined) return;
           const previous = (yield* Ref.get(contextUsageBySessionId)).get(notification.sessionId);
-          const usage = yield* withModelContextWindow(notification.sessionId, {
+          const modelUsage = yield* withModelContextWindow(notification.sessionId, {
             ...previous,
             ...reportedUsage,
           });
-          if (previous !== undefined && Equal.equals(previous, usage)) return;
-          yield* Ref.update(contextUsageBySessionId, (current) =>
-            new Map(current).set(notification.sessionId, usage),
-          );
+          if (previous !== undefined && Equal.equals(previous, modelUsage)) return;
           const context = yield* Ref.get(activeTurn);
-          if (context?.nativeThreadId === notification.sessionId) context.contextUsage = usage;
+          yield* recordContextUsage(notification.sessionId, modelUsage, context, live);
           if (live) yield* publishProviderThreadState(notification.sessionId, context);
         });
         let scheduleDeferredFinalize: (context: ActiveAcpTurn) => Effect.Effect<void> = () =>
@@ -7288,12 +7317,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             );
             if (stateEvent === undefined) return;
             if (stateEvent._tag === "UsageUpdated") {
-              yield* Ref.update(contextUsageBySessionId, (current) =>
-                new Map(current).set(notification.sessionId, stateEvent.usage),
-              );
-              if (context?.nativeThreadId === notification.sessionId) {
-                context.contextUsage = stateEvent.usage;
-              }
+              yield* recordContextUsage(notification.sessionId, stateEvent.usage, context, true);
             } else {
               const metadata = yield* Ref.modify(nativeMetadataBySessionId, (current) => {
                 const merged = {
@@ -10209,10 +10233,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             settledStatus === "completed" &&
             !context.tools.keys().some((id) => id.startsWith("acp-compaction:"))
           ) {
-            context.contextUsage = null;
+            const usage = acpUsageAfterCompaction(
+              context.contextUsage,
+              context.receivedPromptUsage === true,
+              DateTime.formatIso(now),
+            );
+            context.contextUsage = usage;
             yield* Ref.update(contextUsageBySessionId, (current) => {
               const updated = new Map(current);
-              updated.delete(context.nativeThreadId);
+              if (usage === null) updated.delete(context.nativeThreadId);
+              else updated.set(context.nativeThreadId, usage);
               return updated;
             });
             const nativeItemId = `${context.nativeTurnId}:compaction`;

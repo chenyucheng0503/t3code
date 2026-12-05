@@ -220,10 +220,11 @@ describe("AntigravityAdapterV2 compaction", () => {
   it.live.each([
     { nativeGoals: false, compact: false },
     { nativeGoals: true, compact: false },
+    { nativeGoals: false, compact: true, usage: "24000" },
     { nativeGoals: false, compact: true },
   ])(
     "negotiates native goals ($nativeGoals) and advertised compaction ($compact)",
-    ({ nativeGoals, compact }) =>
+    ({ nativeGoals, compact, usage }) =>
       Effect.gen(function* () {
         const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
         const fileSystem = yield* FileSystem.FileSystem;
@@ -244,6 +245,7 @@ describe("AntigravityAdapterV2 compaction", () => {
         } | null>(null);
         const adapter = yield* makeAntigravityAdapterV2({
           instanceId,
+          contextWindow: "512000",
           selfInvocation: yield* resolveSelfInvocation(),
           makeRuntime: (input) =>
             makeAntigravityAcpRuntime({
@@ -254,6 +256,7 @@ describe("AntigravityAdapterV2 compaction", () => {
                 args: [mockAgentPath],
                 cwd: input.cwd,
                 env: {
+                  ...(usage && { T3_ACP_COMPACT_USAGE: usage }),
                   T3_ACP_ANTIGRAVITY: "1",
                   T3_ACP_AVAILABLE_COMMANDS: compact ? "compact" : "",
                   T3_ACP_REQUEST_LOG_PATH: requestLog,
@@ -319,7 +322,10 @@ describe("AntigravityAdapterV2 compaction", () => {
         });
         const turnInput = makeTurnInput({
           threadId,
-          providerThread,
+          providerThread: {
+            ...providerThread,
+            contextUsage: { usedTokens: 700000, maxTokens: 1048576 },
+          },
           instanceId,
           modelSelection,
           runtimePolicy,
@@ -332,6 +338,22 @@ describe("AntigravityAdapterV2 compaction", () => {
             Stream.takeUntil((event) => event.type === "turn.terminal"),
             Stream.runCollect,
           );
+          const last = events.filter((event) => event.type === "provider_thread.updated").at(-1)
+            ?.providerThread.contextUsage;
+          if (usage) {
+            assert.include(last, {
+              usedTokens: 24000,
+              maxTokens: 512000,
+              autoCompactThreshold: 460800,
+            });
+            const item = events.find(
+              (event) => event.type === "turn_item.updated" && event.turnItem.type === "compaction",
+            );
+            assert.equal(
+              last?.reportedAt,
+              item?.type === "turn_item.updated" && DateTime.formatIso(item.turnItem.completedAt!),
+            );
+          } else assert.isNull(last);
           assert.isTrue(
             events.some(
               (event) =>

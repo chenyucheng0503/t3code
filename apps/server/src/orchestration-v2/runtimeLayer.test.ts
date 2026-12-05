@@ -10907,6 +10907,216 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect.each([
+    "completed",
+    "failed",
+    "cancelled",
+    "queued",
+    "prepared",
+    "low",
+    "manual",
+    "switch",
+    "stale",
+  ] as const)("Antigravity pre-send compaction preserves the queue (%s)", (scenario) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make(`antigravity-budget-${scenario}`);
+      const pick = { ...modelSelection, instanceId: antigravityInstanceId };
+      const now = yield* DateTime.now;
+      yield* (yield* ServerSettings.ServerSettingsService).updateSettings({
+        providerInstances: {
+          [antigravityInstanceId]: {
+            driver: antigravityDriver,
+            enabled: true,
+            config: { contextWindow: "512000" },
+          },
+        },
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        projectId: ProjectId.make(`${threadId}:project`),
+        createdBy: "user",
+        creationSource: "web",
+        title: "Budget",
+        modelSelection: pick,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      const send = (text: string, selection = pick) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:${text}`),
+          messageId: MessageId.make(`${threadId}:${text}`),
+          threadId,
+          text,
+          attachments: [],
+          modelSelection: selection,
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: {
+            type: scenario === "prepared" && text === "first" ? "defer_start" : "start_immediately",
+          },
+        });
+      yield* send("seed");
+      const initial = yield* orchestrator.getThreadProjection(threadId);
+      const provider = initial.providerThreads[0]!;
+      const seed = initial.runs[0]!;
+      const finish = (run: OrchestrationV2Run, status: "completed" | "failed" | "cancelled") =>
+        sink.write({
+          events: [
+            {
+              id: EventId.make(`${run.id}:end`),
+              type: "run.updated",
+              runId: run.id,
+              threadId,
+              occurredAt: now,
+              payload: { ...run, startedAt: now, status, completedAt: now },
+            },
+          ],
+        });
+      if (scenario === "queued") yield* send("first");
+      if (scenario === "completed" || scenario === "stale") {
+        yield* sink.write({
+          events: [
+            {
+              type: "provider-turn.updated",
+              id: EventId.make(`${threadId}:turn-usage`),
+              threadId,
+              runId: seed.id,
+              occurredAt: now,
+              payload: {
+                id: ProviderTurnId.make(`${threadId}:turn`),
+                providerThreadId: provider.id,
+                nodeId: seed.rootNodeId!,
+                runAttemptId: seed.activeAttemptId,
+                ordinal: seed.ordinal,
+                status: "completed",
+                startedAt: now,
+                completedAt: now,
+                nativeTurnRef: null,
+                tokenUsage: {
+                  usedTokens: 460800,
+                  maxTokens: 512000,
+                  updatedAt: DateTime.formatIso(now),
+                },
+              },
+            },
+          ],
+        });
+      } else
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}:usage`),
+              type: "provider-thread.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...provider,
+                contextUsage: {
+                  usedTokens: scenario === "low" ? 460799 : 460800,
+                  maxTokens: 512000,
+                  reportedAt: DateTime.formatIso(now),
+                },
+              },
+            },
+          ],
+        });
+      yield* finish(seed, "completed");
+      if (scenario === "stale") {
+        const item = initial.turnItems.find((i) => i.type === "user_message")!;
+        yield* sink.write({
+          events: [
+            {
+              type: "turn-item.updated",
+              id: EventId.make(`${threadId}:stale`),
+              threadId,
+              runId: seed.id,
+              occurredAt: now,
+              payload: {
+                ...item,
+                driver: antigravityDriver,
+                type: "compaction",
+                completedAt: now,
+                status: "completed",
+              },
+            },
+          ],
+        });
+      }
+      if (scenario === "queued") yield* orchestrator.resumeQueuedRuns;
+      else if (scenario === "prepared") {
+        yield* send("first");
+        const prepared = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (r) => r.status === "preparing",
+        )!;
+        yield* orchestrator.dispatch({
+          type: "prepared-run.release",
+          threadId,
+          runId: prepared.id,
+          commandId: CommandId.make(`${threadId}:release`),
+        });
+      } else if (scenario === "manual") yield* send("/compact");
+      else if (scenario === "switch") yield* send("first", modelSelection);
+      else yield* Effect.all([send("first"), send("second")], { concurrency: "unbounded" });
+      const planned = yield* orchestrator.getThreadProjection(threadId);
+      const compact = planned.messages.filter(
+        (m) => m.text === "/compact" && m.creationSource === "server",
+      );
+      if (
+        scenario === "low" ||
+        scenario === "manual" ||
+        scenario === "switch" ||
+        scenario === "stale"
+      ) {
+        assert.lengthOf(compact, 0);
+        return;
+      }
+      assert.lengthOf(compact, 1);
+      const compactRun = planned.runs.find((r) => r.id === compact[0]!.runId)!;
+      assert.equal(compactRun.status, "starting");
+      assert.lengthOf(
+        planned.runs.filter((r) => r.status === "queued"),
+        scenario === "queued" || scenario === "prepared" ? 1 : 2,
+      );
+      yield* finish(
+        compactRun,
+        scenario === "queued" || scenario === "prepared" ? "completed" : scenario,
+      );
+      yield* orchestrator.resumeQueuedRuns;
+      const resumed = yield* orchestrator.getThreadProjection(threadId);
+      assert.lengthOf(
+        resumed.messages.filter((m) => m.text === "/compact"),
+        1,
+      );
+      const started = resumed.runs.find((r) => r.status === "starting");
+      assert.isDefined(started);
+      assert.isTrue(planned.runs.some((q) => q.status === "queued" && q.id === started!.id));
+      if (scenario === "failed" || scenario === "cancelled") {
+        yield* finish(started!, "completed");
+        yield* orchestrator.resumeQueuedRuns;
+        const next = yield* orchestrator.getThreadProjection(threadId);
+        assert.lengthOf(
+          next.messages.filter((m) => m.text === "/compact"),
+          1,
+        );
+        assert.isTrue(
+          next.runs.some(
+            (r) =>
+              r.id !== started!.id &&
+              r.status === "starting" &&
+              planned.runs.some((q) => q.id === r.id && q.status === "queued"),
+          ),
+        );
+      }
+    }),
+  );
+
   it.effect.each(["", "pause", "resume", "clear", "edit"])(
     "refuses unsupported Antigravity goal controls: %s",
     (control) =>

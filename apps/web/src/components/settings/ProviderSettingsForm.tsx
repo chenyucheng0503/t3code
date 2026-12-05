@@ -108,6 +108,19 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Shadow home path", msg("Shadow home path")],
   ["Launch arguments", msg("Launch arguments")],
   ["CLAUDE_CONFIG_DIR path", msg("CLAUDE_CONFIG_DIR path")],
+  ["Context window", msg("Context window")],
+  [
+    "Soft context window for Antigravity (100,000 to 2,000,000 tokens). Caps the displayed window and sets the default auto-compact threshold to 90% of it. Leave empty to use the model window.",
+    msg(
+      "Soft context window for Antigravity (100,000 to 2,000,000 tokens). Caps the displayed window and sets the default auto-compact threshold to 90% of it. Leave empty to use the model window.",
+    ),
+  ],
+  [
+    "When Antigravity reaches this token count, send /compact before the next regular message. Leave empty to use 90% of the configured context window.",
+    msg(
+      "When Antigravity reaches this token count, send /compact before the next regular message. Leave empty to use 90% of the configured context window.",
+    ),
+  ],
   ["Auto-compact after", msg("Auto-compact after")],
   ["Compact idle threads", msg("Compact idle threads")],
   ["Sign-in method", msg("Sign-in method")],
@@ -243,6 +256,8 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
     ),
   ],
   ["e.g. --chrome", msg("e.g. --chrome")],
+  ["e.g. 512000", msg("e.g. 512000")],
+  ["e.g. 460800", msg("e.g. 460800")],
   ["e.g. 300000", msg("e.g. 300000")],
   ["Optional", msg({ context: "placeholder of an optional settings field" })`Optional`],
   ["Automatic", msg({ context: "placeholder, chosen automatically when empty" })`Automatic`],

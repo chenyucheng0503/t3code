@@ -1,5 +1,7 @@
 import {
   resolveIdleCompaction,
+  COMPACT_COMMAND_PATTERN,
+  hasLatestContextUsage,
   type ModelSelection,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2ProviderTurnTokenUsage,
@@ -21,9 +23,7 @@ import type { ThreadStructure, ThreadStructureTurnItem } from "./models.ts";
 // Fallback TTL: Claude's 1h cache plus slack.
 const CLAUDE_RESUME_COMPACTION_FALLBACK_MS = 70 * 60_000;
 
-// A typed `/compact`, with or without instructions, is already the compaction. Queueing a
-// bare one ahead of it would run an uninstructed compaction first and charge for two.
-export const COMPACT_COMMAND_PATTERN = /^\/compact(?:\s|$)/i;
+export { COMPACT_COMMAND_PATTERN } from "@t3tools/contracts";
 
 function asFiniteNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -128,7 +128,7 @@ export function deriveLatestContextWindowSnapshot(
   entries: ReadonlyArray<{
     readonly item: ThreadStructureTurnItem;
   }>,
-  liveUsage?: OrchestrationV2ProviderTurnTokenUsage | null,
+  turnUsage?: OrchestrationV2ProviderTurnTokenUsage | null,
   providerThread?: Pick<OrchestrationV2ProviderThread, "id" | "contextUsage" | "updatedAt"> | null,
 ): ContextWindowSnapshot | null {
   const latestCompletedCompaction = entries.findLast(
@@ -137,8 +137,12 @@ export function deriveLatestContextWindowSnapshot(
       entry.item.status === "completed" &&
       !isRetiredProviderThreadItem(entry.item, providerThread),
   )?.item;
+  const liveUsage = hasLatestContextUsage(providerThread?.contextUsage, turnUsage)
+    ? null
+    : turnUsage;
   const usageUpdatedAt =
     liveUsage?.updatedAt ??
+    providerThread?.contextUsage?.reportedAt ??
     (providerThread?.contextUsage != null ? DateTime.formatIso(providerThread.updatedAt) : null);
   if (latestCompletedCompaction !== undefined) {
     const compactedAt = DateTime.formatIso(
@@ -219,7 +223,7 @@ export function deriveLatestContextWindowSnapshot(
       compactsAutomatically: providerUsage.compactsAutomatically ?? null,
       cost: providerUsage.cost ?? null,
       autoCompactThreshold: providerUsage.autoCompactThreshold ?? null,
-      updatedAt: DateTime.formatIso(providerUsageUpdatedAt),
+      updatedAt: providerUsage.reportedAt ?? DateTime.formatIso(providerUsageUpdatedAt),
     };
   }
   for (let index = entries.length - 1; index >= 0; index -= 1) {

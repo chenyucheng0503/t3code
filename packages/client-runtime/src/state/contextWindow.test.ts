@@ -14,7 +14,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { compactBeforeSendTokens } from "./contextWindow.ts";
+import { compactBeforeSendTokens, deriveLatestContextWindowSnapshot } from "./contextWindow.ts";
 import type { ThreadStructure } from "./models.ts";
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
 
@@ -260,5 +260,28 @@ describe("compactBeforeSendTokens", () => {
     expect(compactBeforeSendTokens(sendInput(overrides as Parameters<typeof sendInput>[0]))).toBe(
       expected ? 293_611 : null,
     );
+  });
+});
+
+it("displays the latest ACP report without using a later session state change as a usage timestamp", () => {
+  const snapshot = deriveLatestContextWindowSnapshot(
+    [],
+    { usedTokens: 700000, updatedAt: lastTurnAt },
+    {
+      id: ProviderThreadId.make("agy"),
+      updatedAt: DateTime.makeUnsafe(returnedAt),
+      contextUsage: {
+        usedTokens: 12000,
+        maxTokens: 512000,
+        autoCompactThreshold: 460800,
+        reportedAt: "2026-10-30T15:00:00.000Z",
+      },
+    },
+  );
+  expect(snapshot).toMatchObject({
+    usedTokens: 12000,
+    maxTokens: 512000,
+    autoCompactThreshold: 460800,
+    updatedAt: "2026-10-30T15:00:00.000Z",
   });
 });

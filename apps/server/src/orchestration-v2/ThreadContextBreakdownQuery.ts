@@ -1,4 +1,6 @@
 import {
+  AntigravitySettings,
+  hasLatestContextUsage,
   CodexSettings,
   OrchestrationV2GetThreadContextBreakdownError,
   type OrchestrationV2GetThreadContextBreakdownInput,
@@ -13,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as ServerConfig from "../config.ts";
+import { antigravityContextBudget } from "../provider/acp/AntigravityContextBudget.ts";
 import { readAntigravityContextBreakdown } from "../provider/acp/AntigravityContextBreakdown.ts";
 import { resolveAntigravityInstanceDirectories } from "../provider/antigravityAuthSupport.ts";
 import { readCodexContextBreakdown } from "../provider/codexContextBreakdown.ts";
@@ -29,6 +32,7 @@ export class ThreadContextBreakdownQuery extends Context.Service<
   }
 >()("t3/orchestration-v2/ThreadContextBreakdownQuery") {}
 
+const decodeAntigravitySettings = Schema.decodeUnknownEffect(AntigravitySettings);
 const decodeCodexSettings = Schema.decodeUnknownEffect(CodexSettings);
 const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -56,12 +60,30 @@ const make = Effect.gen(function* () {
           (a, b) => Date.parse(b.tokenUsage!.updatedAt) - Date.parse(a.tokenUsage!.updatedAt),
         )[0];
       const usage = turn?.tokenUsage;
-      const used = usage?.usedTokens ?? provider?.contextUsage?.usedTokens ?? null;
-      const max = usage?.maxTokens || provider?.contextUsage?.maxTokens || null;
+      const snapshot = provider?.contextUsage;
+      const latest = hasLatestContextUsage(snapshot, usage) ? snapshot : usage;
+      const used = latest?.usedTokens ?? snapshot?.usedTokens ?? null;
+      const reportedMax = latest?.maxTokens || snapshot?.maxTokens || null;
+      const config =
+        provider?.driver === "antigravity"
+          ? yield* decodeAntigravitySettings(
+              (yield* settings.getSettings).providerInstances[provider.providerInstanceId]
+                ?.config ?? {},
+            )
+          : undefined;
+      const budget = antigravityContextBudget(
+        config?.contextWindow,
+        config?.autoCompactWindow,
+        reportedMax,
+      );
+      const max = budget.maxTokens;
       const threshold =
-        usage?.autoCompactThreshold ?? provider?.contextUsage?.autoCompactThreshold ?? null;
+        budget.autoCompactThreshold ??
+        latest?.autoCompactThreshold ??
+        snapshot?.autoCompactThreshold ??
+        null;
       const updatedAt =
-        usage?.updatedAt ??
+        (latest === snapshot ? snapshot?.reportedAt : usage?.updatedAt) ??
         (provider?.contextUsage ? DateTime.formatIso(provider.updatedAt) : null);
       const supported = provider?.driver === "antigravity" || provider?.driver === "codex";
       const empty: Result = {

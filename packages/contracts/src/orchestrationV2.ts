@@ -700,6 +700,10 @@ export const IDLE_COMPACTION_TEXT = "/compact";
 export const RUN_STOPPED_BY_USER_REASON = "Stopped by user";
 export const RUN_STOPPED_BY_PROVIDER_REASON = "Stopped by the provider";
 
+// A typed `/compact`, with or without instructions, is already the compaction. Queueing a
+// bare one ahead of it would run an uninstructed compaction first and charge for two.
+export const COMPACT_COMMAND_PATTERN = /^\/compact(?:\s|$)/i;
+
 interface CompactionMessageFields {
   readonly role: string;
   readonly text: string;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { acpUnnamedTextEndsInsideCode } from "./adapter.ts";
+import { acpUsageAfterCompaction, acpUnnamedTextEndsInsideCode } from "./adapter.ts";
 
 describe("acpUnnamedTextEndsInsideCode", () => {
   it("detects text ending inside an unclosed inline code span or code fence", () => {
@@ -22,5 +22,15 @@ describe("acpUnnamedTextEndsInsideCode", () => {
     expect(acpUnnamedTextEndsInsideCode("I'll search **/*.ts for usages.")).toBe(false);
     expect(acpUnnamedTextEndsInsideCode("Checking")).toBe(false);
     expect(acpUnnamedTextEndsInsideCode("")).toBe(false);
+  });
+});
+
+it("clears inherited usage and retains a compact prompt's own reading at completion", () => {
+  const usage = { usedTokens: 87, maxTokens: 512000, reportedAt: "2026-12-01T00:00:00.001Z" };
+  const completedAt = "2026-12-01T00:00:00.002Z";
+  expect(acpUsageAfterCompaction(usage, false, completedAt)).toBeNull();
+  expect(acpUsageAfterCompaction(usage, true, completedAt)).toEqual({
+    ...usage,
+    reportedAt: completedAt,
   });
 });

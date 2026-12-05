@@ -23,6 +23,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Statement from "effect/sql/Statement";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -2041,16 +2042,34 @@ it.effect("prefers the provider-switch handoff item when a dispatch also consume
   ),
 );
 
-const runForkWithFailingNativeSource = (forkFailures: number) => {
+const runForkWithFailingNativeSource = (
+  forkFailures: number,
+  headFork?:
+    | "supported"
+    | "unsupported"
+    | "advanced"
+    | "busy"
+    | "rolled_back"
+    | "side_chat"
+    | "race",
+) => {
   const driver = ProviderDriverKind.make("claudeAgent");
   const instanceId = ProviderInstanceId.make("claudeAgent");
   const modelSelection = { instanceId, model: "test-model" };
   const started = Deferred.makeUnsafe<ProviderAdapter.ProviderAdapterV2TurnInput>();
+  const forkEntered = Deferred.makeUnsafe<void>();
+  const releaseFork = Deferred.makeUnsafe<void>();
+  const forkCapabilities = (canForkThread: boolean) => ({
+    ...ClaudeProviderCapabilitiesV2,
+    threads: { ...ClaudeProviderCapabilitiesV2.threads, canForkThread, canForkFromTurn: false },
+  });
+  const sourceSessionId = ProviderSessionId.make("fork-head-source-session");
   let forkCalls = 0;
   const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
     instanceId,
     driver,
-    getCapabilities: () => Effect.succeed(ClaudeProviderCapabilitiesV2),
+    getCapabilities: () =>
+      Effect.succeed(headFork ? forkCapabilities(false) : ClaudeProviderCapabilitiesV2),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (input) =>
       Effect.gen(function* () {
@@ -2066,20 +2085,24 @@ const runForkWithFailingNativeSource = (forkFailures: number) => {
             status: "ready",
             cwd: "/tmp/fork-missing-native-source",
             model: modelSelection.model,
-            capabilities: ClaudeProviderCapabilitiesV2,
+            capabilities: headFork
+              ? forkCapabilities(headFork !== "unsupported")
+              : ClaudeProviderCapabilitiesV2,
             createdAt: now,
             updatedAt: now,
             lastError: null,
           },
           events: Stream.never,
-          ensureThread: ({ threadId, existingProviderThread }) =>
-            Effect.succeed({
+          ensureThread: ({ threadId, existingProviderThread, forceNewNativeThread }) => {
+            if (headFork === "race") assert.isTrue(forceNewNativeThread);
+            return Effect.succeed({
               ...existingProviderThread!,
               appThreadId: threadId,
               nativeThreadRef: { driver, nativeId: "native-fresh-fork", strength: "strong" },
               status: "idle",
               updatedAt: now,
-            }),
+            });
+          },
           resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
           startTurn: (turn) => Deferred.succeed(started, turn).pipe(Effect.asVoid),
           steerTurn: () => Effect.void,
@@ -2097,12 +2120,19 @@ const runForkWithFailingNativeSource = (forkFailures: number) => {
                       "Session not found: native-deleted-source; authorization=BearerSyntheticSecret",
                   }),
                 )
-              : Effect.succeed({
-                  ...sourceProviderThread,
-                  appThreadId: targetThreadId,
-                  nativeThreadRef: { driver, nativeId: "native-forked", strength: "strong" },
-                  updatedAt: now,
-                }),
+              : (headFork === "race"
+                  ? Deferred.succeed(forkEntered, undefined).pipe(
+                      Effect.andThen(Deferred.await(releaseFork)),
+                    )
+                  : Effect.void
+                ).pipe(
+                  Effect.as({
+                    ...sourceProviderThread,
+                    appThreadId: targetThreadId,
+                    nativeThreadRef: { driver, nativeId: "native-forked", strength: "strong" },
+                    updatedAt: now,
+                  }),
+                ),
         } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
       }),
   };
@@ -2133,6 +2163,28 @@ const runForkWithFailingNativeSource = (forkFailures: number) => {
     });
     yield* eventSink.write({
       events: [
+        ...(headFork
+          ? [
+              {
+                id: EventId.make("fork-head-session"),
+                type: "provider-session.attached" as const,
+                threadId: sourceThreadId,
+                occurredAt: now,
+                payload: {
+                  id: sourceSessionId,
+                  driver,
+                  providerInstanceId: instanceId,
+                  status: "ready" as const,
+                  cwd: "/tmp/fork-missing-native-source",
+                  model: modelSelection.model,
+                  capabilities: forkCapabilities(true),
+                  createdAt: now,
+                  updatedAt: now,
+                  lastError: null,
+                },
+              },
+            ]
+          : []),
         {
           id: EventId.make("fork-missing-provider-thread"),
           type: "provider-thread.updated",
@@ -2142,7 +2194,7 @@ const runForkWithFailingNativeSource = (forkFailures: number) => {
             id: providerThreadId,
             driver,
             providerInstanceId: instanceId,
-            providerSessionId: null,
+            providerSessionId: headFork ? sourceSessionId : null,
             appThreadId: sourceThreadId,
             ownerNodeId: null,
             nativeThreadRef: { driver, nativeId: "native-deleted-source", strength: "strong" },
@@ -2177,7 +2229,7 @@ const runForkWithFailingNativeSource = (forkFailures: number) => {
             requestedAt: now,
             startedAt: now,
             completedAt: now,
-            checkpointId: null,
+            checkpointId: headFork === "side_chat" ? CheckpointId.make("fork-head-stable") : null,
             contextHandoffId: null,
           },
         },
@@ -2216,9 +2268,11 @@ const runForkWithFailingNativeSource = (forkFailures: number) => {
     yield* orchestrator.dispatch({
       type: "thread.fork",
       commandId: CommandId.make("fork-missing-fork"),
+      ...(headFork === "side_chat" ? { sideChat: true } : {}),
       sourceThreadId,
       targetThreadId,
-      sourcePoint: { type: "run", runId: sourceRunId },
+      sourcePoint:
+        headFork === "side_chat" ? { type: "latest_stable" } : { type: "run", runId: sourceRunId },
       createdBy: "user",
       creationSource: "web",
     });
@@ -2234,6 +2288,76 @@ const runForkWithFailingNativeSource = (forkFailures: number) => {
       createdBy: "user",
       creationSource: "web",
     });
+    if (headFork) {
+      const source = yield* orchestrator.getThreadProjection(sourceThreadId);
+      assert.equal(
+        source.providerSessions.find((session) => session.id === sourceSessionId)?.capabilities
+          .threads.canForkThread,
+        true,
+      );
+      assert.equal(source.providerThreads[0]?.providerSessionId, sourceSessionId);
+      const target = yield* orchestrator.getThreadProjection(targetThreadId);
+      assert.equal(target.providerThreads[0]?.forkedFrom?.providerThreadId, providerThreadId);
+    }
+    const racedDrain =
+      headFork === "race" ? yield* worker.drain().pipe(Effect.forkChild) : undefined;
+    if (racedDrain) yield* Deferred.await(forkEntered);
+    if (
+      headFork === "race" ||
+      headFork === "advanced" ||
+      headFork === "busy" ||
+      headFork === "rolled_back"
+    ) {
+      const parent = yield* orchestrator.getThreadProjection(sourceThreadId);
+      const source = parent.runs[0]!;
+      const parentItem = parent.turnItems.find((item) => item.type === "user_message")!;
+      const later = RunId.make("fork-head-later");
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("fork-head-later-event"),
+            type: "run.created",
+            threadId: sourceThreadId,
+            runId: later,
+            occurredAt: now,
+            payload: {
+              ...source,
+              id: later,
+              ordinal: 2,
+              status:
+                headFork === "advanced" || headFork === "race"
+                  ? "completed"
+                  : headFork === "busy"
+                    ? "waiting"
+                    : "rolled_back",
+            },
+          },
+          ...(headFork === "race"
+            ? [
+                {
+                  id: EventId.make("raced-parent-item"),
+                  type: "turn-item.updated" as const,
+                  threadId: sourceThreadId,
+                  runId: later,
+                  occurredAt: now,
+                  payload: {
+                    ...parentItem,
+                    id: TurnItemId.make("raced-parent-item"),
+                    runId: later,
+                    ordinal: 2,
+                    messageId: MessageId.make("raced-parent-message"),
+                    text: "AFTER_FORK_MARKER",
+                  },
+                },
+              ]
+            : []),
+        ],
+      });
+    }
+    if (racedDrain) {
+      yield* Deferred.succeed(releaseFork, undefined);
+      yield* Fiber.join(racedDrain);
+    }
     // Run every start attempt so the last one runs with willRetry false.
     for (let attempt = 0; attempt < 5; attempt++) {
       yield* worker.drain();
@@ -2280,5 +2404,41 @@ it.effect("a native fork that fails before its last attempt still forks natively
     assert.equal(forkCalls, 2);
     assert.equal(projection.contextTransfers[0]?.status, "consumed");
     assert.equal(projection.contextTransfers[0]?.resolution?.strategy, "native_fork");
+  }),
+);
+
+it.effect.each([
+  "supported",
+  "unsupported",
+  "advanced",
+  "busy",
+  "rolled_back",
+  "side_chat",
+] as const)(
+  "rechecks a negotiated head-only fork at execution when the source or target is %s",
+  (scenario) =>
+    Effect.gen(function* () {
+      const { projection, forkCalls, turn } = yield* runForkWithFailingNativeSource(0, scenario);
+      const native =
+        scenario === "supported" || scenario === "rolled_back" || scenario === "side_chat";
+      assert.equal(forkCalls, native ? 1 : 0);
+      assert.equal(
+        projection.contextTransfers[0]?.resolution?.strategy,
+        native ? "native_fork" : "portable_context",
+      );
+      if (scenario === "side_chat")
+        assert.include(JSON.stringify(turn), "You are in a side chat beside the main thread.");
+      if (!native) assert.include(JSON.stringify(turn), "FORKED_SOURCE_MARKER");
+    }),
+);
+
+it.effect("discards a head-only native fork when the parent completes a run during the RPC", () =>
+  Effect.gen(function* () {
+    const { projection, forkCalls, turn } = yield* runForkWithFailingNativeSource(0, "race");
+    assert.equal(forkCalls, 1);
+    assert.equal(projection.providerThreads[0]?.nativeThreadRef?.nativeId, "native-fresh-fork");
+    assert.equal(projection.contextTransfers[0]?.resolution?.strategy, "portable_context");
+    assert.include(JSON.stringify(turn), "FORKED_SOURCE_MARKER");
+    assert.notInclude(JSON.stringify(turn), "AFTER_FORK_MARKER");
   }),
 );

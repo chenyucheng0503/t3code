@@ -150,6 +150,7 @@ import {
   followUpOwnerRun,
   goalCommandStopsActiveRun,
   isActiveRun,
+  isNativeForkHead,
   isNativeMaintenanceCommand,
   providerSwitchWaitsForTurn,
   providerTurnCapabilities,
@@ -9463,6 +9464,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               "runs",
               "attempts",
               "providerThreads",
+              "providerSessions",
               "providerTurns",
             ])
             .pipe(
@@ -9553,16 +9555,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
 
-    const capabilities = yield* adapter.getCapabilities().pipe(
-      Effect.mapError(
-        (cause) =>
-          new OrchestratorProviderAdapterError({
-            commandId: command.commandId,
-            providerInstanceId: modelSelection.instanceId,
-            cause,
-          }),
-      ),
-    );
+    const negotiatedForkCapabilities =
+      sourceProviderThread?.providerInstanceId === modelSelection.instanceId
+        ? sourceProjection?.providerSessions.find(
+            (session) =>
+              session.id === sourceProviderThread.providerSessionId &&
+              session.providerInstanceId === modelSelection.instanceId,
+          )?.capabilities
+        : undefined;
+    const capabilities =
+      negotiatedForkCapabilities ??
+      (yield* adapter.getCapabilities().pipe(
+        Effect.mapError(
+          (cause) =>
+            new OrchestratorProviderAdapterError({
+              commandId: command.commandId,
+              providerInstanceId: modelSelection.instanceId,
+              cause,
+            }),
+        ),
+      ));
+    const fromSpecificTurn =
+      sourceProjection === null ||
+      sourceRun === null ||
+      !isNativeForkHead(sourceProjection, sourceRun, sourceProviderTurnId);
     const sourceRunsAfterFork =
       sourceProjection === null
         ? []
@@ -9585,8 +9601,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 sourceProjection?.providerTurns.find((turn) => turn.id === sourceProviderTurnId)
                   ?.nativeTurnRef != null,
               sourceRunStatus: sourceRun.status,
-              fromSpecificTurn: sourceRun !== null,
-              sourceBusy: sourceRunsAfterFork.some(isActiveRun),
+              fromSpecificTurn,
+              sourceBusy: sourceProjection?.runs.some(isActiveRun) ?? false,
             }),
           );
     const canResolveForkNatively = forkExecution === "native_fork";
@@ -9599,7 +9615,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: command.threadId,
           providerInstanceId: modelSelection.instanceId,
           capabilities,
-          fromSpecificTurn: sourceRun !== null,
+          fromSpecificTurn,
         }),
       );
     }

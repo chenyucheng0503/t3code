@@ -277,13 +277,24 @@ it.effect("takes a hub's reset for an unreset usage_limit, then refreshes the sn
         streamChanges: Stream.empty,
       },
     };
+    const agyId = ProviderInstanceId.make("antigravity-personal");
+    const agyRefresh = yield* Deferred.make<void>();
+    const agy = {
+      ...instance,
+      instanceId: agyId,
+      driverKind: ProviderDriverKind.make("antigravity"),
+      snapshot: {
+        ...instance.snapshot,
+        refreshUsage: Deferred.succeed(agyRefresh, undefined).pipe(Effect.asVoid),
+      },
+    };
     const lookups: ProviderInstanceId[] = [];
     const hubLookups: Array<[string, string, string | null]> = [];
     const instances = Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
       getInstance: (id) =>
         Effect.sync(() => {
           lookups.push(id);
-          return id === instance.instanceId ? instance : undefined;
+          return id === instance.instanceId ? instance : id === agyId ? agy : undefined;
         }),
     });
     yield* Effect.gen(function* () {
@@ -340,6 +351,30 @@ it.effect("takes a hub's reset for an unreset usage_limit, then refreshes the sn
       assert.deepEqual(lookups, [instance.instanceId, instance.instanceId]);
       assert.deepEqual(hubLookups, [["cursor", "http://hub.test:8317", "gpt-5.4"]]);
       yield* Deferred.await(refreshed);
+      // A normal completion stores no events, but consumes quota on precisely this instance.
+      const completed = yield* ingestor.ingestNormalized({
+        ...input,
+        providerInstanceId: agyId,
+        event: {
+          type: "turn.terminal",
+          driver: agy.driverKind,
+          status: "completed",
+          failure: null,
+          runOrdinal: 1,
+          threadDisposition: "reusable",
+          providerThreadId: idAllocator.derive.providerThread({
+            driver: agy.driverKind,
+            nativeThreadId: "agy",
+          }),
+          providerTurnId: idAllocator.derive.providerTurn({
+            driver: agy.driverKind,
+            nativeTurnId: "done",
+          }),
+        },
+      });
+      assert.deepEqual(completed, []);
+      yield* Deferred.await(agyRefresh);
+      assert.deepEqual(lookups, [instance.instanceId, instance.instanceId, agyId]);
     }).pipe(
       Effect.provide(makeLayerTest(layerTestEventSink, instances)),
       Effect.provideService(UsageLimitResetFallback, {

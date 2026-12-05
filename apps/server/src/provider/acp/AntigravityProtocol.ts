@@ -1,3 +1,4 @@
+import * as NodeUtil from "node:util";
 import type {
   ProviderApprovalOption,
   ProviderUserInputAnswers,
@@ -28,6 +29,7 @@ import {
 
 import {
   ANTIGRAVITY_EDIT_DIFF_OMITTED,
+  antigravityEditChunks,
   antigravityEditPatch,
   isAntigravitySnippetPatch,
   readAntigravityPreEditFile,
@@ -574,6 +576,20 @@ function withSentRawInputPaths(sent: unknown, bounded: unknown): unknown {
     if (path === undefined || path === null || path === bounded[key]) continue;
     paths[key] = typeof path === "string" && path.length <= TOOL_TEXT_LIMIT ? path : "";
   }
+  for (const key of [
+    "Edits",
+    "edits",
+    "ReplacementChunks",
+    "replacement_chunks",
+    "Target",
+    "target",
+    "Replacement",
+    "replacement",
+  ]) {
+    if (key in sent && !NodeUtil.isDeepStrictEqual(sent[key], bounded[key])) {
+      return { ...bounded, ...paths, Edits: [] };
+    }
+  }
   return { ...bounded, ...paths };
 }
 
@@ -586,10 +602,28 @@ export function normalizeAntigravitySessionUpdate(
   }
   const contentBudget = { nodes: 512, text: 32_000, images: MAX_TOOL_OUTPUT_IMAGES };
   const content = update.content?.flatMap((entry) => {
-    const decoded = Option.getOrUndefined(
-      decodeToolCallContent(sanitizeToolValue(entry, contentBudget, 0)),
-    );
-    const kept = decoded === undefined ? [] : [decoded];
+    const bounded = sanitizeToolValue(entry, contentBudget, 0);
+    let kept: EffectAcpSchema.ToolCallContent[];
+    if (entry.type === "_t3_unknown") {
+      kept = [
+        Predicate.isObject(bounded) && typeof bounded.originalType === "string"
+          ? { type: "_t3_unknown", originalType: bounded.originalType, raw: bounded.raw ?? null }
+          : UNREAD_TOOL_CONTENT,
+      ];
+    } else if (entry.type === "diff" && "changes" in entry) {
+      kept = NodeUtil.isDeepStrictEqual(entry, bounded) ? [entry] : [];
+    } else {
+      const decoded = Option.getOrUndefined(decodeToolCallContent(bounded));
+      kept = decoded === undefined ? [] : [decoded];
+    }
+    if (entry.type === "diff" && !NodeUtil.isDeepStrictEqual(entry, bounded)) {
+      const diff = kept[0];
+      if (diff?.type === "diff" && "newText" in diff) {
+        kept = [{ ...diff, newText: TOOL_TEXT_TRUNCATED }];
+      } else {
+        kept.push({ type: "diff", changes: [], patch: { format: "omitted", text: "" } });
+      }
+    }
     // The size limits may drop an entry or cut its path; what is left is not the whole change.
     return namesSamePaths({ content: [entry] }, { content: kept })
       ? kept
@@ -698,15 +732,119 @@ function hasTruncatedText(value: unknown): boolean {
   return Predicate.isObject(value) && Object.values(value).some(hasTruncatedText);
 }
 
-/** The ACP adapter renders a diff's `patch.text` ahead of its bare old/new snippets. */
+// The normalizer's previous data is merged into the next frame for this call only.
+const placedEdit = Symbol("antigravityPlacedEdit");
+type EditData = Record<string, unknown> & {
+  [placedEdit]?: {
+    path: string;
+    chunks: ReturnType<typeof antigravityEditChunks>;
+    locations: unknown;
+    text: string;
+  };
+};
+
 function withAntigravityEditPatches(
   content: ReadonlyArray<unknown>,
-  data: Record<string, unknown>,
+  data: EditData,
+  previous: EditData,
   readPreEditFile: ((path: string) => string | undefined) | undefined,
 ) {
+  content = content.map((entry) =>
+    Predicate.isObject(entry) &&
+    entry.type === "diff" &&
+    entry.changes === undefined &&
+    entry.patch === undefined &&
+    (hasTruncatedText(entry.newText) || hasTruncatedText(entry.oldText))
+      ? { ...entry, patch: { format: "omitted" } }
+      : entry,
+  );
+  const raw = data.rawInput;
+  const atomic =
+    Predicate.isObject(raw) &&
+    ("Edits" in raw || "edits" in raw || "Target" in raw || "target" in raw);
+  if (atomic) {
+    const path = "Path" in raw ? raw.Path : raw.path;
+    const chunks = antigravityEditChunks(raw);
+    const plain = content.filter(
+      (entry): entry is Record<string, unknown> =>
+        Predicate.isObject(entry) &&
+        entry.type === "diff" &&
+        entry.changes === undefined &&
+        entry.patch === undefined &&
+        entry.path === path,
+    );
+    if (plain.length > 0 && typeof path === "string") {
+      const remaining = [...plain];
+      const matches =
+        chunks?.length === plain.length &&
+        !hasTruncatedText(raw) &&
+        !hasTruncatedText(plain) &&
+        chunks.every((chunk) => {
+          const index = remaining.findIndex(
+            (entry) =>
+              entry.oldText === chunk.TargetContent && entry.newText === chunk.ReplacementContent,
+          );
+          if (index === -1) return false;
+          remaining.splice(index, 1);
+          return true;
+        });
+      const cached = previous[placedEdit];
+      const reusable =
+        cached?.path === path &&
+        NodeUtil.isDeepStrictEqual(chunks, cached.chunks) &&
+        NodeUtil.isDeepStrictEqual(data.locations, cached.locations);
+      const text = matches
+        ? reusable
+          ? cached.text
+          : antigravityEditPatch({
+              path,
+              rawInput: raw,
+              locations: data.locations,
+              readPreEditFile,
+            })
+        : undefined;
+      const patch =
+        typeof text !== "string" || text.length > TOOL_TEXT_LIMIT
+          ? { format: "omitted" }
+          : isAntigravitySnippetPatch(text)
+            ? { format: "snippet", text }
+            : { text };
+      if (typeof patch.text === "string" && patch.format === undefined)
+        data[placedEdit] = { path, chunks, locations: data.locations, text: patch.text };
+      const covered = new Set<unknown>(plain);
+      return content.flatMap((entry) =>
+        entry === plain[0]
+          ? [{ ...plain[0], patch }]
+          : covered.has(entry) && matches
+            ? []
+            : [entry],
+      );
+    }
+    if (
+      plain.length === 0 &&
+      content.some(
+        (entry) =>
+          Predicate.isObject(entry) &&
+          entry.type === "diff" &&
+          entry.changes === undefined &&
+          entry.patch === undefined,
+      ) &&
+      !content.some(
+        (entry) =>
+          Predicate.isObject(entry) &&
+          entry.type === "diff" &&
+          entry.patch !== undefined &&
+          entry.path === path,
+      )
+    ) {
+      return [...content, { type: "diff", changes: [], patch: { format: "omitted" } }];
+    }
+  }
+  const saved = previous[placedEdit];
   return content.map((entry) => {
     if (!Predicate.isObject(entry) || entry.type !== "diff" || typeof entry.path !== "string")
       return entry;
+    if (entry.changes !== undefined) return entry;
     // Keep the first patch: once the edit runs, the file no longer holds the old text. A later
     // update's shared text budget can cut or drop it, and a cut patch would misplace the hunk.
     if (entry.patch !== undefined) {
@@ -715,12 +853,21 @@ function withAntigravityEditPatches(
         Predicate.isObject(patch) &&
         patch.format !== "omitted" &&
         (typeof patch.text !== "string" || patch.text.startsWith(TOOL_TEXT_TRUNCATED));
+      if (!cut && saved && Predicate.isObject(patch) && patch.text === saved.text) {
+        if (
+          atomic &&
+          (saved.path !== ("Path" in raw ? raw.Path : raw.path) ||
+            !NodeUtil.isDeepStrictEqual(saved.chunks, antigravityEditChunks(raw)))
+        )
+          return { ...entry, patch: { format: "omitted" } };
+        data[placedEdit] = saved;
+      }
       return cut ? { ...entry, patch: { format: "omitted" } } : entry;
     }
+    if (atomic) return entry;
     // Bounding keeps only the tail of long text, so a cut snippet cannot be located and a cut
     // old or new text would render the cut as file content.
-    if ([data.rawInput, entry.oldText, entry.newText].some(hasTruncatedText))
-      return { ...entry, patch: { format: "omitted" } };
+    if (hasTruncatedText(data.rawInput)) return { ...entry, patch: { format: "omitted" } };
     const text = antigravityEditPatch({
       path: entry.path,
       rawInput: data.rawInput,
@@ -769,14 +916,26 @@ export function normalizeAntigravityToolCall(
   const aggregatedOutput = nativeOutput === undefined ? undefined : boundCommandText(nativeOutput);
   const exitCode = output?.exitCode ?? output?.exit_code;
   const imagePath = localImagePath(output?.imagePath);
+  const kind = toolCall.kind ?? (command !== undefined ? "execute" : undefined);
   const sanitizedData = sanitizeAntigravityToolPayload(toolCall.data);
   const data: Record<string, unknown> = Predicate.isObject(sanitizedData) ? sanitizedData : {};
-  const kind = toolCall.kind ?? (command !== undefined ? "execute" : undefined);
   if (kind !== undefined) data.kind = kind;
   if (command !== undefined) data.command = command;
   if (cwd !== undefined) data.cwd = cwd;
   if (imagePath !== undefined) data.imagePath = imagePath;
   if (kind === "edit") {
+    if (toolCall.data.rawInput !== undefined) {
+      data.rawInput = withSentRawInputPaths(toolCall.data.rawInput, data.rawInput ?? {});
+    }
+    const original = Array.isArray(toolCall.data.content) ? toolCall.data.content : [];
+    const bounded = Array.isArray(data.content) ? data.content : [];
+    const diff = (entry: unknown) => Predicate.isObject(entry) && entry.type === "diff";
+    if (!NodeUtil.isDeepStrictEqual(original.filter(diff), bounded.filter(diff))) {
+      data.content = [...bounded, { type: "diff", changes: [], patch: { format: "omitted" } }];
+    }
+    if (!namesSamePaths({ content: original }, { content: bounded })) {
+      data.content = [...(Array.isArray(data.content) ? data.content : []), UNREAD_TOOL_CONTENT];
+    }
     const failed = toolCall.status === "failed";
     // A failed edit changed nothing, and an omitted marker (possibly merged from an earlier
     // frame) would hide its error text.
@@ -794,6 +953,7 @@ export function normalizeAntigravityToolCall(
       ? withAntigravityEditPatches(
           content,
           data,
+          toolCall.data,
           toolCall.status === "pending" ? readPreEditFile : undefined,
         )
       : failed

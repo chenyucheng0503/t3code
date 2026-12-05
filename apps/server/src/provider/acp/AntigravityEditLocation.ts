@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 
 import { PositiveInt } from "@t3tools/contracts";
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch, type StructuredPatchHunk } from "diff";
+import * as Predicate from "effect/Predicate";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -31,35 +32,42 @@ const ReplacementChunk = Schema.Struct({
   StartLine: Line,
   EndLine: Line,
 });
-// replace_file_content sends one chunk at the top level; multi_replace_file_content sends a list.
-const decodeEditInput = Schema.decodeUnknownOption(
-  Schema.Union([
-    Schema.Struct({ ReplacementChunks: Schema.NonEmptyArray(ReplacementChunk) }),
-    ReplacementChunk,
-  ]),
-);
+const decodeChunk = Schema.decodeUnknownOption(ReplacementChunk);
 const decodeLocations = Schema.decodeUnknownOption(Schema.Array(Schema.Struct({ line: Line })));
-// The runtime accepts edit arguments in either casing.
-const PASCAL_KEYS: Readonly<Record<string, string>> = {
-  replacement_chunks: "ReplacementChunks",
-  target_content: "TargetContent",
-  replacement_content: "ReplacementContent",
-  start_line: "StartLine",
-  end_line: "EndLine",
-};
-const pascalKeys = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(pascalKeys);
-  if (typeof value !== "object" || value === null) return value;
-  const fields: Record<string, unknown> = value as Record<string, unknown>;
-  const result: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(fields)) {
-    const pascal = PASCAL_KEYS[key];
-    // Like the runtime, a present PascalCase value wins over its snake_case alias.
-    if (pascal === undefined) result[key] ??= pascalKeys(entry);
-    else if (fields[pascal] == null) result[pascal] = pascalKeys(entry);
+
+export function antigravityEditChunks(input: unknown) {
+  if (!Predicate.isObject(input)) return undefined;
+  const key = ["Edits", "edits", "ReplacementChunks", "replacement_chunks"].find(
+    (key) => key in input,
+  );
+  const list = key === undefined ? [input] : input[key];
+  if (!Array.isArray(list) || list.length === 0) return undefined;
+  const chunks = [];
+  for (const chunk of list as unknown[]) {
+    if (!Predicate.isObject(chunk)) return undefined;
+    const atomic =
+      key === "Edits" ||
+      key === "edits" ||
+      (key === undefined && ("Target" in chunk || "target" in chunk));
+    const decoded = decodeChunk({
+      TargetContent: atomic
+        ? "Target" in chunk
+          ? chunk.Target
+          : chunk.target
+        : (chunk.TargetContent ?? chunk.target_content),
+      ReplacementContent: atomic
+        ? "Replacement" in chunk
+          ? chunk.Replacement
+          : chunk.replacement
+        : (chunk.ReplacementContent ?? chunk.replacement_content),
+      StartLine: chunk.StartLine ?? chunk.start_line,
+      EndLine: chunk.EndLine ?? chunk.end_line,
+    });
+    if (Option.isNone(decoded)) return undefined;
+    chunks.push(decoded.value);
   }
-  return result;
-};
+  return chunks;
+}
 
 /** Reads a small file for snippet matching; edits to large or unreadable files stay unlocated. */
 export function readAntigravityPreEditFile(path: string): string | undefined {
@@ -136,10 +144,9 @@ export function antigravityEditPatch(input: {
   /** Pass only while the edit is pending, when the file still holds the old text. */
   readonly readPreEditFile?: ((path: string) => string | undefined) | undefined;
 }): string | typeof ANTIGRAVITY_EDIT_DIFF_OMITTED | undefined {
-  const edit = Option.getOrUndefined(decodeEditInput(pascalKeys(input.rawInput)));
-  if (edit === undefined) return undefined;
+  const listed = antigravityEditChunks(input.rawInput);
+  if (listed === undefined) return undefined;
   const announced = lineOf(Option.getOrUndefined(decodeLocations(input.locations))?.[0]?.line);
-  const listed = "ReplacementChunks" in edit ? edit.ReplacementChunks : [edit];
   const chunks = listed.map((chunk) => ({
     ...chunk,
     StartLine: lineOf(chunk.StartLine) ?? (listed.length === 1 ? announced : undefined),

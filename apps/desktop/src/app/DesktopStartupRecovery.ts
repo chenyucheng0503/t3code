@@ -236,7 +236,7 @@ export const listen: Effect.Effect<
           downloadedVersion = download.state.downloadedVersion;
         }
         if (downloadedVersion === null) return;
-        yield* updates.installPrepared(downloadedVersion);
+        yield* updates.installPrepared(downloadedVersion, "local-ui");
         return;
       }
       case "reinstall":

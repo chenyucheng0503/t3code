@@ -477,6 +477,7 @@ function makeMockRuntime(input: {
     | Readonly<Record<string, string>>
     | ((runtimeOrdinal: number) => Readonly<Record<string, string>>);
   readonly protocolEvents?: Queue.Queue<EffectAcpProtocol.AcpProtocolLogEvent>;
+  readonly resumeMethod?: "load" | "resume";
   readonly cancelBehavior?: AcpSessionRuntime.AcpSessionRuntimeOptions["cancelBehavior"];
   // Also opts into replay-idle readiness, which runtimes leave off by default.
   readonly sessionLoadReplayIdleGap?: Duration.Input;
@@ -519,6 +520,7 @@ function makeMockRuntime(input: {
       const context = yield* Layer.build(
         AcpSessionRuntime.layer({
           ...runtimeInput,
+          ...(input.resumeMethod ? { resumeMethod: input.resumeMethod } : {}),
           ...(input.cancelBehavior === undefined ? {} : { cancelBehavior: input.cancelBehavior }),
           ...(input.sessionLoadReplayIdleGap === undefined
             ? {}
@@ -3190,6 +3192,68 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.live.each(["load", "resume"] as const)(
+    "reactivates a different session with the %s replay policy",
+    (resumeMethod) =>
+      Effect.gen(function* () {
+        const protocolEvents = yield* Queue.unbounded<EffectAcpProtocol.AcpProtocolLogEvent>();
+        const instanceId = ProviderInstanceId.make("acp-reactivation");
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+              mockAgentPath: yield* bundledMockAgentPath,
+              protocolEvents,
+              ...(resumeMethod === "resume" ? { resumeMethod } : {}),
+            }),
+          },
+          selfInvocation: yield* resolveSelfInvocation(),
+        });
+        const threadId = ThreadId.make("reactivation");
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" };
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("acp-reactivation-session"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const thread = yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy });
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            providerThread: {
+              ...thread,
+              nativeThreadRef: {
+                driver: ACP_TEST_DRIVER,
+                nativeId: "alternate-session",
+                strength: "strong",
+              },
+            },
+          }),
+        );
+        const requests = Array.from(yield* Queue.takeAll(protocolEvents)).filter(
+          (event) =>
+            event.direction === "outgoing" && rawProtocolMethod(event) === "session/resume",
+        );
+        assert.lengthOf(requests, 1);
+        assert.deepEqual(
+          rawProtocolRequestParam(requests[0]!, "replayFrom"),
+          resumeMethod === "load" ? { type: "start" } : undefined,
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   // A start that cannot reopen its session may be on a session the agent lost. It is not a refusal
   // before the prompt, so the server's recovery for an unusable session still runs.
   it.live("does not mark a start whose session failed to reopen as refused before its prompt", () =>
@@ -3257,85 +3321,103 @@ describe("AcpAdapterV2", () => {
 
   // Only refusals that leave the session usable mark a start as refused before its prompt. A setup
   // step other than the model can fail because the session is gone.
-  it.live("does not mark a start whose session setup failed as refused before its prompt", () =>
-    Effect.gen(function* () {
-      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const mockAgentPath = yield* bundledMockAgentPath;
-      const protocolEvents = yield* Queue.unbounded<EffectAcpProtocol.AcpProtocolLogEvent>();
-      const instanceId = ProviderInstanceId.make("acp-test-setup-failure");
-      const threadId = ThreadId.make("thread-acp-setup-failure");
-      const adapter = yield* makeAcpAdapterV2({
-        instanceId,
-        flavor: {
-          driver: ACP_TEST_DRIVER,
-          capabilities: AcpProviderCapabilitiesV2,
-          makeRuntime: makeMockRuntime({
-            childProcessSpawner,
-            mockAgentPath,
-            protocolEvents,
-            environment: { T3_ACP_FAIL_SET_MODE_CONFIG_OPTION: "1" },
-          }),
-        },
-        selfInvocation: yield* resolveSelfInvocation(),
-      });
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: process.cwd(),
-      });
-      const opened = { instanceId, model: "composer-2" } as const;
-      const withMode = {
-        instanceId,
-        model: "composer-2",
-        options: [{ id: ACP_SESSION_MODE_OPTION_ID, value: "code" }],
-      } as const;
-      const runtime = yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make("provider-session-acp-setup-failure"),
-        modelSelection: opened,
-        runtimePolicy,
-      });
-      const providerThread = yield* runtime.ensureThread({
-        threadId,
-        modelSelection: opened,
-        runtimePolicy,
-      });
-      const now = yield* DateTime.now;
-      const error = yield* runtime
-        .startTurn(
-          makeTurnInput({
-            threadId,
-            providerThread,
-            instanceId,
-            runtimePolicy,
-            now,
-            ordinal: 1,
-            modelSelection: withMode,
-          }),
-        )
-        .pipe(Effect.flip);
-      assert.instanceOf(error, ProviderAdapter.ProviderAdapterTurnStartError);
-      assert.notInstanceOf(
-        (error as ProviderAdapter.ProviderAdapterTurnStartError).cause,
-        ProviderAdapter.ProviderCompactionUnsupportedError,
-      );
-      assert.notEqual(
-        (error as ProviderAdapter.ProviderAdapterTurnStartError).refusedBeforePrompt,
-        true,
-      );
-      // The start reached the mode step the agent rejected, and sent no prompt.
-      const outgoing = Array.from(yield* Queue.takeAll(protocolEvents)).filter(
-        (event) => event.direction === "outgoing",
-      );
-      assert.isTrue(
-        outgoing.some(
-          (event) =>
-            rawProtocolMethod(event) === "session/set_config_option" &&
-            rawProtocolRequestParam(event, "configId") === "mode",
-        ),
-      );
-      assert.notInclude(outgoing.map(rawProtocolMethod), "session/prompt");
-    }).pipe(Effect.provide(layerTest)),
+  it.live.each([false, true])(
+    "preserves unsent context and breaks the thread only for a lost configuration session: %s",
+    (lost) =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const protocolEvents = yield* Queue.unbounded<EffectAcpProtocol.AcpProtocolLogEvent>();
+        const instanceId = ProviderInstanceId.make("acp-test-setup-failure");
+        const threadId = ThreadId.make("thread-acp-setup-failure");
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              protocolEvents,
+              environment: { T3_ACP_FAIL_SET_MODE_CONFIG_OPTION: "1" },
+              ...(lost
+                ? {
+                    wrapRuntime: (runtime) => ({
+                      ...runtime,
+                      setMode: (...args) =>
+                        runtime.setMode(...args).pipe(
+                          Effect.mapError(
+                            () =>
+                              new EffectAcpErrors.AcpRequestError({
+                                code: -32002,
+                                method: "session/set_config_option",
+                                errorMessage: "Resource not found",
+                              }),
+                          ),
+                        ),
+                    }),
+                  }
+                : {}),
+            }),
+          },
+          selfInvocation: yield* resolveSelfInvocation(),
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const opened = { instanceId, model: "composer-2" } as const;
+        const withMode = {
+          instanceId,
+          model: "composer-2",
+          options: [{ id: ACP_SESSION_MODE_OPTION_ID, value: "code" }],
+        } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-setup-failure"),
+          modelSelection: opened,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection: opened,
+          runtimePolicy,
+        });
+        const now = yield* DateTime.now;
+        const error = yield* runtime
+          .startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              runtimePolicy,
+              now,
+              ordinal: 1,
+              modelSelection: withMode,
+            }),
+          )
+          .pipe(Effect.flip);
+        assert.instanceOf(error, ProviderAdapter.ProviderAdapterTurnStartError);
+        assert.notInstanceOf(
+          (error as ProviderAdapter.ProviderAdapterTurnStartError).cause,
+          ProviderAdapter.ProviderCompactionUnsupportedError,
+        );
+        assert.equal(error.refusedBeforePrompt === true, lost);
+        assert.equal(error.threadDisposition ?? "reusable", lost ? "broken" : "reusable");
+        // The start reached the mode step the agent rejected, and sent no prompt.
+        const outgoing = Array.from(yield* Queue.takeAll(protocolEvents)).filter(
+          (event) => event.direction === "outgoing",
+        );
+        assert.isTrue(
+          outgoing.some(
+            (event) =>
+              rawProtocolMethod(event) === "session/set_config_option" &&
+              rawProtocolRequestParam(event, "configId") === "mode",
+          ),
+        );
+        assert.notInclude(outgoing.map(rawProtocolMethod), "session/prompt");
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.live("reapplies a selection after a switch away from it failed partway", () =>
@@ -6547,6 +6629,43 @@ describe("AcpAdapterV2", () => {
       // The replacement agent is running, so the next send does not show it starting.
       assert.isUndefined(runtime.providerSession.startupPhase);
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    { method: "session/prompt", data: undefined, broken: true },
+    { method: "session/prompt", data: { uri: "file:///missing.txt" }, broken: false },
+    { method: "fs/read_text_file", data: undefined, broken: false },
+  ])(
+    "classifies resource errors from $method with $data as broken=$broken",
+    ({ method, data, broken }) =>
+      Effect.gen(function* () {
+        let sent = 0;
+        const harness = yield* makePromptInactivityHarness({
+          environment: () => ({}),
+          wrapPrompt:
+            (prompt) =>
+            (...args) =>
+              ++sent === 1
+                ? Effect.fail(
+                    new EffectAcpErrors.AcpRequestError({
+                      method,
+                      code: -32002,
+                      data,
+                      errorMessage: "Resource not found",
+                    }),
+                  )
+                : prompt(...args),
+        });
+        yield* harness.startTurn(1);
+        const [terminal] = yield* harness.terminals(1);
+        assert.equal(terminal?.threadDisposition, broken ? "broken" : "reusable");
+        assert.equal(sent, 1);
+        if (broken) assert.include(terminal?.failure?.message, "fresh session");
+        yield* harness.startTurn(2);
+        const [next] = yield* harness.terminals(1);
+        assert.equal(next?.status, "completed");
+        assert.lengthOf(harness.natives, broken ? 2 : 1);
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("fails a prompt its agent leaves silent past the inactivity timeout", () =>

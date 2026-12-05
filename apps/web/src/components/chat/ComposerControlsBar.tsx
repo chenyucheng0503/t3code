@@ -5,6 +5,7 @@ import { type AppModelOption } from "../../modelSelection";
 import { useGT, useMessages } from "gt-react";
 import { CircleAlertIcon } from "lucide-react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
+import { ComposerAntigravityQuota } from "./ComposerAntigravityQuota";
 import { ComposerSessionMetrics } from "./ComposerSessionMetrics";
 import { ComposerControl } from "./ComposerControl";
 import {
@@ -279,6 +280,14 @@ export function ComposerControlsBar(props: {
           size={controlSize}
         />
       )}
+      <ComposerAntigravityQuota
+        provider={
+          providerInstanceEntries.find((entry) => entry.instanceId === selectedInstanceId)?.snapshot
+        }
+        model={selectedModelForPickerWithCustomFallback}
+        multiple={multipleModelSelections != null}
+        size={controlSize}
+      />
       {composerModelPicker}
 
       <>

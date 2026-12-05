@@ -833,10 +833,14 @@ export const layer: Layer.Layer<
               Effect.tap((storedEvents) =>
                 Effect.gen(function* () {
                   if (
-                    storedEvents.length === 0 ||
                     input.event.type !== "turn.terminal" ||
-                    input.event.status !== "failed" ||
-                    input.event.failure.class !== "usage_limit"
+                    !(
+                      (input.event.driver === "antigravity" &&
+                        input.event.status === "completed") ||
+                      (storedEvents.length > 0 &&
+                        input.event.status === "failed" &&
+                        input.event.failure.class === "usage_limit")
+                    )
                   )
                     return;
                   const instance = yield* instances.getInstance(input.providerInstanceId);

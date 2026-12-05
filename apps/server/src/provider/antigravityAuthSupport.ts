@@ -20,6 +20,7 @@ import * as AcpErrors from "effect-acp/errors";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
+  antigravityGlobalSkillEntries,
   antigravityUserSkillDirectories,
   resolveAntigravityUserHome,
 } from "./Drivers/AntigravitySkills.ts";
@@ -247,11 +248,7 @@ class AntigravitySkillLinkError extends Schema.TaggedError<AntigravitySkillLinkE
   }
 }
 
-const antigravityUserConfigFiles = [
-  ["AGENTS.md"],
-  ["GEMINI.md"],
-  ["config", "skills.json"],
-] as const;
+const antigravityUserConfigFiles = [["AGENTS.md"], ["GEMINI.md"]] as const;
 
 /** Private GEMINI_HOME isolates credentials/hooks/MCP; link global skills and rules from the real ~/.gemini. */
 const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(function* (input: {
@@ -326,6 +323,20 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
   }
 });
 
+const encodeSkillsBridge = Schema.encodeSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      entries: Schema.Array(
+        Schema.Struct({
+          path: Schema.String,
+          include_only: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+          exclude: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+        }),
+      ),
+    }),
+  ),
+);
+
 const RuleCopiesJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const decodeRuleCopies = Schema.decodeUnknownOption(RuleCopiesJson);
 const encodeRuleCopies = Schema.encodeSync(RuleCopiesJson);
@@ -335,34 +346,62 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
   function* (input: {
     readonly profileDirectory: string;
     readonly userHome: string;
+    readonly platform: NodeJS.Platform;
   }): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const manifestPath = path.join(input.profileDirectory, ".t3-rule-copies.json");
     const readOptional = (file: string) =>
       fs.readFileString(file).pipe(Effect.orElseSucceed((): string | undefined => undefined));
+    const replaceProfileFile = (file: string, contents: string) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const tempDir = yield* fs.makeTempDirectoryScoped({ directory: path.dirname(file) });
+          const temp = path.join(tempDir, "config");
+          yield* fs.writeFileString(temp, contents);
+          yield* fs.rename(temp, file);
+        }),
+      );
     const manifestText = yield* readOptional(manifestPath);
     const copies: Record<string, string> = {
       ...Option.getOrElse(decodeRuleCopies(manifestText), () => ({})),
     };
-    for (const segments of antigravityUserConfigFiles) {
+    const files = [
+      ...(input.platform === "win32" ? antigravityUserConfigFiles : []),
+      ["config", "skills.json"],
+    ];
+    for (const segments of files) {
       const key = segments.join("/");
       const link = path.join(input.profileDirectory, ...segments);
       const target = path.join(input.userHome, ".gemini", ...segments);
       yield* Effect.gen(function* () {
-        const current = yield* readOptional(link);
+        const skillsConfig = key === "config/skills.json";
+        const linked = skillsConfig
+          ? yield* fs.readLink(link).pipe(Effect.orElseSucceed(() => undefined))
+          : undefined;
+        if (linked !== undefined && path.resolve(path.dirname(link), linked) !== target) return;
+        const current = linked === undefined ? yield* readOptional(link) : undefined;
         if (current !== undefined && current !== copies[key]) {
           delete copies[key];
           return;
         }
-        const source = yield* readOptional(target);
+        let source: string | undefined;
+        if (skillsConfig) {
+          const entries = yield* antigravityGlobalSkillEntries(
+            input.userHome,
+            input.profileDirectory,
+          );
+          if (entries !== undefined) source = encodeSkillsBridge({ entries });
+        } else {
+          source = yield* readOptional(target);
+        }
         if (source === undefined) {
-          if (current !== undefined) yield* fs.remove(link);
+          if (current !== undefined || linked !== undefined) yield* fs.remove(link);
           delete copies[key];
           return;
         }
         yield* fs.makeDirectory(path.dirname(link), { recursive: true });
-        yield* fs.writeFileString(link, source);
+        if (current !== source) yield* replaceProfileFile(link, source);
         copies[key] = source;
       }).pipe(
         Effect.catch((error) =>
@@ -374,13 +413,14 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
         ),
       );
     }
-    yield* fs
-      .writeFileString(manifestPath, encodeRuleCopies(copies))
-      .pipe(
+    const record = encodeRuleCopies(copies);
+    if (record !== (manifestText ?? "{}")) {
+      yield* replaceProfileFile(manifestPath, record).pipe(
         Effect.catch((error) =>
           Effect.logWarning("Antigravity rule copy record could not be written.", { error }),
         ),
       );
+    }
   },
 );
 
@@ -528,9 +568,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
       ),
     );
   yield* linkAntigravityUserConfig({ profileDirectory: geminiHome, userHome, platform });
-  if (platform === "win32") {
-    yield* copyAntigravityUserConfigFiles({ profileDirectory: geminiHome, userHome });
-  }
+  yield* copyAntigravityUserConfigFiles({ profileDirectory: geminiHome, userHome, platform });
   return profile;
 });
 

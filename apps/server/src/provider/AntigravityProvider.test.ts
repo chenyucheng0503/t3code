@@ -138,6 +138,10 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
   options: {
     readonly auth?: { readonly type: string; readonly label: string };
     readonly enabled?: boolean;
+    readonly checkUsageLimits?: NonNullable<
+      Parameters<typeof makeAntigravityProvider>[1]["checkUsageLimits"]
+    >;
+    readonly usageAccess?: Effect.Effect<boolean>;
     readonly safe?: boolean;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   } = {},
@@ -153,7 +157,9 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
   const provider = yield* makeAntigravityProvider(
     decodeSettings({ enabled: options.enabled ?? true, customModels: ["do-not-seed-me"] }),
     {
+      usageAccess: options.usageAccess ?? Effect.succeed(true),
       stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
+      ...(options.checkUsageLimits ? { checkUsageLimits: options.checkUsageLimits } : {}),
       ...(options.auth ? { auth: options.auth } : {}),
       ...(options.rememberedRuntimeModes
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
@@ -362,6 +368,97 @@ describe("Antigravity model catalog", () => {
 });
 
 it.layer(layerTest)("Antigravity provider snapshots", (it) => {
+  it.effect("preserves the last reading and rejects an in-flight result after sign-out", () =>
+    Effect.gen(function* () {
+      const good = {
+        checkedAt: "2026-12-01T00:00:00.000Z",
+        windows: [
+          { id: "gemini-weekly", kind: "weekly" as const, label: "Weekly", usedPercent: 25 },
+        ],
+      };
+      const work = yield* Ref.make<Effect.Effect<NonNullable<ServerProvider["usageLimits"]>>>(
+        Effect.succeed(good),
+      );
+      const harness = yield* makeHarness({
+        checkUsageLimits: (models) => {
+          expect(models.map((m) => m.slug)).toContain(modelOptions[0]!.value);
+          return Ref.get(work).pipe(Effect.flatten);
+        },
+      });
+      yield* harness.initialize;
+      const published = yield* harness.nextPublish((s) => s.usageLimits?.windows.length === 1);
+      yield* harness.provider.onSessionStarted(started);
+      yield* published;
+      yield* Ref.set(
+        work,
+        Effect.succeed({
+          checkedAt: "2026-12-02T00:00:00.000Z",
+          windows: [],
+          unavailable: { reason: "probeFailed" },
+        }),
+      );
+      const refreshUsage = harness.provider.snapshot.refreshUsage;
+      if (!refreshUsage) return yield* Effect.die("Missing usage refresh");
+      yield* refreshUsage;
+      expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual(good);
+      const entered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      yield* Ref.set(
+        work,
+        Deferred.succeed(entered, undefined).pipe(
+          Effect.andThen(Deferred.await(release)),
+          Effect.as(good),
+        ),
+      );
+      const running = yield* refreshUsage.pipe(Effect.forkChild);
+      yield* Deferred.await(entered);
+      yield* harness.provider.onSignedOut;
+      expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(running);
+      expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+    }),
+  );
+  it.effect("revocation clears published windows while a refresh is in flight", () =>
+    Effect.gen(function* () {
+      const access = yield* Ref.make(true);
+      const entered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const good = {
+        checkedAt: "2026-12-01T00:00:00Z",
+        windows: [{ id: "weekly", kind: "weekly" as const, label: "Weekly", usedPercent: 25 }],
+      };
+      let calls = 0;
+      const harness = yield* makeHarness({
+        usageAccess: Ref.get(access),
+        checkUsageLimits: () =>
+          ++calls === 2
+            ? Deferred.succeed(entered, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.as(good),
+              )
+            : Effect.succeed(good),
+      });
+      yield* harness.initialize;
+      const published = yield* harness.nextPublish((s) => s.usageLimits?.windows.length === 1);
+      yield* harness.provider.onSessionStarted(started);
+      yield* published;
+      const refresh = harness.provider.snapshot.refreshUsage;
+      const running = yield* refresh.pipe(Effect.forkChild);
+      yield* Deferred.await(entered);
+      const cleared = yield* harness.nextPublish((s) => s.usageLimits?.needsUsageAccess === true);
+      yield* Ref.set(access, false);
+      yield* refresh;
+      expect((yield* cleared)?.usageLimits?.windows).toEqual([]);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(running);
+      expect((yield* harness.provider.snapshot.getSnapshot).usageLimits?.windows).toEqual([]);
+      expect(calls).toBe(2);
+      yield* Ref.set(access, true);
+      yield* refresh;
+      expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual(good);
+    }),
+  );
   it.effect("does not probe or run helper safety checks while disabled", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ enabled: false });

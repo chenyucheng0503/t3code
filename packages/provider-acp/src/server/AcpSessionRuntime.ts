@@ -1155,6 +1155,10 @@ export class AcpSessionRuntime extends Context.Service<
     readonly getConfigOptions: Effect.Effect<ReadonlyArray<EffectAcpSchema.SessionConfigOption>>;
     /** The current configuration options, then each later change. */
     readonly configOptionChanges: Stream.Stream<ReadonlyArray<EffectAcpSchema.SessionConfigOption>>;
+    readonly activateSession: (
+      sessionId: string,
+      options?: AcpSessionActivationOptions,
+    ) => Effect.Effect<AcpSessionRuntimeStartResult, EffectAcpErrors.AcpError>;
     readonly loadSession: (
       sessionId: string,
       options?: AcpSessionActivationOptions,
@@ -2409,6 +2413,18 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     };
   };
 
+  const activationMethod = (initialized: EffectAcpSchema.InitializeResponse) => {
+    if (options.resumeMethod !== "resume" && initialized.agentCapabilities?.loadSession)
+      return "load";
+    if (initialized.agentCapabilities?.sessionCapabilities?.resume != null) return "resume";
+    return undefined;
+  };
+  const unsupportedActivation = () =>
+    new EffectAcpErrors.AcpRequestError({
+      code: -32601,
+      errorMessage: "ACP agent does not advertise the requested session activation method",
+    });
+
   const startOnce = Effect.gen(function* () {
     const initializeResult = yield* initialize;
 
@@ -2467,10 +2483,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       const additionalDirectories = sessionSetupFields(initializeResult);
       if (options.resumeSessionId) {
         sessionId = options.resumeSessionId;
-        if (
-          initializeResult.agentCapabilities?.loadSession === true &&
-          options.resumeMethod !== "resume"
-        ) {
+        const method = activationMethod(initializeResult);
+        if (method === "load") {
           const loadPayload = {
             sessionId,
             cwd: options.cwd,
@@ -2478,7 +2492,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             mcpServers: sessionMcpServers(initializeResult),
           } satisfies EffectAcpSchema.LoadSessionRequest;
           sessionSetupResult = yield* runLoadSessionWithReplayIdle(loadPayload, initializeResult);
-        } else if (initializeResult.agentCapabilities?.sessionCapabilities?.resume != null) {
+        } else if (method === "resume") {
           const resumePayload = {
             sessionId,
             cwd: options.cwd,
@@ -2491,10 +2505,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             withStartupTimeout("session/resume", acp.agent.resumeSession(resumePayload)),
           );
         } else {
-          return yield* new EffectAcpErrors.AcpRequestError({
-            code: -32601,
-            errorMessage: "ACP agent does not advertise session/load or session/resume support",
-          });
+          return yield* unsupportedActivation();
         }
       } else {
         const createPayload = {
@@ -2682,6 +2693,39 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     }
   });
 
+  const loadSession = (sessionId: string, activationOptions?: AcpSessionActivationOptions) =>
+    start.pipe(
+      Effect.flatMap((started) => {
+        const requestPayload = {
+          sessionId,
+          cwd: options.cwd,
+          ...sessionSetupFields(started.initializeResult),
+          mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
+        } satisfies EffectAcpSchema.LoadSessionRequest;
+        return runLoadSessionWithReplayIdle(requestPayload, started.initializeResult);
+      }),
+      Effect.flatMap((response) => adoptSession(sessionId, response)),
+      Effect.tap((started) => followLateSessionLoad(started)),
+    );
+  const resumeSession = (sessionId: string, activationOptions?: AcpSessionActivationOptions) =>
+    start.pipe(
+      Effect.tap(() => cancelLateSessionLoad),
+      Effect.flatMap((started) => {
+        const requestPayload = {
+          sessionId,
+          cwd: options.cwd,
+          ...sessionSetupFields(started.initializeResult),
+          mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
+        } satisfies EffectAcpSchema.ResumeSessionRequest;
+        return runLoggedRequest(
+          "session/resume",
+          requestPayload,
+          acp.agent.resumeSession(requestPayload),
+        );
+      }),
+      Effect.flatMap((response) => adoptSession(sessionId, response)),
+    );
+
   return {
     handleRequestPermission: acp.handleRequestPermission,
     handleElicitation: acp.handleElicitation,
@@ -2716,37 +2760,20 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     getModeState: Ref.get(modeStateRef),
     getConfigOptions: SubscriptionRef.get(configOptionsRef),
     configOptionChanges: SubscriptionRef.changes(configOptionsRef),
-    loadSession: (sessionId, activationOptions) =>
-      start.pipe(
-        Effect.flatMap((started) => {
-          const requestPayload = {
-            sessionId,
-            cwd: options.cwd,
-            ...sessionSetupFields(started.initializeResult),
-            mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
-          } satisfies EffectAcpSchema.LoadSessionRequest;
-          return runLoadSessionWithReplayIdle(requestPayload, started.initializeResult);
+    loadSession,
+    resumeSession,
+    activateSession: (sessionId, activationOptions) =>
+      initialize.pipe(
+        Effect.flatMap((initialized) => {
+          switch (activationMethod(initialized)) {
+            case "load":
+              return loadSession(sessionId, activationOptions);
+            case "resume":
+              return resumeSession(sessionId, activationOptions);
+            default:
+              return Effect.fail(unsupportedActivation());
+          }
         }),
-        Effect.flatMap((response) => adoptSession(sessionId, response)),
-        Effect.tap((started) => followLateSessionLoad(started)),
-      ),
-    resumeSession: (sessionId, activationOptions) =>
-      start.pipe(
-        Effect.tap(() => cancelLateSessionLoad),
-        Effect.flatMap((started) => {
-          const requestPayload = {
-            sessionId,
-            cwd: options.cwd,
-            ...sessionSetupFields(started.initializeResult),
-            mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
-          } satisfies EffectAcpSchema.ResumeSessionRequest;
-          return runLoggedRequest(
-            "session/resume",
-            requestPayload,
-            acp.agent.resumeSession(requestPayload),
-          );
-        }),
-        Effect.flatMap((response) => adoptSession(sessionId, response)),
       ),
     forkSession: (sessionId, activationOptions, meta) =>
       start.pipe(

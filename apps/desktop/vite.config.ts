@@ -1,4 +1,6 @@
 import "vite-plus/test/config";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- The pack hook emits a standalone system-shell resource.
+import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 
 import { defaultInclude, defineConfig } from "vite-plus";
@@ -97,6 +99,20 @@ export default defineConfig({
       define: publicConfigDefine,
       outputOptions: { codeSplitting: false },
       entry: ["src/main.ts"],
+      plugins: [
+        {
+          name: "t3code:staged-update-helper",
+          generateBundle() {
+            this.emitFile({
+              type: "asset",
+              fileName: "staged-update-helper.sh",
+              source: NodeFS.readFileSync(
+                new URL("./src/updates/staged-update-helper.sh", import.meta.url),
+              ),
+            });
+          },
+        },
+      ],
       clean: true,
       deps: {
         alwaysBundle: (id) => !id.startsWith("node:") && !isMainProcessExternal(id),

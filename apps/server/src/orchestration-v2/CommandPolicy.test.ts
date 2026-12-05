@@ -4,9 +4,11 @@ import {
   MessageId,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ThreadProjection,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
+  ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
@@ -63,6 +65,68 @@ function dispatchProjection(
         : [{ runAttemptId: activeAttemptId, status: "running" }],
   } as unknown as OrchestrationV2ThreadProjection;
 }
+
+it("only treats a completed, idle source at the last native turn as a head fork", () => {
+  const projection = dispatchProjection(baseCapabilities);
+  const source = {
+    ...projection.runs[0]!,
+    status: "completed" as const,
+    ordinal: 1,
+    completedAt: null,
+  };
+  const target = {
+    ...projection.providerTurns[0]!,
+    id: ProviderTurnId.make("target"),
+    providerThreadId: source.providerThreadId!,
+    ordinal: 1,
+  };
+  const history = {
+    runs: [source],
+    attempts: [],
+    providerThreads: projection.providerThreads,
+    providerTurns: [target],
+  };
+  assert.isTrue(CommandPolicy.isNativeForkHead(history, source, target.id));
+  assert.isFalse(
+    CommandPolicy.isNativeForkHead(
+      {
+        ...history,
+        providerTurns: [
+          {
+            ...target,
+            nativeThreadRef: {
+              driver: ProviderDriverKind.make("antigravity"),
+              nativeId: "previous-session",
+              strength: "strong",
+            },
+          },
+        ],
+      },
+      source,
+      target.id,
+    ),
+  );
+  assert.isFalse(
+    CommandPolicy.isNativeForkHead(history, { ...source, status: "waiting" }, target.id),
+  );
+  assert.isFalse(
+    CommandPolicy.isNativeForkHead(
+      { ...history, runs: [source, { ...source, id: RunId.make("busy"), status: "running" }] },
+      source,
+      target.id,
+    ),
+  );
+  assert.isFalse(
+    CommandPolicy.isNativeForkHead(
+      {
+        ...history,
+        providerTurns: [target, { ...target, id: ProviderTurnId.make("later"), ordinal: 2 }],
+      },
+      source,
+      target.id,
+    ),
+  );
+});
 
 it("resolves automatic message delivery from authoritative provider capabilities", () => {
   assert.deepEqual(

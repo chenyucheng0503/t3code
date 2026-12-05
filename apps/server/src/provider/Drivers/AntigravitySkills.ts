@@ -1,3 +1,4 @@
+import { compareSemverVersions } from "@t3tools/shared/semver";
 import type { ServerProviderSkill } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -23,7 +24,7 @@ export function resolveAntigravityUserHome(
   return environment.HOME || home;
 }
 
-/** Link private GEMINI_HOME skills to ~/.gemini; ~/.agents/skills is ignored because .agents/skills is project-only. */
+/** Native Gemini skill roots mirrored into the private profile. */
 export function antigravityUserSkillDirectories(
   path: Path.Path,
   geminiHome: string,
@@ -130,7 +131,7 @@ const readIfPresent = <A, R>(
     }),
   );
 
-function parseSkillFrontmatter(contents: string, fileName: string) {
+function parseSkillFrontmatter(contents: string, folderName: string) {
   const start = contents.indexOf("---");
   if (start === -1) return undefined;
   const end = contents.indexOf("---", start + 3);
@@ -143,7 +144,7 @@ function parseSkillFrontmatter(contents: string, fileName: string) {
         customTags: ["null"],
       }) ?? {},
     );
-    const name = frontmatter.name || fileName.slice(0, -3);
+    const name = frontmatter.name || folderName;
     const description = frontmatter.description?.trim();
     // Native names are not trimmed. Do not rename one to fit the picker contract.
     if (!name || name !== name.trim()) return undefined;
@@ -159,6 +160,14 @@ function skillPathSortKey(entry: string) {
     /[!'()*?#]/g,
     (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
   );
+}
+
+function isSkillVersion(name: string) {
+  const match =
+    /^[vV]?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(
+      name,
+    );
+  return match !== null && !match[4]?.split(".").some((part) => /^0\d+$/.test(part));
 }
 
 const DASH = 0x2d;
@@ -252,9 +261,81 @@ function resolveSkillsConfigPath(path: Path.Path, rawPath: string, baseDir: stri
   return path.isAbsolute(rawPath) ? path.resolve(rawPath) : path.resolve(baseDir, rawPath);
 }
 
+type SkillEntry = typeof SkillConfigEntry.Type;
+
+const resolveSkillEntries = Effect.fn("resolveAntigravitySkillEntries")(function* (
+  configPath: string,
+  baseDir: string,
+  budget: ScanBudget,
+  filter: SkillEntryFilter,
+  visitedConfigs: ReadonlySet<string>,
+  depth = 0,
+): Effect.fn.Return<SkillEntry[], AntigravitySkillsProbeError, FileSystem.FileSystem | Path.Path> {
+  const path = yield* Path.Path;
+  const fileSystem = yield* FileSystem.FileSystem;
+  if (depth > MAX_INHERIT_DEPTH) return [];
+  const resolvedConfigPath = path.resolve(configPath);
+  if (visitedConfigs.has(resolvedConfigPath)) return [];
+  const configInfo = yield* readIfPresent(fileSystem.stat(resolvedConfigPath), resolvedConfigPath);
+  if (configInfo?.type !== "File") return [];
+  const byteLimit = Math.min(MAX_SKILL_BYTES, budget.remainingBytes);
+  if (configInfo.size > BigInt(byteLimit)) {
+    return yield* new AntigravitySkillsProbeError({
+      reason: "scan-budget-exhausted",
+      path: resolvedConfigPath,
+    });
+  }
+  const raw = yield* readIfPresent(
+    fileSystem.readFileString(resolvedConfigPath),
+    resolvedConfigPath,
+  );
+  if (raw === undefined) return [];
+  budget.remainingBytes -= Buffer.byteLength(raw, "utf8");
+  const parsed = decodeSkillsConfig(raw);
+  if (parsed._tag === "None") return [];
+
+  budget.remainingEntries -=
+    (parsed.value.entries?.length ?? 0) + (parsed.value.inherits?.length ?? 0);
+  if (budget.remainingEntries < 0) {
+    return yield* new AntigravitySkillsProbeError({
+      reason: "scan-budget-exhausted",
+      path: resolvedConfigPath,
+    });
+  }
+  const result: SkillEntry[] = [];
+  const nextVisited = new Set(visitedConfigs);
+  nextVisited.add(resolvedConfigPath);
+  for (const inherited of parsed.value.inherits ?? []) {
+    const inheritedPath = resolveSkillsConfigPath(path, inherited.path, baseDir);
+    result.push(
+      ...(yield* resolveSkillEntries(
+        inheritedPath,
+        path.dirname(inheritedPath),
+        budget,
+        narrowSkillFilter(filter, inherited),
+        nextVisited,
+        depth + 1,
+      )),
+    );
+  }
+  for (const entry of parsed.value.entries ?? []) {
+    const entryDirectory = resolveSkillsConfigPath(path, entry.path, baseDir);
+    const narrowed = narrowSkillFilter(filter, entry);
+    const include = narrowed.includeGroups[0]?.filter((name) => matchesSkillFilter(name, narrowed));
+    if (include?.length === 0) continue;
+    result.push({
+      path: entryDirectory,
+      ...(include ? { include_only: include } : {}),
+      ...(narrowed.excludeNames.length ? { exclude: narrowed.excludeNames } : {}),
+    });
+  }
+  return result;
+});
+
 /** Keep read errors typed so workspace snapshots cannot cache partial results. */
 export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(function* (input: {
   readonly cwd: string;
+  readonly globalRootsOnly?: boolean;
   readonly userHome: string;
   /** The instance's GEMINI_HOME, where agy loads plugins from. */
   readonly profileDirectory: string;
@@ -269,12 +350,14 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     path,
     path.join(input.userHome, ".gemini"),
   );
+  const globalAgents = path.resolve(input.userHome, ".agents", "skills");
   const roots = [
     { directory: configSkills, scope: "user" },
     { directory: path.resolve(input.cwd, ".gemini", "skills"), scope: "project" },
     { directory: cliSkills, scope: "user" },
     { directory: path.resolve(input.cwd, ".agents", "skills"), scope: "project", agentRoot: true },
     { directory: path.resolve(input.cwd, ".agent", "skills"), scope: "project", agentRoot: true },
+    { directory: globalAgents, scope: "user", agentRoot: true },
   ];
   const budget: ScanBudget = {
     remainingBytes: MAX_SCAN_BYTES,
@@ -286,12 +369,13 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     skillPath: string,
     scope: string,
     pluginName?: string,
+    folderName = path.basename(path.dirname(skillPath)),
   ) {
     const fileName = path.basename(skillPath);
     if (fileName.toLowerCase() !== "skill.md" || !fileName.endsWith(".md")) return;
     const contents = yield* readSkillFrontmatter(skillPath, budget);
     if (contents === undefined) return;
-    const skill = parseSkillFrontmatter(contents, fileName);
+    const skill = parseSkillFrontmatter(contents, folderName);
     if (!skill || skillsByName.has(skill.name)) return;
     skillsByName.set(skill.name, {
       ...skill,
@@ -308,6 +392,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     mode: "directory" | "agent-root" | "child" | "manifest",
     filter: SkillEntryFilter = EMPTY_SKILL_FILTER,
     pluginName?: string,
+    allowVersions = true,
   ): Effect.fn.Return<void, AntigravitySkillsProbeError, FileSystem.FileSystem> {
     const info = yield* readIfPresent(fileSystem.stat(directory), directory);
     if (info?.type === "File" && mode === "manifest") {
@@ -343,6 +428,22 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       }
       return;
     }
+    if (mode === "child" && allowVersions) {
+      const versions = sortedEntries
+        .filter(isSkillVersion)
+        .sort((a, b) => compareSemverVersions(b.replace(/^[vV]/, ""), a.replace(/^[vV]/, "")));
+      if (sortedEntries.includes("stable")) versions.unshift("stable");
+      for (const version of versions) {
+        const versionDir = path.join(directory, version);
+        if ((yield* readIfPresent(fileSystem.stat(versionDir), versionDir))?.type !== "Directory")
+          continue;
+        const skillPath = path.join(versionDir, "SKILL.md");
+        if ((yield* readIfPresent(fileSystem.stat(skillPath), skillPath))?.type !== "File")
+          continue;
+        yield* addSkillFile(skillPath, scope, pluginName, path.basename(directory));
+        break;
+      }
+    }
     if (mode !== "child") {
       const children = sortedEntries
         .filter((entry) => matchesSkillFilter(entry, filter))
@@ -357,66 +458,24 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
           "child",
           EMPTY_SKILL_FILTER,
           pluginName,
+          allowVersions,
         );
       }
     }
   });
 
-  const scanSkillsConfig = Effect.fn("scanAntigravitySkillsConfig")(function* (
-    configPath: string,
-    baseDir: string,
-    scope: string,
-    filter: SkillEntryFilter,
-    visitedConfigs: ReadonlySet<string>,
-    depth: number,
-  ): Effect.fn.Return<void, AntigravitySkillsProbeError, FileSystem.FileSystem> {
-    if (depth > MAX_INHERIT_DEPTH) return;
-    const resolvedConfigPath = path.resolve(configPath);
-    if (visitedConfigs.has(resolvedConfigPath)) return;
-    const configInfo = yield* readIfPresent(
-      fileSystem.stat(resolvedConfigPath),
-      resolvedConfigPath,
-    );
-    if (configInfo?.type !== "File") return;
-    const byteLimit = Math.min(MAX_SKILL_BYTES, budget.remainingBytes);
-    if (configInfo.size > BigInt(byteLimit)) {
-      return yield* new AntigravitySkillsProbeError({
-        reason: "scan-budget-exhausted",
-        path: resolvedConfigPath,
-      });
-    }
-    const raw = yield* readIfPresent(
-      fileSystem.readFileString(resolvedConfigPath),
-      resolvedConfigPath,
-    );
-    if (raw === undefined) return;
-    budget.remainingBytes -= Buffer.byteLength(raw, "utf8");
-    const parsed = decodeSkillsConfig(raw);
-    if (parsed._tag === "None") return;
-
-    const nextVisited = new Set(visitedConfigs);
-    nextVisited.add(resolvedConfigPath);
-    for (const inherited of parsed.value.inherits ?? []) {
-      const inheritedPath = resolveSkillsConfigPath(path, inherited.path, baseDir);
-      yield* scanSkillsConfig(
-        inheritedPath,
-        path.dirname(inheritedPath),
-        scope,
-        narrowSkillFilter(filter, inherited),
-        nextVisited,
-        depth + 1,
-      );
-    }
-    for (const entry of parsed.value.entries ?? []) {
-      const entryDirectory = resolveSkillsConfigPath(path, entry.path, baseDir);
-      yield* scanDirectory(entryDirectory, scope, "manifest", narrowSkillFilter(filter, entry));
-    }
-  });
-
   for (const root of roots) {
+    if (root.scope === "project" && (input.globalRootsOnly || root.directory === globalAgents))
+      continue;
     yield* scanDirectory(root.directory, root.scope, root.agentRoot ? "agent-root" : "directory");
   }
 
+  if (input.globalRootsOnly) return [...skillsByName.values()];
+  const profileConfig = path.join(input.profileDirectory, "config", "skills.json");
+  const userConfig =
+    (yield* readIfPresent(fileSystem.stat(profileConfig), profileConfig))?.type === "File"
+      ? profileConfig
+      : path.join(input.userHome, ".gemini", "config", "skills.json");
   for (const config of [
     {
       configPath: path.resolve(input.cwd, ".agents", "skills.json"),
@@ -428,28 +487,27 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       baseDir: input.cwd,
       scope: "project",
     },
-    // agy loads this one (GEMINI_HOME); ~/.gemini's is linked or copied in only at launch.
-    {
-      configPath: path.join(input.profileDirectory, "config", "skills.json"),
-      baseDir: path.join(input.profileDirectory, "config"),
-      scope: "user",
-    },
-    {
-      configPath: path.join(input.userHome, ".gemini", "config", "skills.json"),
-      baseDir: path.join(input.userHome, ".gemini", "config"),
-      scope: "user",
-    },
+    { configPath: userConfig, baseDir: path.dirname(userConfig), scope: "user" },
   ]) {
-    yield* scanSkillsConfig(
+    const entries = yield* resolveSkillEntries(
       config.configPath,
       config.baseDir,
-      config.scope,
+      budget,
       EMPTY_SKILL_FILTER,
       new Set(),
-      0,
     );
+    for (const entry of entries) {
+      if (entry.path === globalAgents) continue;
+      yield* scanDirectory(
+        entry.path,
+        config.scope,
+        "manifest",
+        narrowSkillFilter(EMPTY_SKILL_FILTER, entry),
+      );
+    }
   }
 
+  const standardPluginPaths: readonly string[] = [];
   /** The skill paths a plugin's manifest adds to its skills/ folder, or undefined when agy skips the plugin. */
   const readPluginSkillPaths = Effect.fn("readAntigravityPluginSkillPaths")(function* (
     pluginDirectory: string,
@@ -474,7 +532,8 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       const manifest = decodePluginManifest(raw.replace(/^\uFEFF/, ""));
       if (manifest._tag === "None") return undefined;
       const { $schema, skills } = manifest.value;
-      if (typeof $schema === "string" && $schema.startsWith(AGENT_PLUGINS_SCHEMA_PREFIX)) return [];
+      if (typeof $schema === "string" && $schema.startsWith(AGENT_PLUGINS_SCHEMA_PREFIX))
+        return standardPluginPaths;
       return (typeof skills === "string" ? [skills] : (skills ?? [])).map((entry) =>
         path.resolve(pluginDirectory, entry),
       );
@@ -516,9 +575,10 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       yield* scanDirectory(
         path.join(pluginDirectory, "skills"),
         "user",
-        "directory",
+        manifestSkillPaths === standardPluginPaths ? "agent-root" : "directory",
         EMPTY_SKILL_FILTER,
         plugin,
+        manifestSkillPaths !== standardPluginPaths,
       );
       for (const skillPath of manifestSkillPaths) {
         yield* scanDirectory(skillPath, "user", "manifest", EMPTY_SKILL_FILTER, plugin);
@@ -526,4 +586,46 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     }
   }
   return [...skillsByName.values()].sort((left, right) => left.name.localeCompare(right.name));
+});
+
+export const antigravityGlobalSkillEntries = Effect.fn("antigravityGlobalSkillEntries")(function* (
+  userHome: string,
+  profileDirectory: string,
+) {
+  const path = yield* Path.Path;
+  const fs = yield* FileSystem.FileSystem;
+  const config = path.join(userHome, ".gemini", "config", "skills.json");
+  const agents = path.join(userHome, ".agents", "skills");
+  const hasConfig = (yield* readIfPresent(fs.stat(config), config))?.type === "File";
+  const hasAgents = (yield* readIfPresent(fs.stat(agents), agents))?.type === "Directory";
+  if (!hasConfig && !hasAgents) return undefined;
+  const entries = yield* resolveSkillEntries(
+    config,
+    path.dirname(config),
+    { remainingBytes: MAX_SCAN_BYTES, remainingEntries: MAX_SCAN_ENTRIES },
+    EMPTY_SKILL_FILTER,
+    new Set(),
+  );
+  if (hasAgents) {
+    // Explicit config entries outrank the automatic Gemini roots. Admit only the packages
+    // that win native global discovery, including packages whose folder differs from their name.
+    const nativeDirs = antigravityUserSkillDirectories(path, path.join(userHome, ".gemini"));
+    if (!(yield* fs.exists(nativeDirs[0])) && !(yield* fs.exists(nativeDirs[1]))) {
+      entries.push({ path: agents });
+      return entries;
+    }
+    const skills = yield* discoverAntigravitySkills({
+      cwd: userHome,
+      userHome,
+      profileDirectory,
+      globalRootsOnly: true,
+    });
+    const packages = skills.flatMap((skill) =>
+      skill.path?.startsWith(agents + path.sep)
+        ? [path.relative(agents, skill.path).split(path.sep)[0]!]
+        : [],
+    );
+    if (packages.length) entries.push({ path: agents, include_only: packages });
+  }
+  return entries;
 });

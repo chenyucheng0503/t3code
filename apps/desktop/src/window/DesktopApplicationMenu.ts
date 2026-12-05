@@ -17,6 +17,7 @@ import { applyLanguage, m, onLocaleChange } from "../i18n/messages.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
+import { macAppIconMenuItem } from "./MacAppIcon.ts";
 
 export class DesktopApplicationMenuActionError extends Schema.TaggedError<DesktopApplicationMenuActionError>()(
   "DesktopApplicationMenuActionError",
@@ -241,6 +242,7 @@ export const make = Effect.gen(function* () {
             click: settingsClick,
           },
           { type: "separator" },
+          ...(environment.isPackaged ? [macAppIconMenuItem(environment.resourcesPath)] : []),
           { role: "services", label: m(msg({ context: "macOS app menu item" })`Services`) },
           { type: "separator" },
           { role: "hide", label: m(msg`Hide ${{ appName: environment.displayName }}`) },

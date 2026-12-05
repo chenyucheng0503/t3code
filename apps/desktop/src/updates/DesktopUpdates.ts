@@ -38,6 +38,12 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
+import {
+  localUpdateState,
+  monitorLocalUpdates,
+  supportsLocalUpdate,
+  type LocalUpdateHooks,
+} from "./LocalStagedUpdate.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import {
   normalizeDesktopUpdateReleaseNotes,
@@ -191,6 +197,11 @@ export const DesktopUpdateSetChannelError = Schema.Union([
 ]);
 export type DesktopUpdateSetChannelError = typeof DesktopUpdateSetChannelError.Type;
 
+export const LocalUpdatePlatform = Context.Reference<LocalUpdateHooks | undefined>(
+  "desktop/LocalUpdatePlatform",
+  { defaultValue: () => undefined },
+);
+
 export class DesktopUpdates extends Context.Service<
   DesktopUpdates,
   {
@@ -222,6 +233,7 @@ export class DesktopUpdates extends Context.Service<
     readonly install: Effect.Effect<DesktopUpdateActionResult>;
     readonly installPrepared: (
       expectedVersion: string,
+      origin?: "local-ui",
     ) => Effect.Effect<DesktopPreparedUpdateInstallResult>;
   }
 >()("@t3tools/desktop/updates/DesktopUpdates") {}
@@ -435,14 +447,24 @@ export const make = Effect.gen(function* () {
   // Serialize writes and publishes against subscription so snapshots cannot overlap the first change.
   const stateMutex = yield* Semaphore.make(1);
 
-  const emitState = Ref.get(updateStateRef).pipe(
+  let localHooks: LocalUpdateHooks | undefined;
+  let local: ReturnType<typeof monitorLocalUpdates> | undefined;
+  const visibleState = Ref.get(updateStateRef).pipe(
+    Effect.map((state) =>
+      local?.session.candidate ? localUpdateState(state, local.session.candidate) : state,
+    ),
+  );
+  const emitState = visibleState.pipe(
     Effect.flatMap((state) => electronWindow.sendAll(IpcChannels.UPDATE_STATE_CHANNEL, state)),
   );
 
   const setState = (state: DesktopUpdateState): Effect.Effect<void> =>
     stateMutex
       .withPermits(1)(
-        Ref.set(updateStateRef, state).pipe(Effect.andThen(PubSub.publish(stateChanges, state))),
+        Ref.set(updateStateRef, state).pipe(
+          Effect.andThen(visibleState),
+          Effect.flatMap((visible) => PubSub.publish(stateChanges, visible)),
+        ),
       )
       .pipe(Effect.andThen(emitState));
 
@@ -608,7 +630,7 @@ export const make = Effect.gen(function* () {
   ) {
     yield* Effect.annotateCurrentSpan({ reason });
     if (yield* Ref.get(desktopState.quitting)) return false;
-    if (!(yield* Ref.get(updaterConfiguredRef))) return false;
+    if (local?.session.candidate || !(yield* Ref.get(updaterConfiguredRef))) return false;
 
     const state = yield* Ref.get(updateStateRef);
     // A configured updater is disabled only by a channel the managed policy blocks.
@@ -1016,14 +1038,23 @@ export const make = Effect.gen(function* () {
 
   const installWithExpectedVersion = Effect.fn("desktop.updates.install")(function* (
     expectedVersion?: string,
+    localRestartRequested = true,
   ) {
     if (yield* Ref.get(desktopState.quitting)) {
       return {
         accepted: false,
         completed: false,
         failed: false,
-        state: yield* Ref.get(updateStateRef),
+        state: yield* visibleState,
       };
+    }
+    if (local?.session.candidate && localHooks) {
+      const monitor = local;
+      const hooks = localHooks;
+      const accepted =
+        localRestartRequested &&
+        (yield* Effect.promise(() => monitor.session.requestRestart(hooks.quit, expectedVersion)));
+      return { accepted, completed: accepted, failed: false, state: yield* visibleState };
     }
     let installVersion = expectedVersion;
     const retained = yield* Ref.get(updateStateRef);
@@ -1305,7 +1336,7 @@ export const make = Effect.gen(function* () {
   });
 
   return DesktopUpdates.of({
-    getState: Ref.get(updateStateRef),
+    getState: visibleState,
     isActionActive: activeUpdateAction.pipe(Effect.map(Option.isSome)),
     isInstallActive: activeUpdateAction.pipe(
       Effect.map((action) => Option.isSome(action) && action.value === "install"),
@@ -1313,13 +1344,15 @@ export const make = Effect.gen(function* () {
     subscribe: stateMutex.withPermits(1)(
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(stateChanges);
-        const latest = yield* Ref.get(updateStateRef);
+        const latest = yield* visibleState;
         return { latest, changes: Stream.fromSubscription(subscription) };
       }),
     ),
     emitState,
     disabledReason: Ref.get(updateStateRef).pipe(
-      Effect.flatMap((state) => resolveStateDisabledReason(state.channel)),
+      Effect.flatMap((state) =>
+        local?.session.candidate ? Effect.succeedNone : resolveStateDisabledReason(state.channel),
+      ),
     ),
     configure: Effect.gen(function* () {
       const context = yield* Effect.context<never>();
@@ -1364,6 +1397,29 @@ export const make = Effect.gen(function* () {
           Option.orElse(disabledReason, () => channelBlockedReason(settings.updateChannel)),
         ),
       );
+      localHooks = yield* LocalUpdatePlatform;
+      if (
+        localHooks &&
+        policy.mode === "auto" &&
+        !policy.feedUrl &&
+        supportsLocalUpdate(environment)
+      ) {
+        const changed = () =>
+          runEffect(
+            stateMutex.withPermits(1)(
+              Effect.gen(function* () {
+                const state = yield* visibleState;
+                yield* Ref.set(desktopState.canInstallUpdates, state.enabled);
+                yield* PubSub.publish(stateChanges, state);
+                yield* emitState;
+              }),
+            ),
+          );
+        local = monitorLocalUpdates(environment, localHooks, changed);
+        const monitor = local;
+        yield* Effect.addFinalizer(() => Effect.sync(() => monitor.close()));
+        yield* Effect.promise(monitor.refresh);
+      }
       if (Option.isSome(disabledReason)) {
         return;
       }
@@ -1447,7 +1503,7 @@ export const make = Effect.gen(function* () {
           nextChannel === desktopUpdateChannelOf(environment.appVersion) &&
           (retained === null || (yield* offerable(retained, state)))
         ) {
-          return state;
+          return yield* visibleState;
         }
 
         yield* desktopSettings.setUpdateChannel(nextChannel).pipe(
@@ -1461,7 +1517,7 @@ export const make = Effect.gen(function* () {
         yield* setState(yield* baseUpdateState(nextChannel, disabledReason));
 
         if (Option.isSome(disabledReason) || !(yield* Ref.get(updaterConfiguredRef))) {
-          return yield* Ref.get(updateStateRef);
+          return yield* visibleState;
         }
 
         yield* applyAutoUpdaterChannel(nextChannel);
@@ -1471,7 +1527,7 @@ export const make = Effect.gen(function* () {
           "held",
           nextChannel !== desktopUpdateChannelOf(environment.appVersion),
         );
-        return yield* Ref.get(updateStateRef);
+        return yield* visibleState;
       }).pipe(Effect.ensuring(finishUpdateAction("channel")));
     }),
     check: Effect.fn("desktop.updates.check")(function* (
@@ -1479,32 +1535,36 @@ export const make = Effect.gen(function* () {
       options?: { readonly allowDowngrade?: boolean },
     ) {
       yield* Effect.annotateCurrentSpan({ reason });
-      if (!(yield* Ref.get(updaterConfiguredRef))) {
+      if (local?.session.candidate || !(yield* Ref.get(updaterConfiguredRef))) {
         return {
           checked: false,
-          state: yield* Ref.get(updateStateRef),
+          state: yield* visibleState,
         };
       }
       const checked = yield* checkForUpdates(reason, "acquire", options?.allowDowngrade === true);
       return {
         checked,
-        state: yield* Ref.get(updateStateRef),
+        state: yield* visibleState,
       };
     }),
     download: Effect.gen(function* () {
+      if (local?.session.candidate)
+        return { accepted: false, completed: true, state: yield* visibleState };
       const result = yield* downloadAvailableUpdate(true);
       return {
         accepted: result.accepted,
         completed: result.completed,
-        state: yield* Ref.get(updateStateRef),
+        state: yield* visibleState,
       };
     }).pipe(Effect.withSpan("desktop.updates.download")),
     install: installWithExpectedVersion().pipe(
       Effect.map(({ accepted, completed, state }) => ({ accepted, completed, state })),
     ),
-    installPrepared: Effect.fn("DesktopUpdates.installPrepared")(function (expectedVersion) {
-      return installWithExpectedVersion(expectedVersion);
-    }),
+    installPrepared: Effect.fn("DesktopUpdates.installPrepared")(
+      function (expectedVersion, origin) {
+        return installWithExpectedVersion(expectedVersion, origin === "local-ui");
+      },
+    ),
   });
 });
 

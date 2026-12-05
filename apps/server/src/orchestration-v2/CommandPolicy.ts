@@ -1,5 +1,7 @@
 import {
   type ChatAttachment,
+  isDeliveredProviderTurn,
+  type ProviderTurnId,
   CommandId,
   type OrchestrationV2Command,
   OrchestrationV2ProviderCapabilities,
@@ -11,7 +13,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
-import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
+import { latestExecutedRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -151,6 +153,74 @@ export function isActiveRun(run: OrchestrationV2Run): boolean {
     run.status === "starting" ||
     run.status === "running" ||
     run.status === "waiting"
+  );
+}
+
+export function nativeForkSourceTurns(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "providerTurns" | "attempts">,
+) {
+  const rolledBackRuns = new Set(
+    projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
+  );
+  const rolledBackAttempts = new Set(
+    projection.attempts
+      .filter((attempt) => rolledBackRuns.has(attempt.runId))
+      .map((attempt) => attempt.id),
+  );
+  return projection.providerTurns.filter(
+    (turn) =>
+      isDeliveredProviderTurn(turn) &&
+      (turn.runAttemptId === null || !rolledBackAttempts.has(turn.runAttemptId)),
+  );
+}
+
+export function isNativeForkHead(
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "runs" | "providerTurns" | "attempts" | "providerThreads"
+  >,
+  source: OrchestrationV2Run,
+  turnId: ProviderTurnId | undefined,
+): boolean {
+  if (
+    source.status !== "completed" ||
+    source.providerThreadId === null ||
+    projection.runs.some(isActiveRun)
+  )
+    return false;
+  if (
+    projection.runs.some(
+      (run) =>
+        run.providerThreadId === source.providerThreadId &&
+        run.status !== "rolled_back" &&
+        run.startedAt !== null &&
+        runRanAfter(run, source),
+    )
+  )
+    return false;
+
+  const target = projection.providerTurns.find((turn) => turn.id === turnId);
+  if (
+    turnId !== undefined &&
+    (!target ||
+      target.providerThreadId !== source.providerThreadId ||
+      !isDeliveredProviderTurn(target))
+  )
+    return false;
+
+  const sourceNativeId =
+    target?.nativeThreadRef?.nativeId ??
+    projection.attempts.find((attempt) => attempt.id === source.activeAttemptId)?.nativeThreadId;
+  if (
+    sourceNativeId != null &&
+    projection.providerThreads.find((thread) => thread.id === source.providerThreadId)
+      ?.nativeThreadRef?.nativeId !== sourceNativeId
+  )
+    return false;
+  return nativeForkSourceTurns(projection).every(
+    (turn) =>
+      turn.providerThreadId !== source.providerThreadId ||
+      (target !== undefined && turn.ordinal <= target.ordinal),
   );
 }
 

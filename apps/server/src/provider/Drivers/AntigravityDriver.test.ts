@@ -98,6 +98,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   options: {
     readonly config?: Partial<AntigravitySettings>;
     readonly enabled?: boolean;
+    readonly usageAccess?: boolean;
     /** Extra instance variables, such as ones a parent T3 turn already exported. */
     readonly environment?: ReadonlyArray<{ readonly name: string; readonly value: string }>;
     /** Provider status saved by an earlier server run. */
@@ -144,6 +145,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       executablePath,
       [
         "#!/bin/sh",
+        `if [ "$*" = "usage --json" ]; then echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[{"id":"gemini-weekly","remaining_fraction":0.75}]}]}}}'; exit 0; fi`,
         ...(options.loginRequired
           ? [`printf '%s\\n' ${shellQuote(ANTIGRAVITY_AUTH_STDOUT_PREFIX + authorizationUrl)}`]
           : []),
@@ -273,7 +275,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
           blockedCredentialKeys.has(key.toUpperCase()),
         ),
         geminiApiKey: env("GEMINI_API_KEY"),
-        agent: agentExecutables.has(command.command),
+        agent: agentExecutables.has(command.command) && command.args[0] === "acp",
         handle,
       });
       return handle;
@@ -285,7 +287,11 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       provider: options.statusCache(instanceId),
     });
   }
+  const copiedFiles: string[] = [];
   const instance = yield* AntigravityDriver.create({
+    ...(options.usageAccess === undefined
+      ? {}
+      : { usageAccess: Effect.succeed(options.usageAccess) }),
     instanceId,
     displayName: "Google test account",
     enabled: options.enabled ?? true,
@@ -304,6 +310,13 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     ].map((variable) => ({ ...variable, sensitive: false })),
   }).pipe(
     Effect.provide(layerInstallation),
+    Effect.provideService(FileSystem.FileSystem, {
+      ...fs,
+      copyFile: (source, dest) => {
+        copiedFiles.push(source);
+        return fs.copyFile(source, dest);
+      },
+    }),
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, observedSpawner),
   );
   const refresh = instance.refreshModels;
@@ -322,9 +335,17 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       if (launch.cwd) expect(yield* fs.exists(launch.cwd)).toBe(false);
     }
   });
+  const awaitFirstUsage = Effect.gen(function* () {
+    const pull = yield* Stream.toPull(
+      instance.snapshot.streamChanges.pipe(Stream.filter((snapshot) => !!snapshot.usageLimits)),
+    );
+    if (!(yield* instance.snapshot.getSnapshot).usageLimits) yield* pull;
+  });
   return {
     instance,
     refresh,
+    awaitFirstUsage,
+    copiedFiles,
     makeExecutable,
     fs,
     path,
@@ -408,6 +429,27 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     }),
   );
 
+  for (const [config, expected] of [
+    [{}, "43210"],
+    [{ contextWindow: "100000" }, "90000"],
+    [{ autoCompactWindow: "70000", contextWindow: "100000" }, "70000"],
+  ] as const) {
+    it.effect.skipIf(windowsHost)(`passes a compaction threshold of ${expected} to agy acp`, () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          config,
+          environment: [{ name: "AGY_CLI_AUTO_COMPACT_OVERRIDE", value: "43210" }],
+        });
+        yield* h.refresh();
+        expect(
+          h.launches
+            .filter((launch) => launch.agent)
+            .map((launch) => launch.environment.AGY_CLI_AUTO_COMPACT_OVERRIDE),
+        ).toEqual([expected]);
+      }),
+    );
+  }
+
   it.effect.skipIf(windowsHost)(
     "reports an incompatible managed runtime during a health check",
     () =>
@@ -427,12 +469,35 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }),
   );
 
+  for (const usageAccess of [false, undefined]) {
+    it.effect.skipIf(windowsHost)(
+      `skips quota credential copies and CLI usage with access ${usageAccess}`,
+      () =>
+        Effect.gen(function* () {
+          const h = yield* makeHarness(usageAccess === undefined ? {} : { usageAccess });
+          const directory = h.path.join(h.profileDirectory, "antigravity-acp");
+          yield* h.fs.makeDirectory(directory, { recursive: true });
+          const token = h.path.join(directory, "antigravity-oauth-token");
+          yield* h.fs.writeFileString(token, "fixture");
+          yield* h.refresh();
+          yield* h.awaitFirstUsage;
+          expect((yield* h.instance.snapshot.getSnapshot).usageLimits).toMatchObject({
+            needsUsageAccess: true,
+            windows: [],
+          });
+          expect(h.launches.filter((launch) => launch.args[0] === "usage")).toEqual([]);
+          expect(h.copiedFiles).not.toContain(token);
+        }),
+    );
+  }
+
   it.effect.skipIf(windowsHost)(
     "refreshes the selected executable and limits form capabilities to chat",
     () =>
       Effect.gen(function* () {
-        const h = yield* makeHarness();
+        const h = yield* makeHarness({ usageAccess: true });
         yield* h.refresh();
+        yield* h.awaitFirstUsage;
         const snapshot = yield* h.instance.snapshot.getSnapshot;
         expect(snapshot.status).toBe("ready");
         expect(snapshot.auth.status).toBe("authenticated");
@@ -450,8 +515,17 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(h.acquisitions).toEqual([
           { binaryPath: "", path: h.instancePath },
           { binaryPath: "", path: h.instancePath },
+          { binaryPath: "", path: h.instancePath },
         ]);
-        const agentLaunches = h.launches.filter((launch) => launch.agent);
+        const quotaLaunches = h.launches.filter((launch) => launch.args[0] === "usage");
+        expect(quotaLaunches.map((launch) => launch.args)).toEqual([["usage", "--json"]]);
+        expect((yield* h.instance.snapshot.getSnapshot).usageLimits?.windows[0]).toMatchObject({
+          usedPercent: 25,
+          modelIds: ["gemini-test-low", "gemini-test-high"],
+        });
+        const agentLaunches = h.launches.filter(
+          (launch) => launch.agent && launch.args[0] === "acp",
+        );
         expect(agentLaunches.map((launch) => launch.command)).toEqual([
           h.first.executablePath,
           h.second.executablePath,
@@ -469,7 +543,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           expect(launch.extendEnv).toBe(false);
         }
         for (const launch of h.launches) expect(launch.credentialKeys).toEqual([]);
-        expect(h.releases).toEqual([h.first.version, h.second.version]);
+        expect(h.releases).toEqual([h.first.version, h.first.version, h.second.version]);
         const requests = yield* h.readRequests;
         expect(requests.map((request) => request.method)).toEqual([
           "initialize",
@@ -628,7 +702,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         // Gemini Enterprise can strip the native MCP servers, and the documented `acp-mcp-call`
         // fallback reads these from the shell.
         const agentLaunches = h.launches.filter(
-          (launch) => launch.command === h.first.executablePath,
+          (launch) => launch.agent && launch.command === h.first.executablePath,
         );
         expect(agentLaunches).toHaveLength(2);
         expect(agentLaunches[1]?.environment).toMatchObject({
@@ -701,8 +775,9 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     "closes refresh processes and clears account metadata when Google sign-in is required",
     () =>
       Effect.gen(function* () {
-        const h = yield* makeHarness();
+        const h = yield* makeHarness({ usageAccess: true });
         yield* h.refresh();
+        yield* h.awaitFirstUsage;
         h.controls.selected = h.signedOut;
         const error = yield* h.refresh().pipe(Effect.flip);
         expect(error.detail).toContain("Sign in to Antigravity");
@@ -711,8 +786,8 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(snapshot.models).toEqual([]);
         expect(snapshot.slashCommands).toEqual([]);
         expect(snapshot.supportsTextGeneration).toBe(false);
-        expect(h.acquisitions).toHaveLength(2);
-        expect(h.releases).toEqual([h.first.version, h.signedOut.version]);
+        expect(h.acquisitions).toHaveLength(3);
+        expect(h.releases).toEqual([h.first.version, h.first.version, h.signedOut.version]);
         yield* h.assertClosed;
       }),
   );
@@ -859,8 +934,9 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
 
   it.effect.skipIf(windowsHost)("keeps the previous catalog when executable resolution fails", () =>
     Effect.gen(function* () {
-      const h = yield* makeHarness();
+      const h = yield* makeHarness({ usageAccess: true });
       yield* h.refresh();
+      yield* h.awaitFirstUsage;
       const before = yield* h.instance.snapshot.getSnapshot;
       h.controls.failResolution = true;
       const error = yield* h.refresh().pipe(Effect.flip);
@@ -868,8 +944,8 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       const after = yield* h.instance.snapshot.getSnapshot;
       expect(after.models).toEqual(before.models);
       expect(after.auth).toEqual(before.auth);
-      expect(h.acquisitions).toHaveLength(2);
-      expect(h.releases).toEqual([h.first.version]);
+      expect(h.acquisitions).toHaveLength(3);
+      expect(h.releases).toEqual([h.first.version, h.first.version]);
       yield* h.assertClosed;
     }),
   );

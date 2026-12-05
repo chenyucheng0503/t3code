@@ -14,11 +14,40 @@ const replace = { TargetContent: "const target = 10;", ReplacementContent: "cons
 const header = `--- ${path}\n+++ ${path}\n`;
 
 describe("antigravityEditPatch", () => {
+  it("places atomic edits together in file order with cumulative line shifts", () => {
+    const edits = [
+      { Target: "last\n", Replacement: "" },
+      { target: "first", replacement: "first\ninserted" },
+    ];
+    for (const rawInput of [{ Edits: edits, edits: [] }, { edits }]) {
+      let reads = 0;
+      expect(
+        antigravityEditPatch({
+          path,
+          rawInput,
+          locations: [{ path, line: 100 }],
+          readPreEditFile: () => {
+            reads++;
+            return "before\nfirst\nmiddle\nlast\nafter";
+          },
+        }),
+      ).toBe(header + "@@ -2,1 +2,2 @@\n first\n+inserted\n@@ -4,1 +4,0 @@\n-last\n");
+      expect(reads).toBe(1);
+    }
+    for (const Edits of [[], null, {}, [...edits, { Target: "missing" }]]) {
+      expect(
+        antigravityEditPatch({ path, rawInput: { Edits, Target: "first", Replacement: "new" } }),
+      ).toBeUndefined();
+    }
+  });
+
   it("finds the target inside the announced search range, in either argument casing", () => {
     const expected = `${header}@@ -10,1 +10,1 @@\n-const target = 10;\n+const target = 100;\n`;
     const readPreEditFile = () => file;
     for (const rawInput of [
       { ...replace, StartLine: 5, EndLine: 20 },
+      { Target: replace.TargetContent, target: "ignored", Replacement: replace.ReplacementContent },
+      { target: replace.TargetContent, replacement: replace.ReplacementContent },
       {
         target_content: replace.TargetContent,
         replacement_content: replace.ReplacementContent,

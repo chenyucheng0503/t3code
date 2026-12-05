@@ -58,7 +58,12 @@ import type * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
-import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
+import {
+  canForkBusySourceNatively,
+  isActiveRun,
+  isNativeForkHead,
+  nativeForkSourceTurns,
+} from "./CommandPolicy.ts";
 import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
@@ -1800,9 +1805,16 @@ export const layer: Layer.Layer<
         Effect.succeed(false);
       const loadedProviderThread = yield* Effect.gen(function* () {
         if (nativeForkTransfer !== undefined) {
+          const sourceRunId = nativeForkTransfer.sourcePoint.runId;
+          const sourceMessageId = (yield* projectionStore.getThreadRecords(
+            nativeForkTransfer.sourceThreadId,
+            ["runs"],
+            { runIds: sourceRunId === undefined ? [] : [sourceRunId] },
+          )).runs[0]?.userMessageId;
           let sourceProjection = yield* projectionStore.getThreadRecords(
             nativeForkTransfer.sourceThreadId,
-            ["runs", "providerThreads", "attempts", "providerTurns"],
+            ["runs", "providerThreads", "attempts", "providerTurns", "messages"],
+            { messageIds: sourceMessageId === undefined ? [] : [sourceMessageId] },
           );
           const sourceRun = sourceProjection.runs.find(
             (candidate) => candidate.id === nativeForkTransfer.sourcePoint.runId,
@@ -1824,42 +1836,26 @@ export const layer: Layer.Layer<
               cause: `Native fork transfer ${nativeForkTransfer.id} has no source provider execution.`,
             });
           }
-          // The source may have started a turn after dispatch planned this fork.
-          const sourceBusy = sourceProjection.runs.some(
-            (candidate) => candidate.ordinal > sourceRun.ordinal && isActiveRun(candidate),
-          );
+          const capabilities = session.providerSession.capabilities;
           let nativeForkFailure: string | undefined;
           if (
+            capabilities.threads.canForkThread &&
             (sourceRun.status === "completed" || sourceRun.status === "waiting") &&
-            (!sourceBusy ||
-              canForkBusySourceNatively(
-                session.providerSession.capabilities,
-                sourceProviderTurn?.nativeTurnRef != null,
-              ))
+            (isNativeForkHead(sourceProjection, sourceRun, sourceProviderTurn?.id) ||
+              (capabilities.threads.canForkFromTurn &&
+                (!sourceProjection.runs.some(isActiveRun) ||
+                  canForkBusySourceNatively(
+                    capabilities,
+                    sourceProviderTurn?.nativeTurnRef != null,
+                  ))))
           ) {
-            // Rolled-back turns are no longer in the source conversation, so they cannot bound a fork.
-            const rolledBackAttemptIds = new Set(
-              sourceProjection.attempts
-                .filter((attempt) =>
-                  sourceProjection.runs.some(
-                    (candidate) =>
-                      candidate.id === attempt.runId && candidate.status === "rolled_back",
-                  ),
-                )
-                .map((attempt) => attempt.id),
+            const sourceMessage = sourceProjection.messages.find(
+              (message) => message.id === sourceRun.userMessageId,
             );
-            const sourceMessage = (yield* projectionStore.getThreadRecords(
-              nativeForkTransfer.sourceThreadId,
-              ["messages"],
-              { messageIds: [sourceRun.userMessageId] },
-            )).messages.find((message) => message.id === sourceRun.userMessageId);
             const forked = yield* Effect.result(
               session.forkThread({
                 sourceProviderThread,
-                sourceProviderTurns: sourceProjection.providerTurns.filter(
-                  (turn) =>
-                    turn.runAttemptId === null || !rolledBackAttemptIds.has(turn.runAttemptId),
-                ),
+                sourceProviderTurns: nativeForkSourceTurns(sourceProjection),
                 targetThreadId: projection.thread.id,
                 modelSelection: run.modelSelection,
                 runtimePolicy: resolvedRuntimePolicy,
@@ -1869,29 +1865,66 @@ export const layer: Layer.Layer<
                 ...(sourceMessage === undefined ? {} : { message: sourceMessage }),
               }),
             );
-            if (forked._tag === "Success") return forked.success;
-            if (input.willRetry === true) return yield* forked.failure;
-            if (!(yield* isCurrentAttemptInStatus("starting"))) return undefined;
-            // Retries are spent (e.g. the source's native session is gone): start fresh with portable history.
-            yield* Effect.logWarning("Starting a native fork in a fresh native session", {
-              driver: session.driver,
-              providerThreadId: providerThread.id,
-              sourceProviderThreadId: sourceProviderThread.id,
-              runId,
-              errorTag: forked.failure._tag,
-            });
-            nativeForkFailure = makeProviderFailure({
-              cause: forked.failure,
-              message: startFailureMessage(forked.failure),
-              class: "provider_error",
-            }).message;
-            sourceProjection = {
-              ...sourceProjection,
-              ...(yield* projectionStore.getThreadRecords(nativeForkTransfer.sourceThreadId, [
-                "runs",
-                "attempts",
-              ])),
-            };
+            if (forked._tag === "Success") {
+              if (capabilities.threads.canForkFromTurn) return forked.success;
+              const previousRuns = sourceProjection.runs;
+              sourceProjection = {
+                ...sourceProjection,
+                ...(yield* projectionStore.getThreadRecords(nativeForkTransfer.sourceThreadId, [
+                  "runs",
+                  "attempts",
+                  "providerThreads",
+                  "providerTurns",
+                ])),
+              };
+              const currentRun = sourceProjection.runs.find(
+                (candidate) => candidate.id === sourceRun.id,
+              );
+              // A turn started and rolled back during the RPC may still be in the forked copy.
+              const rolledBackDuringFork = sourceProjection.runs.some(
+                (candidate) =>
+                  candidate.providerThreadId === sourceProviderThread.id &&
+                  candidate.status === "rolled_back" &&
+                  candidate.startedAt !== null &&
+                  !previousRuns.some(
+                    (previous) => previous.id === candidate.id && previous.status === "rolled_back",
+                  ),
+              );
+              if (
+                !rolledBackDuringFork &&
+                currentRun &&
+                isNativeForkHead(sourceProjection, currentRun, sourceProviderTurn?.id)
+              )
+                return forked.success;
+              nativeForkFailure = "The source conversation changed during the native fork.";
+              yield* Effect.logWarning(nativeForkFailure, {
+                sourceProviderThreadId: sourceProviderThread.id,
+                runId,
+              });
+            } else {
+              if (input.willRetry === true) return yield* forked.failure;
+              if (!(yield* isCurrentAttemptInStatus("starting"))) return undefined;
+              // Retries are spent (e.g. the source's native session is gone): start fresh with portable history.
+              yield* Effect.logWarning("Starting a native fork in a fresh native session", {
+                driver: session.driver,
+                providerThreadId: providerThread.id,
+                sourceProviderThreadId: sourceProviderThread.id,
+                runId,
+                errorTag: forked.failure._tag,
+              });
+              nativeForkFailure = makeProviderFailure({
+                cause: forked.failure,
+                message: startFailureMessage(forked.failure),
+                class: "provider_error",
+              }).message;
+              sourceProjection = {
+                ...sourceProjection,
+                ...(yield* projectionStore.getThreadRecords(nativeForkTransfer.sourceThreadId, [
+                  "runs",
+                  "attempts",
+                ])),
+              };
+            }
           }
           const nativeForkFailed = nativeForkFailure !== undefined;
           const sourceItems = yield* ContextHandoffService.readForkHistoryItems(
@@ -2648,6 +2681,8 @@ export const layer: Layer.Layer<
         ) {
           if (
             resumeFellBack ||
+            (error._tag === "ProviderAdapterTurnStartError" &&
+              error.threadDisposition === "broken") ||
             !nativeSessionLoadFailed(error) ||
             outcomeUnknown(error) ||
             !(yield* isCurrentAttemptInStatus("running")) ||

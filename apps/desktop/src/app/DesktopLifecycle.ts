@@ -8,7 +8,8 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
-import type * as Electron from "electron";
+import * as Electron from "electron";
+import type { LocalUpdateHooks } from "../updates/LocalStagedUpdate.ts";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
@@ -140,6 +141,29 @@ const exitIfShutdownStalled = Effect.fn("desktop.lifecycle.exitIfShutdownStalled
   yield* electronApp.exit(0);
 });
 
+const backendDrainEvents = new WeakSet<Electron.Event>();
+
+export const localUpdateHooks: LocalUpdateHooks = {
+  quit: () => Electron.app.quit(),
+  onFocus(refresh) {
+    Electron.app.on("browser-window-focus", refresh);
+    return () => {
+      Electron.app.off("browser-window-focus", refresh);
+    };
+  },
+  onQuit(finish, cancel) {
+    const checkCancelled = (event: Electron.Event) => {
+      setImmediate(() => {
+        if (event.defaultPrevented && !backendDrainEvents.has(event)) cancel();
+      });
+    };
+    Electron.app.on("before-quit", checkCancelled);
+    Electron.app.on("will-quit", checkCancelled);
+    // quit is the first irrevocable event, after every will-quit listener can veto.
+    Electron.app.once("quit", finish);
+  },
+};
+
 function handleBeforeQuit(
   event: Electron.Event,
   runEffect: <A, E>(
@@ -158,6 +182,8 @@ function handleBeforeQuit(
     return;
   }
 
+  if (event.defaultPrevented) return;
+  backendDrainEvents.add(event);
   event.preventDefault();
   if (quit.phase === "waiting") {
     void runEffect(exitIfShutdownStalled(quit, "before-quit"));

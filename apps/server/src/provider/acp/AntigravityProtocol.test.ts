@@ -436,6 +436,111 @@ describe("Antigravity tool results", () => {
     expect(commandCompleted.update.rawOutput.formatted_output).toBe("after\n");
   });
 
+  it("folds only the complete matching preview and keeps it placed across repeated frames", () => {
+    const path = "/work/one";
+    const Edits = [
+      { Target: "first", Replacement: "first\nextra" },
+      { Target: "last", Replacement: "updated" },
+    ];
+    const [first, last] = Edits.map((e) => ({
+      type: "diff",
+      path,
+      oldText: e.Target,
+      newText: e.Replacement,
+    }));
+    const terminal = { type: "terminal", terminalId: "terminal" };
+    const other = { type: "diff", path: "/work/other", oldText: "left", newText: "right" };
+    const structured = { type: "diff", changes: [{ operation: "modify", path }] };
+    const unknown = { type: "_t3_unknown", originalType: "other", raw: null };
+    const note = { type: "content", content: { type: "text", text: "permission preview" } };
+    const content = [last, terminal, note, structured, other, first, unknown];
+    const data = { content, rawInput: { Path: path, Edits } };
+    const state = { toolCallId: "edit", kind: "edit", status: "pending" as const, data };
+    const pending = normalizeAntigravityToolCall(state, () => "start\nfirst\ngap\nlast");
+    expect(pending.data.content).toEqual([
+      { ...last, patch: { text: expect.any(String) } },
+      terminal,
+      note,
+      structured,
+      other,
+      unknown,
+    ]);
+    const patch = acpToolCallDiffPatch(pending.data.content);
+    expect(patch?.match(/^--- \/work\/one$/gm)).toHaveLength(1);
+    expect(patch).toContain("@@ -4,1 +5,1 @@");
+    expect(acpChangedPathsOfToolCall(pending.data)).toEqual(acpChangedPathsOfToolCall(data));
+    const known = normalizeAntigravityToolCall(
+      { ...state, data: { ...data, content: content.filter((e) => e !== unknown) } },
+      () => "first\nlast",
+    );
+    expect(acpChangedPathsOfToolCall(known.data)).toEqual([path, other.path]);
+    const complete = (changes: typeof data) =>
+      normalizeAntigravityToolCall(
+        mergeToolCallState(pending, { ...state, status: "completed", data: changes }),
+        () => {
+          throw new Error("read after completion");
+        },
+      );
+    expect(acpToolCallDiffPatch(complete(data).data.content)).toBe(patch);
+    for (const changes of [
+      { ...data, content: [first, first] },
+      { ...data, content: [last] },
+      { ...data, rawInput: { Path: "/work/wrong", Edits } },
+    ])
+      expect(acpToolCallDiffPatch(complete(changes).data.content)).toBeUndefined();
+  });
+
+  it("preserves interleaved structured and unknown entries through the session normalizer", () => {
+    const path = "/work/file";
+    const content = [
+      { type: "diff", path, oldText: "before", newText: "after" },
+      { type: "content", content: { type: "text", text: "explanation" } },
+      { type: "diff", changes: [{ operation: "delete", path: "/work/other" }] },
+      { type: "_t3_unknown", originalType: "extension", raw: { value: true } },
+      { type: "terminal", terminalId: "t" },
+    ] as const;
+    const update = normalizeAntigravitySessionUpdate({
+      sessionId: "s",
+      update: { sessionUpdate: "tool_call_update", toolCallId: "e", kind: "edit", content },
+    }).update;
+    expect(update).toMatchObject({ content });
+    if (update.sessionUpdate === "tool_call_update")
+      expect(acpChangedPathsOfToolCall(update)).toEqual("unknown");
+  });
+
+  it("omits atomic previews when either sanitizer drops an edit or cuts a diff", () => {
+    const path = "/work/file";
+    const chunk = { Target: "old", Replacement: "new" };
+    const diff = { type: "diff" as const, path, oldText: "old", newText: "new" };
+    for (const [rawInput, content] of [
+      [
+        { Path: path, Edits: [chunk, { ...chunk, padding: Array(520).fill(0) }, chunk] },
+        [diff, diff],
+      ],
+      [{ Path: path, Edits: [chunk] }, [{ ...diff, oldText: "x".repeat(9000) }]],
+      [{ Path: path, Edits: [chunk, chunk] }, [diff]],
+    ] as const) {
+      const call = parseToolUpdate({
+        sessionId: "s",
+        update: {
+          sessionUpdate: "tool_call",
+          title: "Run edit_file?",
+          toolCallId: "edit",
+          kind: "edit",
+          status: "pending",
+          rawInput,
+          content,
+        },
+      }).toolCall;
+      const normalized = normalizeAntigravityToolCall(call);
+      expect(normalized.data.content).toEqual(
+        expect.arrayContaining([expect.objectContaining({ patch: { format: "omitted" } })]),
+      );
+      expect(acpToolCallDiffPatch(normalized.data.content)).toBeUndefined();
+      expect(acpChangedPathsOfToolCall(normalized.data)).toEqual([path]);
+    }
+  });
+
   it("keeps the captured edit location through approval and completion", () => {
     const path = "/workspace/app.ts";
     const replace = {

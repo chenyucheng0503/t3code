@@ -271,10 +271,13 @@ describe("acpPermissionDisposition", () => {
     const inside = [{ path: "src/a.ts" }];
     assert.equal(edit({ locations: inside, rawInput: { path: "src/a.ts" } }), "allow");
     assert.equal(edit({ content: [{ type: "diff", path: "src/a.ts", newText: "" }] }), "allow");
+    assert.equal(edit({ rawInput: { Path: "src/a.ts" } }), "allow");
     assert.equal(edit({ rawInput: { file_path: "src/a.ts", command: "write" } }), "allow");
     for (const toolCall of [
       { locations: inside, content: [{ type: "diff", path: outside, newText: "" }] },
       { locations: inside, rawInput: { path: outside } },
+      { rawInput: { Path: outside } },
+      { rawInput: { path: "src/a.ts", Path: outside } },
       // The same key under another spelling still counts.
       { locations: inside, rawInput: { path: "src/a.ts", filePath: outside } },
       { locations: inside, rawInput: { path: "src/a.ts", file_path: outside } },

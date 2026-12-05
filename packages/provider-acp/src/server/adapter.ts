@@ -188,6 +188,32 @@ function isAgentBusyPromptError(error: EffectAcpErrors.AcpError): boolean {
   );
 }
 
+const lostSessionMessage =
+  "The agent session is no longer available. Send a message to continue in a fresh session with this thread's context.";
+
+const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
+
+function isLostSessionError(error: unknown): boolean {
+  if (
+    !isAcpRequestError(error) ||
+    error.code !== -32002 ||
+    ![
+      "session/prompt",
+      "session/set_model",
+      "session/set_mode",
+      "session/set_config_option",
+    ].includes(error.method ?? "")
+  )
+    return false;
+  const { data } = error;
+  return !(
+    typeof data === "object" &&
+    data !== null &&
+    (("path" in data && typeof data.path === "string") ||
+      ("uri" in data && typeof data.uri === "string" && data.uri.startsWith("file:")))
+  );
+}
+
 type AcpAppContextEntry = NonNullable<
   ProviderAdapter.ProviderAdapterV2TurnInput["appContext"]
 >[number];
@@ -9601,9 +9627,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               });
             }
             yield* reportStartupPhase("resume");
-            return canLoadSession
-              ? yield* runtime.loadSession(sessionId, activationOptions)
-              : yield* runtime.resumeSession(sessionId, activationOptions);
+            return yield* runtime.activateSession(sessionId, activationOptions);
           }).pipe(
             Effect.onError(() => Ref.set(loadingSessionId, null)),
             Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))),
@@ -11044,10 +11068,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       error.success._tag === "AcpRequestError" &&
                       error.success.code === -32800);
                   const failure = Cause.squash(cause);
+                  const lostSession = !interrupted && isLostSessionError(failure);
                   // A resumed prompt stands in for an outcome failure, which always restarts.
                   if (
                     !interrupted &&
-                    (context.outcomeResumed ||
+                    (lostSession ||
+                      context.outcomeResumed ||
                       flavor.restartRuntimeAfterPromptError?.(failure) === true)
                   ) {
                     yield* requireRuntimeRestart;
@@ -11064,11 +11090,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   yield* finalizeTurn(
                     context,
                     interrupted ? "interrupted" : "failed",
-                    flavor.promptFailure?.(failure) ??
-                      makeProviderFailure({
-                        cause: failure,
-                        class: "provider_error",
-                      }),
+                    lostSession
+                      ? makeProviderFailure({
+                          cause: failure,
+                          message: lostSessionMessage,
+                          class: "provider_error",
+                        })
+                      : (flavor.promptFailure?.(failure) ??
+                          makeProviderFailure({
+                            cause: failure,
+                            class: "provider_error",
+                          })),
+                    lostSession ? { threadDisposition: "broken" } : undefined,
                   ).pipe(
                     Effect.andThen(
                       Effect.logWarning("orchestration-v2.acp-prompt-failed", {
@@ -11520,19 +11553,25 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           },
           (effect, turnInput) =>
             effect.pipe(
-              Effect.mapError(
-                (cause) =>
-                  new ProviderAdapter.ProviderAdapterTurnStartError({
-                    driver,
-                    threadId: turnInput.threadId,
-                    providerThreadId: turnInput.providerThread.id,
-                    runId: turnInput.runId,
-                    cause,
-                    // The prompt is sent from a forked fiber, and its failures settle the turn
-                    // instead of reaching here, so no prompt was sent when this fails.
-                    ...(refusedWithSessionIntact(cause) ? { refusedBeforePrompt: true } : {}),
-                  }),
-              ),
+              Effect.catch((cause) => {
+                const broken = isLostSessionError(cause);
+                const error = new ProviderAdapter.ProviderAdapterTurnStartError({
+                  driver,
+                  threadId: turnInput.threadId,
+                  providerThreadId: turnInput.providerThread.id,
+                  runId: turnInput.runId,
+                  cause,
+                  ...(broken ? { threadDisposition: "broken" as const } : {}),
+                  // The prompt is sent from a forked fiber, and its failures settle the turn
+                  // instead of reaching here, so no prompt was sent when this fails.
+                  ...(broken || refusedWithSessionIntact(cause)
+                    ? { refusedBeforePrompt: true }
+                    : {}),
+                });
+                return broken
+                  ? requireRuntimeRestart.pipe(Effect.andThen(Effect.fail(error)))
+                  : Effect.fail(error);
+              }),
             ),
         );
 

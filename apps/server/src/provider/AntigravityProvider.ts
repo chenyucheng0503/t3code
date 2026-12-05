@@ -1,3 +1,7 @@
+import {
+  resolveUsageLimitsAfterProbe,
+  withUsageAccess,
+} from "@t3tools/provider-core/server/usageLimits";
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
@@ -8,9 +12,11 @@ import {
   type ServerProvider,
   type ServerProviderModel,
   type ServerProviderSlashCommand,
+  type ServerProviderUsageLimits,
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
@@ -197,6 +203,11 @@ export class AntigravityProbeIncompatibility extends Schema.TaggedError<Antigrav
 ) {}
 
 interface AntigravityProviderOptions {
+  readonly usageAccess: Effect.Effect<boolean>;
+  readonly checkUsageLimits?: (
+    models: ReadonlyArray<ServerProviderModel>,
+    checkedAt: string,
+  ) => Effect.Effect<ServerProviderUsageLimits>;
   readonly environment?: NodeJS.ProcessEnv;
   readonly stampIdentity: (snapshot: ServerProviderDraft) => Effect.Effect<ServerProvider>;
   readonly probe: Effect.Effect<
@@ -311,6 +322,48 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     Effect.flatMap((state) => options.stampIdentity(state.draft)),
   );
 
+  const scope = yield* Effect.scope;
+  let revocation = Deferred.makeUnsafe<void>();
+  const checkUsage = Effect.gen(function* () {
+    const before = yield* SubscriptionRef.get(metadata);
+    const read = options.checkUsageLimits;
+    if (!read || before.draft.auth.status !== "authenticated") return undefined;
+    const generation = revocation;
+    const at = DateTime.formatIso(yield* DateTime.now);
+    const probed = yield* withUsageAccess(
+      options.usageAccess,
+      Effect.suspend(() => read(before.draft.models, at)),
+    ).pipe(Effect.raceFirst(Deferred.await(generation).pipe(Effect.as(undefined))));
+    if (!probed) return undefined;
+    if (probed.needsUsageAccess) {
+      // Cancel credential reads already in progress, even when a managed refresh holds its permit.
+      if (generation !== revocation) return undefined;
+      revocation = Deferred.makeUnsafe<void>();
+      yield* Deferred.succeed(generation, undefined);
+    } else if (!(yield* options.usageAccess)) return undefined;
+    return yield* SubscriptionRef.modifySome(metadata, (current) => {
+      if (
+        current.draft.auth.status !== "authenticated" ||
+        (!probed.needsUsageAccess &&
+          (current.authRevision !== before.authRevision || generation !== revocation))
+      )
+        return [undefined, Option.none()];
+      const usageLimits =
+        probed.needsUsageAccess || current.draft.usageLimits?.needsUsageAccess
+          ? probed
+          : resolveUsageLimitsAfterProbe({ published: current.draft.usageLimits, probed });
+      return [
+        usageLimits,
+        usageLimits === current.draft.usageLimits
+          ? Option.none()
+          : Option.some({
+              ...current,
+              draft: { ...current.draft, usageLimits },
+            }),
+      ];
+    });
+  });
+
   const checkProvider = Effect.fn("checkAntigravityProvider")(function* () {
     if (!settings.enabled) return yield* getSnapshot;
     const before = yield* SubscriptionRef.get(metadata);
@@ -388,6 +441,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const stored = deferFailure && state.draft.status === "ready" ? state : checked;
       return [checked, stored === state ? Option.none() : Option.some(stored)];
     });
+    if (initialized && next.draft.auth.status === "authenticated" && options.checkUsageLimits) {
+      yield* checkUsage;
+      return yield* getSnapshot;
+    }
     return yield* options.stampIdentity(next.draft);
   });
 
@@ -406,6 +463,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     haveSettingsChanged: () => false,
     initialSnapshot: () => getSnapshot,
     checkProvider: checkProvider(),
+    ...(options.checkUsageLimits ? { checkUsageLimits: checkUsage } : {}),
     enrichSnapshot: ({ publishSnapshot }) =>
       Stream.merge(
         SubscriptionRef.changes(metadata),
@@ -485,6 +543,15 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       return [draft.supportedRuntimeModes, next] as const;
     });
     yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
+    const limits = before.draft.usageLimits;
+    if (
+      options.checkUsageLimits &&
+      (!limits ||
+        limits.unavailable ||
+        Date.parse(updatedAt) - Date.parse(limits.checkedAt) >= 300_000)
+    ) {
+      yield* checkUsage.pipe(Effect.forkIn(scope));
+    }
   });
 
   const onConfigOptionsUpdated = Effect.fn("AntigravityProvider.onConfigOptionsUpdated")(function* (
@@ -557,6 +624,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             ...(usesCredentials ? options.auth : {}),
           },
           status: "warning",
+          usageLimits: undefined,
           message: signInMessage,
           checkedAt: updatedAt,
           models: [],
@@ -607,7 +675,26 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   });
 
   return {
-    snapshot: { ...managed, getSnapshot },
+    snapshot: {
+      ...managed,
+      refreshUsage: options.usageAccess.pipe(
+        Effect.flatMap((allowed) =>
+          allowed && managed.refreshUsage ? managed.refreshUsage : Effect.asVoid(checkUsage),
+        ),
+      ),
+      getSnapshot,
+      // Managed enrichment retains usage across metadata changes. Account revisions own its lifetime here.
+      streamChanges: Stream.merge(
+        managed.streamChanges,
+        SubscriptionRef.changes(metadata).pipe(
+          Stream.changesWith((a, b) => a.draft.usageLimits === b.draft.usageLimits),
+          Stream.drop(1),
+        ),
+      ).pipe(
+        Stream.mapEffect(() => getSnapshot),
+        Stream.changesWith((a: ServerProvider, b: ServerProvider) => Equal.equals(a, b)),
+      ),
+    },
     onSessionStarted,
     onConfigOptionsUpdated,
     onAvailableCommands,

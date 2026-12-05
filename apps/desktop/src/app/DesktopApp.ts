@@ -430,7 +430,9 @@ const startup = Effect.gen(function* () {
   }
   yield* appIdentity.configure;
   // Sets canInstallUpdates, which the backend bootstrap payload reads.
-  yield* updates.configure;
+  yield* updates.configure.pipe(
+    Effect.provideService(DesktopUpdates.LocalUpdatePlatform, DesktopLifecycle.localUpdateHooks),
+  );
   yield* DesktopRemoteUpdates.listen;
   yield* DesktopStartupRecovery.listen;
   const backendStarted = yield* startLocalBackend.pipe(

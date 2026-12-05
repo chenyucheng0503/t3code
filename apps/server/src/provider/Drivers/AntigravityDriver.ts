@@ -44,8 +44,10 @@ import {
   makeAntigravityTextGeneration,
 } from "../../textGeneration/AntigravityTextGeneration.ts";
 import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
+import { antigravityContextBudget } from "../acp/AntigravityContextBudget.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
+import { checkAntigravityUsageLimits } from "../antigravityUsageLimits.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
 import {
   antigravityAuthConfigIssue,
@@ -196,6 +198,7 @@ export const AntigravityDriver: ProviderDriver<
     accentColor,
     environment,
     enabled,
+    usageAccess = Effect.succeed(false),
     config,
   }) {
     const digest = yield* Digest.Digest;
@@ -392,13 +395,21 @@ export const AntigravityDriver: ProviderDriver<
             : cause,
         ),
       );
+      const { autoCompactThreshold } = antigravityContextBudget(
+        settings.contextWindow,
+        settings.autoCompactWindow,
+        null,
+      );
       return {
         executable,
         spawn: buildAntigravityAcpSpawnInput({
           installation: executable,
           profile,
           cwd,
-          baseEnv,
+          baseEnv:
+            autoCompactThreshold === null
+              ? baseEnv
+              : { ...baseEnv, AGY_CLI_AUTO_COMPACT_OVERRIDE: String(autoCompactThreshold) },
           auth,
         }),
       };
@@ -746,8 +757,24 @@ export const AntigravityDriver: ProviderDriver<
     });
 
     const provider = yield* makeAntigravityProvider(settings, {
+      usageAccess,
       environment: processEnvironment,
       stampIdentity: classifyModels,
+      checkUsageLimits: (models, checkedAt) =>
+        checkAntigravityUsageLimits({
+          installation,
+          processEnvironment,
+          userHome,
+          profileDirectory,
+          binaryPath: settings.binaryPath,
+          authMethod: auth.authMethod,
+          models,
+          checkedAt,
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        ),
       resolveMaintenance,
       snapshotInputChanges: Stream.merge(
         installation.changes.pipe(

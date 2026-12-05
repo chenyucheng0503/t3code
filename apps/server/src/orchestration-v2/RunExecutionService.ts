@@ -616,6 +616,7 @@ export class RunExecutionStartError extends Schema.TaggedError<RunExecutionStart
   }
 }
 
+const isTurnStartError = Schema.is(ProviderAdapter.ProviderAdapterTurnStartError);
 const isProviderEventStreamError = Schema.is(ProviderAdapter.ProviderAdapterEventStreamError);
 
 export class RunExecutionIngestError extends Schema.TaggedError<RunExecutionIngestError>()(
@@ -1158,6 +1159,7 @@ export const layer: Layer.Layer<
         const makeFailedTerminalEvent = (
           failure: OrchestrationV2ProviderFailure,
           failureItemOrdinal: number,
+          threadDisposition: ProviderTerminalEvent["threadDisposition"] = "reusable",
         ): ProviderTerminalEvent => ({
           type: "turn.terminal",
           driver: input.providerThread.driver,
@@ -1167,7 +1169,7 @@ export const layer: Layer.Layer<
           failureItemOrdinal,
           status: "failed",
           failure,
-          threadDisposition: "reusable",
+          threadDisposition,
         });
         const responseStreamingMode = yield* Effect.gen(function* () {
           const responseStreamingMode = yield* serverSettings.getSettings.pipe(
@@ -2381,8 +2383,9 @@ export const layer: Layer.Layer<
               Effect.forkDetach,
             ),
           ),
-          Effect.catchCause((cause) =>
-            Effect.logError("orchestration V2 provider turn start failed", {
+          Effect.catchCause((cause) => {
+            const error = Cause.squash(cause);
+            return Effect.logError("orchestration V2 provider turn start failed", {
               runId: input.run.id,
               cause,
             }).pipe(
@@ -2406,10 +2409,11 @@ export const layer: Layer.Layer<
                           openRunOwnedSubagents: openSubagents,
                           terminal: makeFailedTerminalEvent(
                             makeProviderFailure({
-                              cause: Cause.squash(cause),
+                              cause: error,
                               class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
                             }),
                             latestItemOrdinal + 1,
+                            isTurnStartError(error) ? error.threadDisposition : undefined,
                           ),
                           failureItemPersisted: false,
                           refreshAfterTurn,
@@ -2427,8 +2431,8 @@ export const layer: Layer.Layer<
                     cause: { start: cause, write: writeCause },
                   }),
               ),
-            ),
-          ),
+            );
+          }),
         );
       }),
     } satisfies RunExecutionServiceV2Shape);

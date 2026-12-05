@@ -216,6 +216,71 @@ const layerSession = Layer.mergeAll(
   ),
 );
 
+it.effect.each([true, false])(
+  "Antigravity enables native head forks only when advertised: %s",
+  (advertised) =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("antigravity-head-fork");
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const path = yield* Path.Path;
+      const mockAgent = yield* path.fromFileUrl(
+        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+      );
+      const crypto = yield* SecureRandom.SecureRandom;
+      const adapter = yield* makeAntigravityAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        makeRuntime: (input) =>
+          makeAntigravityAcpRuntime({
+            ...input,
+            childProcessSpawner,
+            spawn: {
+              command: process.execPath,
+              args: [mockAgent],
+              cwd: input.cwd,
+              env: {
+                T3_ACP_ANTIGRAVITY: "1",
+                T3_ACP_SESSION_LIFECYCLE: advertised ? "1" : "0",
+                T3_ACP_AUTH_METHOD_ID: "oauth-personal",
+              },
+            },
+          }).pipe(Effect.provideService(SecureRandom.SecureRandom, crypto)),
+        withProcess: (_stop, task) => task,
+        defaultModel: Effect.undefined,
+      });
+      assert.isFalse((yield* adapter.getCapabilities()).threads.canForkThread);
+      const threadId = ThreadId.make("antigravity-parent");
+      const modelSelection = { instanceId, model: "gemini-test-low" };
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const session = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("antigravity-parent-session"),
+        modelSelection,
+        runtimePolicy,
+      });
+      assert.equal(session.providerSession.capabilities.threads.canForkThread, advertised);
+      assert.isFalse(session.providerSession.capabilities.threads.canForkFromTurn);
+      if (advertised) {
+        const sourceProviderThread = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const forked = yield* session.forkThread({
+          sourceProviderThread,
+          targetThreadId: ThreadId.make("antigravity-fork"),
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.equal(forked.nativeThreadRef?.nativeId, "mock-session-1-fork");
+      }
+    }).pipe(Effect.provide(layerSession)),
+);
+
 describe("AntigravityAdapterV2 compaction", () => {
   it.live.each([
     { nativeGoals: false, compact: false },

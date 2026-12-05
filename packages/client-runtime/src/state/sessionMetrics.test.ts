@@ -61,6 +61,14 @@ describe("deriveThreadSessionMetrics", () => {
       ],
     });
     expect(metrics).toEqual({
+      tpsTurns: [
+        { ordinal: 1, tps: 60, outputTokens: 120, durationMs: 2000 },
+        { ordinal: 2, tps: 200, outputTokens: 400, durationMs: 2000 },
+      ],
+      cacheTurns: [
+        { ordinal: 1, hitRate: 100 * (400 / 900), inputTokens: 900, cachedInputTokens: 400 },
+        { ordinal: 2, hitRate: 100, inputTokens: 100, cachedInputTokens: 100 },
+      ],
       tps: 130,
       tpsOutputTokens: 520,
       tpsDurationMs: 4000,
@@ -88,6 +96,8 @@ describe("deriveThreadSessionMetrics", () => {
     ];
     const input = { providerTurns: [running], turnItems: items, liveUsage: tokenUsage };
     expect(deriveThreadSessionMetrics(input)).toMatchObject({
+      tpsTurns: [{ ordinal: 1, tps: 100 / 3, outputTokens: 100, durationMs: 3000, live: true }],
+      cacheTurns: [{ ordinal: 1, hitRate: 20, inputTokens: 1000, cachedInputTokens: 200 }],
       tpsSource: "live",
       latestTurnTps: null,
       latestTurnCacheHitRate: null,
@@ -189,6 +199,11 @@ describe("deriveThreadSessionMetrics", () => {
     });
     expect(metrics).toMatchObject({
       tpsSource: "turn",
+      tpsTurns: [
+        { ordinal: 1, tps: 75, outputTokens: 75, durationMs: 1000 },
+        { ordinal: 2, tps: 12.5, outputTokens: 125, durationMs: 10000 },
+      ],
+      cacheTurns: [],
       tps: 200 / 11,
       tpsOutputTokens: 200,
       tpsDurationMs: 11000,

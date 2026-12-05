@@ -1,9 +1,10 @@
 import { ProviderDriverKind, type ServerProviderUsageLimits } from "@t3tools/contracts";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { ComposerAntigravityQuota } from "./ComposerAntigravityQuota";
 
+vi.mock("../../hooks/useNowMinute", () => ({ useNowMinute: () => "2026-12-05T03:00" }));
 const limits: ServerProviderUsageLimits = {
   checkedAt: "2026-12-05T00:00:00Z",
   windows: [
@@ -21,7 +22,6 @@ const limits: ServerProviderUsageLimits = {
       kind: "session",
       modelIds: ["gemini-x"],
       usedPercent: 1,
-      resetsAt: "2026-12-06T00:00:00Z",
     },
     {
       id: "3p-weekly",
@@ -29,6 +29,13 @@ const limits: ServerProviderUsageLimits = {
       kind: "weekly",
       modelIds: ["claude-x"],
       usedPercent: 96,
+    },
+    {
+      id: "3p-5h",
+      label: "Claude / GPT · 5-hour",
+      kind: "session",
+      usedPercent: 100,
+      resetsAt: "2026-12-05T02:00:00Z",
     },
   ],
 };
@@ -44,21 +51,31 @@ function quota(model = "gemini-x", driver = "antigravity", multiple = false, usa
 }
 it("switches quota with the selected model and shows reset times on focus", async () => {
   await using screen = await render(quota());
-  await expect.element(screen.getByRole("button", { name: "7d 77% left" })).toBeVisible();
+  const trigger = screen.getByRole("button", { name: "Weekly limit: 77% left" });
+  expect(trigger.element().textContent).toBe("77%");
   await userEvent.tab();
-  const tooltip = page.getByRole("tooltip");
-  for (const text of ["Gemini Models", "5h 99% left", "7d 77% left"])
-    await expect.element(tooltip.getByText(text)).toBeVisible();
-  for (const [prefix, iso] of [
-    ["Resets", limits.windows[0]!.resetsAt!],
-    ["Resets", limits.windows[1]!.resetsAt!],
-    ["Last checked", limits.checkedAt],
+  for (const label of [
+    "Gemini Models",
+    "Claude and GPT models",
+    "Resets in 4d 21h",
+    "99% left",
+    "0% left",
   ]) {
-    const time = new Date(iso!).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" });
-    await expect.element(tooltip.getByText(prefix + " " + time)).toBeVisible();
+    await expect.element(page.getByText(label, { exact: true })).toBeVisible();
   }
+  const popup = document.querySelector('[data-slot="preview-card-popup"]')!;
+  expect(popup.querySelectorAll("section svg")).toHaveLength(4);
+  expect(popup.querySelectorAll("circle[stroke-linecap]")).toHaveLength(3);
+  expect(popup.textContent?.match(/Resets in/g)).toHaveLength(1);
+  const checked = new Date(limits.checkedAt).toLocaleString("en", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+  await expect.element(page.getByText("Last checked " + checked)).toBeVisible();
   await screen.rerender(quota("claude-x"));
-  await expect.element(screen.getByRole("button", { name: "7d 4% left" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Weekly limit: 4% left" }).element().textContent).toBe(
+    "4%",
+  );
   for (const hidden of [
     quota("unknown"),
     quota("gemini-x", "codex"),
@@ -72,6 +89,6 @@ it("switches quota with the selected model and shows reset times on focus", asyn
 
 it("shows the Chinese quota label and opens the details on hover", async () => {
   await using screen = await render(quota(), { locale: "zh" });
-  await userEvent.hover(screen.getByRole("button", { name: "7天剩余 77%" }));
-  await expect.element(page.getByRole("tooltip").getByText("5小时剩余 99%")).toBeVisible();
+  await userEvent.hover(screen.getByRole("button", { name: "每周额度剩余 77%" }));
+  await expect.element(page.getByText("剩余 99%", { exact: true })).toBeVisible();
 });

@@ -21,6 +21,14 @@ const metrics: ThreadSessionMetrics = {
   tpsDurationMs: 10000,
   tpsOutputTokens: 1247,
   tpsSource: "generation",
+  tpsTurns: [
+    { ordinal: 1, tps: 204.2, outputTokens: 1021, durationMs: 5000 },
+    { ordinal: 2, tps: 45.2, outputTokens: 226, durationMs: 5000 },
+  ],
+  cacheTurns: [
+    { ordinal: 1, hitRate: 99.8, inputTokens: 500, cachedInputTokens: 499 },
+    { ordinal: 2, hitRate: 90, inputTokens: 500, cachedInputTokens: 450 },
+  ],
   latestTurnTps: 45.2,
   cacheHitRate: 94.9,
   cachedInputTokens: 949,
@@ -70,7 +78,7 @@ it("omits empty metrics and uses a dashed ring for an unknown limit", async () =
   ).toBe("3 2.5");
 });
 
-it("places stats before context, exposes tooltip details, and reclaims stats width on phones", async () => {
+it("places stats before context, exposes per-turn charts, and reclaims stats width on phones", async () => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(1024, 768);
   await using _viewport = {
@@ -95,17 +103,29 @@ it("places stats before context, exposes tooltip details, and reclaims stats wid
   expect(buttons[1]?.dataset.composerContextRing).toBe("true");
   const stats = screen.getByRole("button", { name: /125 t\/s.*Cache 95%/ });
   await userEvent.hover(stats);
-  const tooltip = page.getByRole("tooltip");
   for (const line of [
-    "Output speed: 124.7 tok/s",
-    "1.2k output tokens in 10 s",
-    "Latest turn: 45.2 tok/s",
-    "Cache hit rate: 94.9%",
-    "949 of 1k input tokens cached",
-    "Latest turn: 90.0% cached",
+    "Output speed",
+    "124.7 tok/s",
+    "1.2k tokens",
+    "10 s",
+    "45.2 tok/s",
+    "Cached",
+    "Uncached",
+    "Latest: 90.0%",
   ]) {
-    await expect.element(tooltip.getByText(line, { exact: true })).toBeVisible();
+    await expect.element(page.getByText(line, { exact: true })).toBeVisible();
   }
+  for (const name of ["tps-chart", "cache-chart", "cache-bar"]) {
+    expect(document.querySelector("[data-session-" + name + "]")).toBeTruthy();
+  }
+  const speedPoint = page.getByRole("img", { name: /^#1 · 204.2/ });
+  await userEvent.hover(speedPoint);
+  await expect
+    .element(page.getByText("#1 · 204.2 tok/s · 1k tokens · 5 s", { exact: true }))
+    .toBeVisible();
+  const cachePoint = page.getByRole("img", { name: "#1 · 99.8% cached" });
+  (cachePoint.element() as SVGElement).focus();
+  await expect.element(page.getByText("#1 · 99.8% cached", { exact: true })).toBeVisible();
   const ring = screen.getByRole("button", { name: "Context: 85% used" });
   await userEvent.hover(ring);
   for (const line of [
@@ -141,14 +161,21 @@ it("renders Cache on the Chinese stats button and localizes its detailed rate", 
     [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
   };
   await using screen = await render(
-    <ComposerSessionMetrics contextWindow={null} sessionMetrics={metrics} size="sm" />,
+    <ComposerSessionMetrics
+      contextWindow={null}
+      sessionMetrics={{ ...metrics, tpsTurns: metrics.tpsTurns?.slice(-1) ?? [], cacheTurns: [] }}
+      size="sm"
+    />,
     { locale: "zh" },
   );
   const stats = screen.getByRole("button", { name: /Cache 95%/ });
-  await userEvent.hover(stats);
-  await expect
-    .element(page.getByRole("tooltip").getByText("缓存命中率：94.9%", { exact: true }))
-    .toBeVisible();
+  await stats.click();
+  await expect.element(page.getByRole("heading", { name: /缓存命中率.*94.9%/ })).toBeVisible();
+  await expect.element(page.getByText("最近一轮：90.0%")).toBeVisible();
+  expect(document.querySelector("[data-session-tps-gauge]")).toBeTruthy();
+  expect(document.querySelector("[data-session-cache-chart]")).toBeNull();
+  await stats.click();
+  await expect.element(page.getByText("最近一轮：90.0%")).not.toBeInTheDocument();
 });
 
 const target = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };

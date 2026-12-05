@@ -7,7 +7,24 @@ import * as DateTime from "effect/DateTime";
 
 import type { ThreadStructureTurnItem } from "./models.ts";
 
+export interface ThreadSessionTpsTurn {
+  readonly ordinal: number;
+  readonly tps: number;
+  readonly outputTokens: number;
+  readonly durationMs: number;
+  readonly live?: boolean;
+}
+
+export interface ThreadSessionCacheTurn {
+  readonly ordinal: number;
+  readonly hitRate: number;
+  readonly inputTokens: number;
+  readonly cachedInputTokens: number;
+}
+
 export interface ThreadSessionMetrics {
+  readonly tpsTurns?: ReadonlyArray<ThreadSessionTpsTurn>;
+  readonly cacheTurns?: ReadonlyArray<ThreadSessionCacheTurn>;
   readonly tps: number | null;
   readonly tpsOutputTokens: number | null;
   readonly tpsDurationMs: number | null;
@@ -129,8 +146,9 @@ export function deriveThreadSessionMetrics(input: {
   let latestTurnCacheHitRate: number | null = null;
   let liveCache = cacheSample(input.liveUsage);
   let turnCount = 0;
-  const generation = { tokens: 0, duration: 0, latest: 0, source: "generation" as const };
-  const fallback = { tokens: 0, duration: 0, latest: 0, source: "turn" as const };
+  const generation: ThreadSessionTpsTurn[] = [];
+  const fallback: ThreadSessionTpsTurn[] = [];
+  const cacheTurns: ThreadSessionCacheTurn[] = [];
   let liveTurn: Turn | undefined;
   for (const turn of turns) {
     const usage = turn.turnTokenUsage;
@@ -144,6 +162,12 @@ export function deriveThreadSessionMetrics(input: {
       cacheInput += cache.input;
       cachedInput += cache.cached;
       latestTurnCacheHitRate = 100 * (cache.cached / cache.input);
+      cacheTurns.push({
+        ordinal: turn.ordinal,
+        hitRate: latestTurnCacheHitRate,
+        inputTokens: cache.input,
+        cachedInputTokens: cache.cached,
+      });
     }
 
     if (
@@ -159,32 +183,45 @@ export function deriveThreadSessionMetrics(input: {
     const end = turn.completedAt === null ? null : DateTime.toEpochMillis(turn.completedAt);
     const genMs = itemDurationMs(items, generationTypes, start, end);
     if (genMs >= 200) {
-      generation.tokens += tokens;
-      generation.duration += genMs;
-      generation.latest = speed(tokens, genMs);
+      generation.push({
+        ordinal: turn.ordinal,
+        outputTokens: tokens,
+        durationMs: genMs,
+        tps: speed(tokens, genMs),
+      });
     }
     if (start !== null && end !== null && end - start >= 200) {
       const wallMs = end - start;
       const activeMs = wallMs - itemDurationMs(items, waitTypes, start, end);
       const duration = activeMs >= 200 ? activeMs : wallMs;
-      fallback.tokens += tokens;
-      fallback.duration += duration;
-      fallback.latest = speed(tokens, duration);
+      fallback.push({
+        ordinal: turn.ordinal,
+        outputTokens: tokens,
+        durationMs: duration,
+        tps: speed(tokens, duration),
+      });
     }
   }
 
   if (cacheInput === 0 && liveCache) {
     cacheInput = liveCache.input;
     cachedInput = liveCache.cached;
+    const reportedTurn = turns.findLast((turn) => turn.tokenUsage === input.liveUsage);
+    cacheTurns.push({
+      ordinal: reportedTurn?.ordinal ?? turns.at(-1)?.ordinal ?? 1,
+      hitRate: 100 * (cachedInput / cacheInput),
+      inputTokens: cacheInput,
+      cachedInputTokens: cachedInput,
+    });
   }
 
-  let sample: {
-    tokens: number;
-    duration: number;
-    latest: number | null;
-    source: NonNullable<ThreadSessionMetrics["tpsSource"]>;
-  } | null = generation.duration > 0 ? generation : fallback.duration > 0 ? fallback : null;
-  if (sample === null && liveTurn?.tokenUsage?.outputTokens) {
+  const tpsTurns = generation.length ? generation : fallback;
+  let tpsSource: ThreadSessionMetrics["tpsSource"] = generation.length
+    ? "generation"
+    : fallback.length
+      ? "turn"
+      : null;
+  if (!tpsTurns.length && liveTurn?.tokenUsage?.outputTokens) {
     const tokens = liveTurn.tokenUsage.outputTokens;
     const end = Date.parse(liveTurn.tokenUsage.updatedAt);
     const start = liveTurn.startedAt === null ? null : DateTime.toEpochMillis(liveTurn.startedAt);
@@ -192,17 +229,32 @@ export function deriveThreadSessionMetrics(input: {
       itemDurationMs(itemsByTurn.get(liveTurn.id) ?? [], generationTypes, start, end, true) ||
       (start === null ? 0 : end - start);
     if (duration >= 500 && Number.isFinite(tokens)) {
-      sample = { tokens, duration, latest: null, source: "live" };
+      tpsTurns.push({
+        ordinal: liveTurn.ordinal,
+        tps: speed(tokens, duration),
+        durationMs: duration,
+        outputTokens: tokens,
+        live: true,
+      });
+      tpsSource = "live";
     }
   }
 
-  if (sample === null && cacheInput === 0) return null;
+  if (!tpsTurns.length && cacheInput === 0) return null;
+  let tokens = 0;
+  let duration = 0;
+  for (const turn of tpsTurns) {
+    tokens += turn.outputTokens;
+    duration += turn.durationMs;
+  }
   return {
-    tps: sample ? speed(sample.tokens, sample.duration) : null,
-    tpsSource: sample?.source ?? null,
-    tpsOutputTokens: sample?.tokens ?? null,
-    tpsDurationMs: sample?.duration ?? null,
-    latestTurnTps: sample?.latest ?? null,
+    tpsTurns,
+    cacheTurns,
+    tps: duration ? speed(tokens, duration) : null,
+    tpsSource,
+    tpsOutputTokens: tokens || null,
+    tpsDurationMs: duration || null,
+    latestTurnTps: tpsSource === "live" ? null : (tpsTurns.at(-1)?.tps ?? null),
     cacheHitRate:
       cacheInput > 0 ? Math.min(100, Math.max(0, (cachedInput / cacheInput) * 100)) : null,
     cacheInputTokens: cacheInput || null,

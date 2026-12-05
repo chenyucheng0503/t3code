@@ -12,7 +12,7 @@ import { formatContextTokensK } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
-import { PreviewCard, PreviewCardTrigger, PreviewCardPopup } from "../ui/preview-card";
+import { ComposerMetricPreview } from "./ComposerMetricPreview";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 
 const categoryStyles = {
@@ -68,26 +68,14 @@ export function ContextWindowPreview({
   children: ReactNode;
   side?: "top" | "left";
 }) {
-  const [open, setOpen] = useState(false);
   return (
-    <PreviewCard open={open} onOpenChange={setOpen}>
-      <PreviewCardTrigger
-        delay={120}
-        closeDelay={180}
-        render={trigger}
-        onClick={() => setOpen((current) => !current)}
-      >
-        {children}
-      </PreviewCardTrigger>
-      <PreviewCardPopup
-        align="end"
-        side={side}
-        sideOffset={side === "left" ? 12 : 8}
-        className="w-80 max-w-[calc(100vw-2rem)]"
-      >
-        {open && <ContextWindowQuery {...props} />}
-      </PreviewCardPopup>
-    </PreviewCard>
+    <ComposerMetricPreview
+      trigger={trigger}
+      side={side}
+      details={<ContextWindowQuery {...props} />}
+    >
+      {children}
+    </ComposerMetricPreview>
   );
 }
 

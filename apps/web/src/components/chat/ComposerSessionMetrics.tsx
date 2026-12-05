@@ -1,12 +1,12 @@
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import type { ThreadSessionMetrics } from "@t3tools/client-runtime/state/session-metrics";
 import { useGT, useLocale } from "gt-react";
-import { useId } from "react";
 
-import { formatContextTokensK, formatContextWindowTokens } from "../../lib/contextWindow";
+import { formatContextTokensK } from "../../lib/contextWindow";
 import { formatSessionTps } from "../../lib/sessionMetrics";
 import { cn } from "../../lib/utils";
-import { Tooltip, TooltipProvider, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { ComposerMetricPreview } from "./ComposerMetricPreview";
+import { SessionMetricsDetails } from "./SessionMetricsDetails";
 import { ContextWindowPreview, type ContextPreviewProps } from "./ContextWindowDetailsCard";
 
 type Size = "sm" | "xs";
@@ -15,62 +15,33 @@ const triggerClasses =
   "shrink-0 cursor-default items-center rounded-(--control-radius) outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 function SessionStats({ metrics, size }: { metrics: ThreadSessionMetrics; size: Size }) {
-  const tooltipId = useId();
   const gt = useGT();
   const locale = useLocale();
-  const { tps, cacheHitRate, turnCount } = metrics;
+  const { tps, cacheHitRate } = metrics;
   const percent = cacheHitRate === null ? null : Math.round(cacheHitRate);
-  const tokens = formatContextWindowTokens(metrics.tpsOutputTokens);
-  const seconds = ((metrics.tpsDurationMs ?? 0) / 1000).toLocaleString(locale, {
-    maximumFractionDigits: 1,
-  });
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <button
-            type="button"
-            aria-describedby={tooltipId}
-            data-composer-session-stats="true"
-            className={cn(
-              triggerClasses,
-              "hidden gap-1.5 px-1.5 text-xs font-medium whitespace-nowrap text-muted-foreground tabular-nums hover:text-foreground sm:inline-flex",
-              size === "sm" ? "h-7" : "h-6",
-            )}
-          />
-        }
-      >
-        {tps !== null && gt`${{ speed: formatSessionTps(tps, locale, true) }} t/s`}
-        {tps !== null && percent !== null && (
-          <span aria-hidden="true" className="text-muted-foreground/45">
-            ·
-          </span>
-        )}
-        {percent !== null && gt`Cache ${{ percent }}%`}
-      </TooltipTrigger>
-      <TooltipPopup id={tooltipId} role="tooltip" side="top">
-        <div className="flex flex-col gap-0.5 tabular-nums">
-          {tps !== null && (
-            <>
-              <span className="text-foreground">{gt`Output speed: ${{ speed: formatSessionTps(tps, locale) }} tok/s`}</span>
-              <span className="text-muted-foreground">{gt`${{ tokens }} output tokens in ${{ seconds }} s`}</span>
-              {turnCount > 1 && metrics.latestTurnTps !== null && (
-                <span className="text-muted-foreground">{gt`Latest turn: ${{ speed: formatSessionTps(metrics.latestTurnTps, locale) }} tok/s`}</span>
-              )}
-            </>
+    <ComposerMetricPreview
+      details={<SessionMetricsDetails metrics={metrics} />}
+      trigger={
+        <button
+          type="button"
+          data-composer-session-stats="true"
+          className={cn(
+            triggerClasses,
+            "hidden gap-1.5 px-1.5 text-xs font-medium whitespace-nowrap text-muted-foreground tabular-nums hover:text-foreground sm:inline-flex",
+            size === "sm" ? "h-7" : "h-6",
           )}
-          {cacheHitRate !== null && (
-            <>
-              <span className="text-foreground">{gt`Cache hit rate: ${{ rate: cacheHitRate.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) }}%`}</span>
-              <span className="text-muted-foreground">{gt`${{ cached: formatContextWindowTokens(metrics.cachedInputTokens) }} of ${{ input: formatContextWindowTokens(metrics.cacheInputTokens) }} input tokens cached`}</span>
-              {turnCount > 1 && metrics.latestTurnCacheHitRate !== null && (
-                <span className="text-muted-foreground">{gt`Latest turn: ${{ rate: metrics.latestTurnCacheHitRate.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) }}% cached`}</span>
-              )}
-            </>
-          )}
-        </div>
-      </TooltipPopup>
-    </Tooltip>
+        />
+      }
+    >
+      {tps !== null && gt`${{ speed: formatSessionTps(tps, locale, true) }} t/s`}
+      {tps !== null && percent !== null && (
+        <span aria-hidden="true" className="text-muted-foreground/45">
+          ·
+        </span>
+      )}
+      {percent !== null && gt`Cache ${{ percent }}%`}
+    </ComposerMetricPreview>
   );
 }
 
@@ -159,24 +130,22 @@ export function ComposerSessionMetrics({
   const showContext = contextWindow !== null || (threadId != null && environmentId != null);
   if (!showContext && sessionMetrics === null) return null;
   return (
-    <TooltipProvider delay={150}>
-      <div
-        data-composer-session-metrics="true"
-        className={cn("flex shrink-0 items-center gap-0.5", !showContext && "max-sm:hidden")}
-      >
-        {sessionMetrics !== null &&
-          (sessionMetrics.tps !== null || sessionMetrics.cacheHitRate !== null) && (
-            <SessionStats metrics={sessionMetrics} size={size} />
-          )}
-        {showContext && (
-          <ContextRing
-            usage={contextWindow}
-            environmentId={environmentId}
-            threadId={threadId}
-            size={size}
-          />
+    <div
+      data-composer-session-metrics="true"
+      className={cn("flex shrink-0 items-center gap-0.5", !showContext && "max-sm:hidden")}
+    >
+      {sessionMetrics !== null &&
+        (sessionMetrics.tps !== null || sessionMetrics.cacheHitRate !== null) && (
+          <SessionStats metrics={sessionMetrics} size={size} />
         )}
-      </div>
-    </TooltipProvider>
+      {showContext && (
+        <ContextRing
+          usage={contextWindow}
+          environmentId={environmentId}
+          threadId={threadId}
+          size={size}
+        />
+      )}
+    </div>
   );
 }

@@ -5,7 +5,7 @@ import { type AppModelOption } from "../../modelSelection";
 import { useGT, useMessages } from "gt-react";
 import { CircleAlertIcon } from "lucide-react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
-import { ComposerAntigravityQuota } from "./ComposerAntigravityQuota";
+import { ComposerWeeklyQuota } from "./ComposerWeeklyQuota";
 import { ComposerSessionMetrics } from "./ComposerSessionMetrics";
 import { ComposerControl } from "./ComposerControl";
 import {
@@ -280,7 +280,7 @@ export function ComposerControlsBar(props: {
           size={controlSize}
         />
       )}
-      <ComposerAntigravityQuota
+      <ComposerWeeklyQuota
         provider={
           providerInstanceEntries.find((entry) => entry.instanceId === selectedInstanceId)?.snapshot
         }

@@ -28,6 +28,8 @@ export function isToolLifecycleItemType(value: string): value is ToolLifecycleIt
 }
 
 export const ThreadTokenUsageSnapshot = Schema.Struct({
+  /** Timestamp of the actual usage notification, independent of session lifecycle updates. */
+  reportedAt: Schema.optional(Schema.String),
   usedTokens: NonNegativeInt,
   totalProcessedTokens: Schema.optional(NonNegativeInt),
   maxTokens: Schema.optional(PositiveInt),
@@ -52,6 +54,17 @@ export const ThreadTokenUsageSnapshot = Schema.Struct({
   ),
 });
 export type ThreadTokenUsageSnapshot = typeof ThreadTokenUsageSnapshot.Type;
+
+export function hasLatestContextUsage(
+  snapshot: ThreadTokenUsageSnapshot | null | undefined,
+  turn: { readonly updatedAt: string } | null | undefined,
+): snapshot is ThreadTokenUsageSnapshot & { readonly reportedAt: string } {
+  return (
+    snapshot?.reportedAt !== undefined &&
+    Number.isFinite(Date.parse(snapshot.reportedAt)) &&
+    (turn == null || Date.parse(snapshot.reportedAt) >= Date.parse(turn.updatedAt))
+  );
+}
 
 // Input includes cache reads/writes; output includes the optional reasoningTokens subset.
 const TurnTokenUsageCommonFields = {

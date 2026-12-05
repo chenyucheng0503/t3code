@@ -99,6 +99,7 @@ const newSessionErrorData =
     : Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(
         process.env.T3_ACP_NEW_SESSION_ERROR_DATA,
       );
+const compactUsage = Number(process.env.T3_ACP_COMPACT_USAGE);
 const failPromptOrdinal = Number(process.env.T3_ACP_FAIL_PROMPT_ORDINAL);
 const compactionPromptOrdinals = new Set(
   (process.env.T3_ACP_COMPACTION_PROMPT_ORDINALS ?? "").split(",").map(Number),
@@ -917,6 +918,19 @@ const program = Effect.gen(function* () {
       }
       beginAcpMockPrompt(cancelledSessions, requestedSessionId);
       promptCount += 1;
+      if (
+        compactUsage > 0 &&
+        request.prompt.some((part) => part.type === "text" && part.text === "/compact")
+      ) {
+        yield* agent.client.sessionUpdate({
+          sessionId: requestedSessionId,
+          update: {
+            sessionUpdate: "usage_update",
+            used: compactUsage,
+            size: 1048576,
+          },
+        });
+      }
       if (idleError !== undefined && promptCount === 1) {
         const toolCallId = "tool-call-idle-error-1";
         writeJsonRpcNotification("session/update", {

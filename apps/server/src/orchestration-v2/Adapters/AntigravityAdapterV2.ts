@@ -17,6 +17,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
+import { applyAntigravityContextBudget } from "../../provider/acp/AntigravityContextBudget.ts";
 import type { AntigravityAuth } from "../../provider/AntigravityAuth.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
@@ -93,6 +94,8 @@ export type AntigravityAdapterV2RuntimeInput = Omit<
 export interface AntigravityAdapterV2Options {
   readonly instanceId: ProviderInstanceId;
   readonly selfInvocation: SelfInvocation;
+  readonly contextWindow?: string | undefined;
+  readonly autoCompactWindow?: string | undefined;
   readonly makeRuntime: (
     input: AntigravityAdapterV2RuntimeInput,
   ) => Effect.Effect<
@@ -312,6 +315,8 @@ export function makeAntigravityAcpAdapterFlavor(
     normalizeToolCall: normalizeAntigravityToolCall,
     extractSubagentUpdate: extractAntigravitySubagentUpdate,
     supportsImagePrompts: true,
+    transformContextUsage: (usage) =>
+      applyAntigravityContextBudget(usage, options.contextWindow, options.autoCompactWindow),
     compactViaAdvertisedCommand: true,
     requiresSignIn: isAntigravitySignInRequiredError,
     checksVersionAtHandshake: true,

@@ -58,24 +58,35 @@ describe("ProviderSettingsForm helpers", () => {
     const keysFor = (value?: unknown) =>
       deriveProviderSettingsFields(antigravity!, value).map((field) => field.key);
 
-    expect(keysFor({})).toEqual(["authMethod", "binaryPath"]);
+    expect(keysFor({})).toEqual(["authMethod", "binaryPath", "contextWindow", "autoCompactWindow"]);
     expect(
       keysFor({
         authMethod: "oauth-personal",
         apiKey: { provider: "vault", reference: "antigravity" },
         gcpLocation: "us-central1",
       }),
-    ).toEqual(["authMethod", "apiKey", "gcpLocation", "binaryPath"]);
+    ).toEqual([
+      "authMethod",
+      "apiKey",
+      "gcpLocation",
+      "binaryPath",
+      "contextWindow",
+      "autoCompactWindow",
+    ]);
     expect(keysFor({ authMethod: "oauth-business" })).toEqual([
       "authMethod",
       "gcpProject",
       "gcpLocation",
       "binaryPath",
+      "contextWindow",
+      "autoCompactWindow",
     ]);
     expect(keysFor({ authMethod: "gemini-api-key" })).toEqual([
       "authMethod",
       "apiKey",
       "binaryPath",
+      "contextWindow",
+      "autoCompactWindow",
     ]);
     expect(keysFor({ authMethod: "agent-platform" })).toEqual([
       "authMethod",
@@ -83,8 +94,30 @@ describe("ProviderSettingsForm helpers", () => {
       "gcpProject",
       "gcpLocation",
       "binaryPath",
+      "contextWindow",
+      "autoCompactWindow",
     ]);
-    expect(keysFor()).toEqual(["authMethod", "apiKey", "gcpProject", "gcpLocation", "binaryPath"]);
+    expect(keysFor()).toEqual([
+      "authMethod",
+      "apiKey",
+      "gcpProject",
+      "gcpLocation",
+      "binaryPath",
+      "contextWindow",
+      "autoCompactWindow",
+    ]);
+  });
+
+  it("validates and clears Antigravity budget overrides", () => {
+    const agy = providerClients.get(ProviderDriverKind.make("antigravity"))!;
+    for (const field of deriveProviderSettingsFields(agy).filter((f) =>
+      ["contextWindow", "autoCompactWindow"].includes(f.key),
+    )) {
+      const config = nextProviderConfigWithFieldValue({}, field, "512000");
+      expect(config).toEqual({ [field.key]: "512000" });
+      expect(nextProviderConfigWithFieldValue(config, field, "0512000")).toEqual(config);
+      expect(nextProviderConfigWithFieldValue(config, field, "")).toBeUndefined();
+    }
   });
 
   it("does not store a text value its field's schema rejects", () => {

@@ -974,12 +974,42 @@ export const AntigravitySettings = makeProviderSettingsSchema(
         providerSettingsForm: { placeholder: "Automatic", clearWhenEmpty: "persist" },
       }),
     ),
+    contextWindow: Schema.optionalKey(
+      TrimmedString.check(Schema.isPattern(/^(?:|[1-9]\d{5}|1\d{6}|2000000)$/)),
+    ).pipe(
+      Schema.annotateKey({
+        title: "Context window",
+        description:
+          "Soft context window for Antigravity (100,000 to 2,000,000 tokens). Caps the displayed window and sets the default auto-compact threshold to 90% of it. Leave empty to use the model window.",
+        providerSettingsForm: { placeholder: "e.g. 512000", clearWhenEmpty: "omit" },
+      }),
+    ),
+    autoCompactWindow: Schema.optionalKey(
+      TrimmedString.check(Schema.isPattern(/^(?:|[5-9]\d{4}|[1-9]\d{5}|1\d{6}|2000000)$/)),
+    ).pipe(
+      Schema.annotateKey({
+        title: "Auto-compact after",
+        description:
+          "When Antigravity reaches this token count, send /compact before the next regular message. Leave empty to use 90% of the configured context window.",
+        providerSettingsForm: { placeholder: "e.g. 460800", clearWhenEmpty: "omit" },
+      }),
+    ),
     customModels: Schema.Array(CustomModelSetting).pipe(
       Schema.withDecodingDefault(Effect.succeed([])),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
   },
-  { order: ["authMethod", "apiKey", "gcpProject", "gcpLocation", "binaryPath"] },
+  {
+    order: [
+      "authMethod",
+      "apiKey",
+      "gcpProject",
+      "gcpLocation",
+      "binaryPath",
+      "contextWindow",
+      "autoCompactWindow",
+    ],
+  },
 );
 export type AntigravitySettings = typeof AntigravitySettings.Type;
 

@@ -12,6 +12,7 @@ import {
   ClientSettingsPatch,
   ClientServerSettingsPatch,
   ClaudeSettings,
+  AntigravitySettings,
   DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
   idleCompactionPatch,
@@ -568,4 +569,15 @@ describe("server model preferences", () => {
     expect(encodeServerSettings(decodeServerSettings(input))).toMatchObject(input);
     expect(decodeServerSettingsPatch(input)).toEqual(input);
   });
+});
+
+it.each([
+  ["contextWindow", "100000", "99999"],
+  ["autoCompactWindow", "50000", "49999"],
+])("validates Antigravity %s as a decimal token count", (field, minimum, below) => {
+  const decode = Schema.decodeUnknownSync(AntigravitySettings);
+  for (const valid of ["", minimum, "1999999", "2000000"])
+    expect(decode({ [field]: valid })).toHaveProperty(field, valid);
+  for (const invalid of [below, "2000001", "0512000", "512k", "1e6", 512000])
+    expect(() => decode({ [field]: invalid })).toThrow();
 });

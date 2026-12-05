@@ -64,7 +64,7 @@ it.layer(
                 driver,
                 providerInstanceId: instanceId,
                 nativeThreadRef: { nativeId: "old-session" },
-                contextUsage: { maxTokens: 1000 },
+                contextUsage: { maxTokens: 1000000 },
               },
             ],
             providerTurns: [
@@ -93,7 +93,13 @@ it.layer(
                     Layer.mock(ServerSettings.ServerSettingsService)({
                       getSettings: Effect.succeed({
                         providerInstances: {
-                          [instanceId]: { driver: "codex", config: { homePath: codexHome } },
+                          [instanceId]: {
+                            driver,
+                            config:
+                              driver === "antigravity"
+                                ? { contextWindow: "512000" }
+                                : { homePath: codexHome },
+                          },
                         },
                       } as never),
                     }),
@@ -107,8 +113,8 @@ it.layer(
             provider: driver,
             status,
             usedTokens: 37,
-            maxTokens: 1000,
-            autoCompactThreshold: 800,
+            maxTokens: driver === "antigravity" ? 512000 : 1000000,
+            autoCompactThreshold: driver === "antigravity" ? 460800 : 800,
             totalCategoryTokens: status === "available" ? 37 : 0,
           });
         }

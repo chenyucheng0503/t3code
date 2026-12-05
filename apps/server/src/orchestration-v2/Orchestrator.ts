@@ -1,4 +1,15 @@
-import { isSideChatOriginLineage, sideChatPromotionBlocker } from "@t3tools/contracts";
+import {
+  antigravityCompactionMessageId,
+  isAntigravityCompactionCandidate,
+  type CompactionCandidate,
+} from "./AntigravityAutoCompaction.ts";
+import {
+  AntigravitySettings,
+  COMPACT_COMMAND_PATTERN,
+  isListedThreadLineage,
+  isSideChatOriginLineage,
+  sideChatPromotionBlocker,
+} from "@t3tools/contracts";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
@@ -1737,6 +1748,8 @@ const hasRunningDelegatedTasks = (subagents: ReadonlyArray<OrchestrationV2Subage
       isOrchestrationV2WorkActive(task.status),
   );
 
+const decodeAntigravitySettings = Schema.decodeOption(AntigravitySettings);
+
 const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(function* () {
   const checkpointService = yield* CheckpointServiceV2;
   const commandPolicy = yield* CommandPolicyV2;
@@ -2641,6 +2654,79 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return true;
   });
 
+  const beforeSendCompaction = Effect.fn("Orchestrator.beforeSendCompaction")(function* (
+    thread: OrchestrationV2AppThread,
+    message: CompactionCandidate,
+    modelSelection: ModelSelection,
+    startingRunId?: RunId,
+  ) {
+    const providerId = thread.activeProviderThreadId;
+    if (
+      providerId === null ||
+      modelSelection.instanceId !== thread.providerInstanceId ||
+      !isListedThreadLineage(thread.lineage) ||
+      !isAntigravityCompactionCandidate(message)
+    )
+      return;
+    const instance = (yield* serverSettings.getSettings.pipe(Effect.orDie)).providerInstances[
+      modelSelection.instanceId
+    ];
+    if (instance?.driver !== "antigravity" || !instance.config) return;
+    const config = decodeAntigravitySettings(instance.config);
+    if (Option.isNone(config) || (!config.value.contextWindow && !config.value.autoCompactWindow))
+      return;
+    const records = yield* projectionStore.getThreadRecords(
+      thread.id,
+      ["providerThreads", "providerTurns", "turnItems", "runs"],
+      {
+        providerThreadIds: [providerId],
+        providerTurnThreadIds: [providerId],
+        latestProviderTurnUsageOnly: true,
+        turnItemTypes: ["compaction"],
+        turnItemStatuses: ["completed"],
+        runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
+      },
+    );
+    const provider = records.providerThreads[0];
+    if (
+      provider?.driver !== "antigravity" ||
+      provider.providerInstanceId !== modelSelection.instanceId ||
+      records.runs.some(
+        (run) =>
+          run.id !== startingRunId && (startingRunId === undefined || run.status !== "queued"),
+      )
+    )
+      return;
+    const messageId = antigravityCompactionMessageId(
+      config.value,
+      provider,
+      records.providerTurns[0]?.tokenUsage,
+      records.turnItems,
+    );
+    if (!messageId) return;
+    const messages = yield* projectionStore.getMessagesById(thread.id, [
+      messageId,
+      ...records.runs.map((run) => run.userMessageId),
+    ]);
+    if (
+      messages.has(messageId) ||
+      [...messages.values()].some((m) => COMPACT_COMMAND_PATTERN.test(m.text.trimStart()))
+    )
+      return;
+    return {
+      type: "message.dispatch",
+      commandId: CommandId.make(messageId),
+      threadId: thread.id,
+      messageId,
+      text: "/compact",
+      createdBy: "system",
+      creationSource: "server",
+      attachments: [],
+      modelSelection,
+      dispatchMode: { type: "start_immediately" },
+    } satisfies Extract<OrchestrationV2Command, { type: "message.dispatch" }>;
+  });
+
   const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
     function* (
       threadId: ThreadId,
@@ -2793,6 +2879,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             })),
         );
         return wakes.length > 0;
+      }
+      // Give the waiting message its turn even if a failing compact emitted another high reading.
+      if (
+        queuedMessage !== undefined &&
+        queuedRun.steerWhenReadyRunId === undefined &&
+        !failedRun?.userMessageId.startsWith("agy-auto-compact:")
+      ) {
+        const compact = yield* beforeSendCompaction(
+          projection.thread,
+          {
+            ...queuedRun,
+            ...queuedMessage,
+            delegatedCompletion: queuedMessage.delegatedCompletion,
+          },
+          modelSelection,
+          queuedRun.id,
+        );
+        if (compact) {
+          const events = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
+          const effects = yield* Ref.make<Array<PendingOrchestrationEffectV2>>([]);
+          yield* dispatchMessage(compact, events, effects);
+          yield* eventSink.writeWithEffects({
+            events: yield* Ref.get(events),
+            effects: yield* Ref.get(effects),
+          });
+          return;
+        }
       }
       // Move queued ordinals after runs that started while they waited to preserve transcript and checkpoint order.
       // Started runs have prompts; cancelled queued messages do not.
@@ -13520,6 +13633,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           updatedAt: now,
         },
       });
+      const preparedMessage =
+        state.providerThread.driver === "antigravity" && state.run.contextHandoffId === null
+          ? (yield* projectionStore
+              .getMessagesById(command.threadId, [state.run.userMessageId])
+              .pipe(mapDispatchError(command))).get(state.run.userMessageId)
+          : undefined;
+      const compact =
+        preparedMessage === undefined
+          ? undefined
+          : yield* beforeSendCompaction(
+              projection.thread,
+              {
+                ...state.run,
+                ...preparedMessage,
+                delegatedCompletion: preparedMessage.delegatedCompletion,
+              },
+              state.run.modelSelection,
+              state.run.id,
+            ).pipe(mapDispatchError(command));
       yield* emitEvent({
         type: "run.updated",
         threadId: command.threadId,
@@ -13527,8 +13659,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         nodeId: state.rootNode.id,
         providerInstanceId: state.run.providerInstanceId,
         occurredAt: now,
-        payload: { ...state.run, status: "starting" },
+        payload: compact
+          ? { ...state.run, status: "queued", queuePosition: 1 }
+          : { ...state.run, status: "starting" },
       });
+      if (compact) {
+        yield* dispatchMessage(compact, events, effects);
+        return;
+      }
       yield* Ref.update(effects, (existing) => [
         ...existing,
         {
@@ -17023,7 +17161,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 text: guestSend.text,
                 context: { version: 1 as const, records: [], guest: guestSend.guest },
               };
-        cancelUnsettledEffects = yield* dispatchMessage(dispatched, events, effects);
+        const compact =
+          command.dispatchMode.type === "defer_start"
+            ? undefined
+            : yield* beforeSendCompaction(
+                thread,
+                dispatched,
+                dispatched.modelSelection ?? thread.modelSelection,
+              ).pipe(mapDispatchError(command));
+        if (compact) yield* dispatchMessage(compact, events, effects);
+        cancelUnsettledEffects = yield* dispatchMessage(
+          compact
+            ? {
+                ...dispatched,
+                dispatchMode: { type: "queue_after_active" },
+                deliveryIntent: undefined,
+              }
+            : dispatched,
+          events,
+          effects,
+        );
         yield* recordSubagentFollowup(dispatched, events).pipe(mapDispatchError(command));
         break;
       }

@@ -14,28 +14,29 @@ function quotaText(percent: number) {
       : "text-muted-foreground";
 }
 
-function QuotaDetails({ limits }: { limits: ServerProviderUsageLimits }) {
+function QuotaDetails({
+  checkedAt,
+  groups,
+}: {
+  checkedAt: string;
+  groups: ReadonlyArray<{ title: string; windows: ServerProviderUsageLimits["windows"] }>;
+}) {
   const gt = useGT();
   const m = useMessages();
   const locale = useLocale();
   const now = Date.parse(`${useNowMinute()}:00Z`);
-  const checked = new Date(limits.checkedAt).toLocaleString(locale, {
+  const checked = new Date(checkedAt).toLocaleString(locale, {
     dateStyle: "medium",
     timeStyle: "short",
   });
   return (
     <div className="space-y-3 p-3 text-xs tabular-nums">
       <div className="text-muted-foreground">{gt`Usage`}</div>
-      {[true, false].map((gemini) => {
-        const windows = limits.windows
-          .filter((window) => window.id.startsWith("gemini-") === gemini)
-          .sort((a, b) => Number(b.kind === "weekly") - Number(a.kind === "weekly"));
+      {groups.map(({ title, windows }) => {
         if (!windows.length) return null;
         return (
-          <section key={String(gemini)} className="space-y-2">
-            <h3 className="font-semibold text-foreground">
-              {gemini ? gt`Gemini Models` : gt`Claude and GPT models`}
-            </h3>
+          <section key={title} className="space-y-2">
+            <h3 className="font-semibold text-foreground">{title}</h3>
             {windows.map((window) => {
               const percent = remainingPercent(window);
               const reset = window.resetsAt ? Date.parse(window.resetsAt) : 0;
@@ -75,7 +76,7 @@ function QuotaDetails({ limits }: { limits: ServerProviderUsageLimits }) {
   );
 }
 
-export function ComposerAntigravityQuota({
+export function ComposerWeeklyQuota({
   provider,
   model,
   multiple,
@@ -88,15 +89,27 @@ export function ComposerAntigravityQuota({
 }) {
   const gt = useGT();
   const limits = provider?.usageLimits;
-  if (multiple || provider?.driver !== "antigravity" || !limits || limits.unavailable) return null;
+  const driver = provider?.driver;
+  if (multiple || (driver !== "antigravity" && driver !== "codex") || !limits || limits.unavailable)
+    return null;
   const weekly = limits.windows.find(
-    (window) => window.kind === "weekly" && window.modelIds?.includes(model),
+    (window) =>
+      window.kind === "weekly" && (driver === "codex" || window.modelIds?.includes(model)),
   );
   if (!weekly) return null;
+  const groups =
+    driver === "codex"
+      ? [{ title: "Codex", windows: [weekly] }]
+      : [true, false].map((gemini) => ({
+          title: gemini ? gt`Gemini Models` : gt`Claude and GPT models`,
+          windows: limits.windows
+            .filter((window) => window.id.startsWith("gemini-") === gemini)
+            .sort((a, b) => Number(b.kind === "weekly") - Number(a.kind === "weekly")),
+        }));
   const percent = remainingPercent(weekly);
   return (
     <ComposerMetricPreview
-      details={<QuotaDetails limits={limits} />}
+      details={<QuotaDetails checkedAt={limits.checkedAt} groups={groups} />}
       trigger={
         <button
           type="button"

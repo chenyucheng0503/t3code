@@ -2,7 +2,7 @@ import { ProviderDriverKind, type ServerProviderUsageLimits } from "@t3tools/con
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
-import { ComposerAntigravityQuota } from "./ComposerAntigravityQuota";
+import { ComposerWeeklyQuota } from "./ComposerWeeklyQuota";
 
 vi.mock("../../hooks/useNowMinute", () => ({ useNowMinute: () => "2026-12-05T03:00" }));
 const limits: ServerProviderUsageLimits = {
@@ -41,7 +41,7 @@ const limits: ServerProviderUsageLimits = {
 };
 function quota(model = "gemini-x", driver = "antigravity", multiple = false, usageLimits = limits) {
   return (
-    <ComposerAntigravityQuota
+    <ComposerWeeklyQuota
       provider={{ driver: ProviderDriverKind.make(driver), usageLimits }}
       model={model}
       multiple={multiple}
@@ -78,7 +78,7 @@ it("switches quota with the selected model and shows reset times on focus", asyn
   );
   for (const hidden of [
     quota("unknown"),
-    quota("gemini-x", "codex"),
+    quota("gemini-x", "cursor"),
     quota("gemini-x", "antigravity", true),
     quota("gemini-x", "antigravity", false, { ...limits, unavailable: { reason: "probeFailed" } }),
   ]) {
@@ -91,4 +91,25 @@ it("shows the Chinese quota label and opens the details on hover", async () => {
   await using screen = await render(quota(), { locale: "zh" });
   await userEvent.hover(screen.getByRole("button", { name: "每周额度剩余 77%" }));
   await expect.element(page.getByText("剩余 99%", { exact: true })).toBeVisible();
+});
+
+it("shows the Codex account weekly allowance across models and hides it without a weekly window", async () => {
+  const session = { id: "primary", kind: "session", label: "Session", usedPercent: 12 } as const;
+  const weekly = {
+    id: "secondary",
+    kind: "weekly",
+    label: "Weekly",
+    usedPercent: 100,
+    resetsAt: "2026-12-10T00:00:00Z",
+  } as const;
+  const account = { checkedAt: limits.checkedAt, windows: [session, weekly] };
+  await using screen = await render(quota("gpt-x", "codex", false, account));
+  const button = screen.getByRole("button", { name: "Weekly limit: 0% left" });
+  await userEvent.hover(button);
+  await expect.element(page.getByText("Codex", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Resets in 4d 21h")).toBeVisible();
+  await screen.rerender(quota("gpt-y", "codex", false, account));
+  expect(button.element().textContent).toBe("0%");
+  await screen.rerender(quota("gpt-y", "codex", false, { ...account, windows: [session] }));
+  await expect.element(button).not.toBeInTheDocument();
 });

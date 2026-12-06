@@ -378,6 +378,32 @@ export function AppearanceSettingsPanel() {
           }
         />
         <SettingsRow
+          {...searchableSetting("composer-prism-glow")}
+          description={gt`Highlight the composer border with a pointer-reactive prismatic glow and subtle model-switch shimmer.`}
+          resetAction={
+            settings.composerPrismGlowEnabled !==
+            DEFAULT_UNIFIED_SETTINGS.composerPrismGlowEnabled ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset composer prism glow to default`}
+                onClick={() =>
+                  updateSettings({
+                    composerPrismGlowEnabled: DEFAULT_UNIFIED_SETTINGS.composerPrismGlowEnabled,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.composerPrismGlowEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ composerPrismGlowEnabled: Boolean(checked) })
+              }
+              aria-label={gt`Composer prism glow`}
+            />
+          }
+        />
+        <SettingsRow
           {...searchableSetting("math-rendering")}
           description={gt`Typeset LaTeX math, such as $x^2$ or \\[x^2\\], in messages and Markdown previews. The composer keeps TeX source editable.`}
           resetAction={

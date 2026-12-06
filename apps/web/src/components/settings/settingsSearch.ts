@@ -416,6 +416,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("reasoning effort thinking bars graph word label level composer")],
   },
   {
+    id: "composer-prism-glow",
+    title: msg("Composer prism glow"),
+    to: "/settings/appearance",
+    searchTerms: ["composer", "prism", "glow", "border", "rim", "light", "光效", "边框"],
+  },
+  {
     id: "math-rendering",
     title: msg("Render math"),
     to: "/settings/appearance",

@@ -141,6 +141,7 @@ import {
   useRetainedContextPayloads,
 } from "./composerContextUndo";
 import { ComposerBanner } from "./ComposerBanner";
+import { ComposerPrismGlow } from "./ComposerPrismGlow";
 import { ComposerSurface } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -4095,6 +4096,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           data-inline-resting-controls="true"
           className={composerProviderState.composerFrameClassName}
         >
+          <ComposerPrismGlow
+            enabled={
+              settings.composerPrismGlowEnabled &&
+              composerProviderState.composerFrameClassName !== "ultrathink-frame"
+            }
+            draftKey={composerDraftTargetKey}
+            provider={selectedProvider}
+            model={selectedModel}
+          />
           <div
             ref={composerSurfaceRef}
             data-chat-composer-surface="true"

@@ -15531,7 +15531,7 @@
   "8945d4f46f6f548f": "Restablecer la visualización del esfuerzo al valor predeterminado",
   "ed11c79aa6b8865d": "Visualización del esfuerzo",
   "09e3374ce6e149d0": "Palabra (predeterminado)",
-  "2fc7eea463869331": "Highlight the composer border with a pointer-reactive prismatic glow and subtle model-switch shimmer.",
+  "38940049f9916c76": "Mientras se ejecuta una tarea, el borde del editor emite un suave resplandor multicolor que aumenta y disminuye.",
   "68789a81b144bb76": "Reset composer prism glow to default",
   "dae7b85b7d4200dc": "Composer prism glow",
   "b39959839820cb3f": "Compone matemáticas LaTeX, como $x^2$ o \\[x^2\\], en los mensajes y las vistas previas de Markdown. El cuadro de mensaje mantiene editable el código TeX.",

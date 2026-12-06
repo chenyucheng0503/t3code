@@ -14701,7 +14701,7 @@
   "8945d4f46f6f548f": "추론 수준 표시 기본값으로 재설정",
   "ed11c79aa6b8865d": "추론 수준 표시",
   "09e3374ce6e149d0": "단어(기본값)",
-  "2fc7eea463869331": "Highlight the composer border with a pointer-reactive prismatic glow and subtle model-switch shimmer.",
+  "38940049f9916c76": "작업이 실행되는 동안 입력창 테두리에서 은은한 무지갯빛이 천천히 밝아졌다 어두워집니다.",
   "68789a81b144bb76": "Reset composer prism glow to default",
   "dae7b85b7d4200dc": "Composer prism glow",
   "b39959839820cb3f": "메시지와 Markdown 미리 보기에서 $x^2$ 또는 \\[x^2\\] 같은 LaTeX 수식을 조판합니다. 입력창에서는 TeX 소스를 편집할 수 있게 유지합니다.",

@@ -141,6 +141,7 @@ import {
   useRetainedContextPayloads,
 } from "./composerContextUndo";
 import { ComposerBanner } from "./ComposerBanner";
+import { shouldShowComposerPrism } from "./composerPrismGlow.logic";
 import { ComposerPrismGlow } from "./ComposerPrismGlow";
 import { ComposerSurface } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
@@ -446,6 +447,7 @@ export interface ChatComposerProps {
   forceExpandedOnMobile: boolean;
   projectSelectionRequired: boolean;
 
+  runtimeStatus: NonNullable<Thread["runtime"]>["status"] | undefined;
   phase: SessionPhase;
   canInterrupt: boolean;
   isSendBusy: boolean;
@@ -602,6 +604,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     readPromptHistory,
     forceExpandedOnMobile,
     projectSelectionRequired,
+    runtimeStatus,
     phase,
     canInterrupt,
     isSendBusy,
@@ -4093,17 +4096,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       <div className="relative">
         <ComposerSurface.Main
           ref={composerMainSurfaceRef}
+          data-composer-file-over={isDragOverComposer || undefined}
           data-inline-resting-controls="true"
           className={composerProviderState.composerFrameClassName}
         >
           <ComposerPrismGlow
-            enabled={
-              settings.composerPrismGlowEnabled &&
-              composerProviderState.composerFrameClassName !== "ultrathink-frame"
-            }
-            draftKey={composerDraftTargetKey}
-            provider={selectedProvider}
-            model={selectedModel}
+            running={shouldShowComposerPrism({
+              enabled: settings.composerPrismGlowEnabled && !isDragOverComposer,
+              frameClassName: composerProviderState.composerFrameClassName,
+              runtimeStatus,
+              pendingApprovals: pendingApprovals.length,
+              pendingUserInputs: pendingUserInputs.length,
+            })}
           />
           <div
             ref={composerSurfaceRef}

@@ -379,7 +379,7 @@ export function AppearanceSettingsPanel() {
         />
         <SettingsRow
           {...searchableSetting("composer-prism-glow")}
-          description={gt`Highlight the composer border with a pointer-reactive prismatic glow and subtle model-switch shimmer.`}
+          description={gt`Highlight the composer border with a soft breathing prismatic glow while a task is running.`}
           resetAction={
             settings.composerPrismGlowEnabled !==
             DEFAULT_UNIFIED_SETTINGS.composerPrismGlowEnabled ? (

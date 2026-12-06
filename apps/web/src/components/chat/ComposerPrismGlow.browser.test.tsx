@@ -1,77 +1,109 @@
-import { ProviderDriverKind } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
+import { cdp } from "vite-plus/test/browser";
 import "~/index.css";
-import { render, fakeTimers } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
+import { ComposerSurface } from "./ComposerSurface";
 import { ComposerPrismGlow } from "./ComposerPrismGlow";
 
-const props = {
-  enabled: true,
-  draftKey: "thread-a",
-  provider: ProviderDriverKind.make("codex"),
-  model: "one",
-};
+it("only subscribes in an eligible run, and pauses and releases the layers on exit", async () => {
+  using focused = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  using visible = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  using listeners = vi.spyOn(window, "addEventListener");
+  using docListeners = vi.spyOn(document, "addEventListener");
+  await using screen = await render(<ComposerPrismGlow running={false} />, { router: false });
+  expect(screen.container.childElementCount).toBe(0);
+  expect(listeners.mock.calls.some(([event]) => event === "focus" || event === "blur")).toBe(false);
+  expect(docListeners.mock.calls.some(([event]) => event === "visibilitychange")).toBe(false);
 
-function move(clientX: number, clientY: number) {
-  window.dispatchEvent(new PointerEvent("pointermove", { clientX, clientY }));
-}
+  using _timers = fakeTimers();
+  for (const exit of ["blur", "hidden", "stop"]) {
+    await screen.rerender(<ComposerPrismGlow running />);
+    const overlay = screen.container.querySelector<HTMLElement>(".composer-prism")!;
+    const aura = overlay.querySelector<HTMLElement>(".composer-prism-aura")!;
+    const rim = overlay.querySelector<HTMLElement>(".composer-prism-rim")!;
+    expect(getComputedStyle(aura).animationName).toBe("composer-prism-breathe");
+    expect(getComputedStyle(rim).animationPlayState).toBe("running");
 
-it("lights the nearest edge on approach and clears it on exit or blur", async () => {
-  await using screen = await render(
-    <div className="relative h-20 w-48">
-      <input aria-label="Prompt" />
-      <ComposerPrismGlow {...props} />
-    </div>,
-  );
-  const rim = screen.container.querySelector<HTMLElement>(".composer-prism")!;
-  const restingShadow = getComputedStyle(rim).boxShadow;
-  await screen.getByRole("textbox", { name: "Prompt" }).click();
-  await vi.waitFor(() => expect(getComputedStyle(rim).boxShadow).not.toBe(restingShadow));
-  expect(getComputedStyle(rim, "::before").backgroundImage).toContain("radial-gradient");
-  const rect = rim.getBoundingClientRect();
-  for (const deactivate of [
-    () => move(rect.right + 241, rect.top),
-    () => document.documentElement.dispatchEvent(new PointerEvent("pointerleave")),
-    () => window.dispatchEvent(new Event("blur")),
-  ]) {
-    move(rect.right + 20, rect.top + 10);
-    await vi.waitFor(() =>
-      expect(rim.style.getPropertyValue("--composer-prism-px")).toBe(`${rect.width + 20}px`),
-    );
-    expect(rim.dataset.prismActive).toBe("true");
-    expect(rim.style.getPropertyValue("--composer-prism-py")).toBe("10px");
-    move(rect.left + 10, rect.top + 5);
-    await vi.waitFor(() => expect(rim.style.getPropertyValue("--composer-prism-px")).toBe("10px"));
-    deactivate();
-    await vi.waitFor(() => expect(rim.dataset.prismActive).toBeUndefined());
+    if (exit === "stop") {
+      await screen.rerender(<ComposerPrismGlow running={false} />);
+    } else if (exit === "blur") {
+      focused.mockReturnValue(false);
+      await act(() => {
+        window.dispatchEvent(new Event("blur"));
+      });
+    } else {
+      visible.mockReturnValue("hidden");
+      await act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    }
+    expect(overlay.hasAttribute("data-fading")).toBe(true);
+    expect(getComputedStyle(overlay).transitionDuration).toBe("0.22s");
+    expect(getComputedStyle(aura).animationPlayState).toBe("paused");
+    expect(getComputedStyle(rim).animationPlayState).toBe("paused");
+    await act(() => vi.advanceTimersByTimeAsync(220));
+    expect(screen.container.childElementCount).toBe(0);
+
+    if (exit !== "stop") {
+      focused.mockReturnValue(true);
+      visible.mockReturnValue("visible");
+      await act(() => {
+        if (exit === "blur") window.dispatchEvent(new Event("focus"));
+        else document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(screen.container.querySelector(".composer-prism")).not.toBeNull();
+    }
+  }
+  expect(listeners.mock.calls.some(([event]) => event === "pointermove")).toBe(false);
+});
+
+it("keeps just a static visible rim under reduced motion", async () => {
+  using _focused = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const session = cdp();
+  await session.send("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+  });
+  try {
+    await using screen = await render(<ComposerPrismGlow running />);
+    const rim = screen.container.querySelector<HTMLElement>(".composer-prism-rim")!;
+    const aura = screen.container.querySelector<HTMLElement>(".composer-prism-aura")!;
+    expect(getComputedStyle(aura).display).toBe("none");
+    expect(getComputedStyle(rim).animationName).toBe("none");
+    expect(Number(getComputedStyle(rim).opacity)).toBeGreaterThan(0);
+    using _timers = fakeTimers();
+    await screen.rerender(<ComposerPrismGlow running={false} />);
+    await act(() => vi.advanceTimersByTimeAsync(220));
+    expect(screen.container.childElementCount).toBe(0);
+  } finally {
+    await session.send("Emulation.setEmulatedMedia", { features: [] });
   }
 });
 
-it("restarts a one-shot sheen only within the same thread and drops it when disabled", async () => {
-  await using screen = await render(<ComposerPrismGlow {...props} />);
-  using _timers = fakeTimers();
-  const rim = screen.container.querySelector<HTMLElement>(".composer-prism")!;
-  expect(rim.dataset.prismFlash).toBeUndefined();
-  await screen.rerender(<ComposerPrismGlow {...props} model="two" />);
-  expect(rim.dataset.prismFlash).toBe("true");
-  vi.advanceTimersByTime(480);
-  expect(rim.dataset.prismFlash).toBeUndefined();
-  await screen.rerender(<ComposerPrismGlow {...props} draftKey="thread-b" />);
-  expect(rim.dataset.prismFlash).toBeUndefined();
-  await screen.rerender(<ComposerPrismGlow {...props} enabled={false} />);
-  expect(screen.container.querySelector(".composer-prism")).toBeNull();
-});
-
-it("skips pointer tracking and model flashes with reduced motion", async () => {
-  const matchMedia = window.matchMedia.bind(window);
-  using _media = vi
-    .spyOn(window, "matchMedia")
-    .mockImplementation((query) =>
-      matchMedia(query === "(prefers-reduced-motion: reduce)" ? "all" : query),
-    );
-  using listeners = vi.spyOn(window, "addEventListener");
-  await using screen = await render(<ComposerPrismGlow {...props} />);
-  await screen.rerender(<ComposerPrismGlow {...props} model="two" />);
-  const rim = screen.container.querySelector<HTMLElement>(".composer-prism")!;
-  expect(listeners.mock.calls.some(([type]) => type === "pointermove")).toBe(false);
-  expect(rim.dataset.prismFlash).toBeUndefined();
+it("extends the halo beyond the rounded surface without clipping or growing the composer", async () => {
+  using _focused = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const composer = (running: boolean) => (
+    <ComposerSurface.Shell>
+      <ComposerSurface.Host>
+        <ComposerSurface.Main>
+          <ComposerPrismGlow running={running} />
+          <div className="h-12" />
+        </ComposerSurface.Main>
+      </ComposerSurface.Host>
+    </ComposerSurface.Shell>
+  );
+  await using screen = await render(composer(false));
+  const main = screen.container.querySelector<HTMLElement>("[data-chat-composer-main-surface]")!;
+  const initial = main.getBoundingClientRect();
+  await screen.rerender(composer(true));
+  const overlay = main.querySelector<HTMLElement>(".composer-prism")!;
+  const aura = overlay.querySelector<HTMLElement>(".composer-prism-aura")!;
+  expect(main.getBoundingClientRect().toJSON()).toEqual(initial.toJSON());
+  expect(aura.getBoundingClientRect().left).toBe(initial.left - 2);
+  expect(getComputedStyle(aura).filter).toBe("blur(6px)");
+  expect(getComputedStyle(overlay).borderRadius).toBe(getComputedStyle(main).borderRadius);
+  for (const surface of screen.container.querySelectorAll(
+    "[data-slot], [data-chat-composer-main-surface]",
+  )) {
+    expect(getComputedStyle(surface).overflow).toBe("visible");
+  }
 });

@@ -15570,7 +15570,7 @@
   "8945d4f46f6f548f": "Redefinir a exibição do esforço para o padrão",
   "ed11c79aa6b8865d": "Exibição do esforço",
   "09e3374ce6e149d0": "Palavra (padrão)",
-  "2fc7eea463869331": "Highlight the composer border with a pointer-reactive prismatic glow and subtle model-switch shimmer.",
+  "38940049f9916c76": "Enquanto uma tarefa está em execução, a borda do campo de mensagem pulsa suavemente nas cores do arco-íris.",
   "68789a81b144bb76": "Reset composer prism glow to default",
   "dae7b85b7d4200dc": "Composer prism glow",
   "b39959839820cb3f": "Formata matemática em LaTeX, como $x^2$ ou \\[x^2\\], nas mensagens e nas pré-visualizações de Markdown. O editor de mensagens mantém o código TeX editável.",

@@ -170,7 +170,12 @@ export function resolveUsageLimitsAfterProbe(input: {
   readonly probed: ServerProviderUsageLimits | undefined;
 }): ServerProviderUsageLimits | undefined {
   const { published, probed } = input;
-  if (probed?.unavailable?.reason === "probeFailed" && published && !published.unavailable) {
+  if (
+    probed?.unavailable?.reason === "probeFailed" &&
+    published &&
+    !published.unavailable &&
+    !published.needsUsageAccess
+  ) {
     return {
       ...published,
       refreshFailure: {
@@ -186,6 +191,7 @@ export function resolveUsageLimitsAfterProbe(input: {
   if (
     published &&
     !published.unavailable &&
+    !probed.needsUsageAccess &&
     Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
   ) {
     return { ...limits, checkedAt: published.checkedAt, windows: published.windows };

@@ -2,7 +2,6 @@ import type { EnvironmentId, OrchestrationV2Run, RunId } from "@t3tools/contract
 import { useSyncExternalStore } from "react";
 
 import type { Thread } from "../../types";
-import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useServerConfigs } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
@@ -25,7 +24,7 @@ const dismissKey = (environmentId: EnvironmentId, runId: RunId) => `${environmen
  * the comparison skips to the last run that ran. Detail can lag the shell, so it skips only once
  * the runs include that cancelled run.
  */
-export function offeredPromptSuggestion<Suggestion extends { readonly runId: RunId }>(
+function offeredPromptSuggestion<Suggestion extends { readonly runId: RunId }>(
   suggestion: Suggestion | null | undefined,
   latestRun: Thread["latestRun"] | undefined,
   runs: ReadonlyArray<OrchestrationV2Run>,
@@ -70,11 +69,9 @@ export function usePromptSuggestion(
   runs: ReadonlyArray<OrchestrationV2Run>,
 ): { readonly suggestion: string | null; readonly dismiss: () => void } {
   const enabled = useServerConfigs().get(environmentId)?.settings.promptSuggestionsEnabled === true;
-  // Suggestions target keyboard and mouse setups, so skip devices with no mouse or trackpad at all.
-  const hasFinePointer = useMediaQuery("(any-pointer: fine)");
   const { data } = useEnvironmentQuery(
     // A local draft has no run, and so no suggestion, until its first send.
-    enabled && hasFinePointer && thread?.latestRun
+    enabled && thread?.latestRun
       ? orchestrationEnvironment.v2.promptSuggestion({
           environmentId,
           input: { threadId: thread.id },

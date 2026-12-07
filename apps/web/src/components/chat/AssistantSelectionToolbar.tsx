@@ -5,7 +5,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { MessagesSquareIcon, QuoteIcon } from "lucide-react";
+import { MessagesSquareIcon, QuoteIcon, Volume2Icon } from "lucide-react";
 import { use, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -29,12 +29,18 @@ export function AssistantSelectionToolbar({
   onCite,
   onCiteToSideChat,
   sideChatDisabledReason,
+  readFromHere,
 }: {
   onCiteToSideChat?: ((citation: AssistantCitation) => Promise<boolean>) | undefined;
   sideChatDisabledReason?: string | null | undefined;
   viewport: HTMLElement | null;
   threadRef: ScopedThreadRef;
-  onCite: (citation: AssistantCitation, sourceAnchor: AssistantCitationSourceAnchor) => boolean;
+  onCite?: (citation: AssistantCitation, sourceAnchor: AssistantCitationSourceAnchor) => boolean;
+  /** Reads a reply aloud from the start of the selection. */
+  readFromHere?: {
+    readonly canRead: (messageId: MessageId) => boolean;
+    readonly read: (messageId: MessageId, node: Node, offset: number) => void;
+  };
 }) {
   const [selection, setSelection] = useState<{
     citation: AssistantCitation;
@@ -56,7 +62,7 @@ export function AssistantSelectionToolbar({
     setSelection(null);
   };
   const quote = () => {
-    if (!selection || tooLong || !onCite(selection.citation, selection.sourceAnchor)) return;
+    if (!selection || tooLong || !onCite?.(selection.citation, selection.sourceAnchor)) return;
     window.getSelection()?.removeAllRanges();
     dismiss();
   };
@@ -194,12 +200,11 @@ export function AssistantSelectionToolbar({
     actionsRef.current = actions;
     const focusActions = (event: KeyboardEvent) => {
       const toolbar = toolbarRef.current;
-      if (event.isComposing || event.defaultPrevented || !toolbar || quoteRef.current?.disabled)
-        return;
+      if (event.isComposing || event.defaultPrevented || !toolbar) return;
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) {
         const key = event.key.toLowerCase();
         if (
-          key === "l" ||
+          (key === "l" && quoteRef.current && !quoteRef.current.disabled) ||
           (key === "e" && sideQuoteRef.current && !sideQuoteRef.current.disabled)
         ) {
           event.preventDefault();
@@ -219,9 +224,11 @@ export function AssistantSelectionToolbar({
       ) {
         return;
       }
+      const action = toolbar.querySelector<HTMLButtonElement>("button:enabled");
+      if (!action) return;
       event.preventDefault();
       event.stopPropagation();
-      quoteRef.current?.focus({ preventScroll: true });
+      action.focus({ preventScroll: true });
     };
     // A visible embedded timeline owns shortcuts only while its selection toolbar exists.
     if (!hiddenThread) document.addEventListener("keydown", focusActions, true);
@@ -235,9 +242,20 @@ export function AssistantSelectionToolbar({
   }, [hiddenThread, threadRef, viewport]);
 
   if (!selection) return null;
+  const { messageId } = selection.citation;
+  const readable = readFromHere?.canRead(messageId) === true;
+  const read = () => {
+    const { range } = selection.sourceAnchor;
+    readFromHere?.read(messageId, range.startContainer, range.startOffset);
+    window.getSelection()?.removeAllRanges();
+    dismiss();
+  };
+  if (!onCite && !onCiteToSideChat && !readable) return null;
   return createPortal(
     <div
       ref={toolbarRef}
+      role="toolbar"
+      aria-label={gt`Selection actions`}
       className="fixed z-50 flex w-max max-w-[calc(100vw-1rem)] gap-1"
       style={{ left: selection.position.x, top: selection.position.y }}
       onPointerDown={(event) => event.preventDefault()}
@@ -249,21 +267,25 @@ export function AssistantSelectionToolbar({
         }
       }}
     >
-      <Button
-        ref={quoteRef}
-        type="button"
-        size="xs"
-        variant="glass"
-        disabled={tooLong}
-        aria-label={tooLong ? gt`Selection is too long to quote` : gt`Quote selection in composer`}
-        aria-keyshortcuts="Meta+L Control+L"
-        onClick={quote}
-      >
-        <QuoteIcon aria-hidden="true" className="size-3.5" />
-        {tooLong
-          ? gt`Shorten selection`
-          : gt({ context: "verb, button that quotes the selected text" })`Quote`}
-      </Button>
+      {onCite ? (
+        <Button
+          ref={quoteRef}
+          type="button"
+          size="xs"
+          variant="glass"
+          disabled={tooLong}
+          aria-label={
+            tooLong ? gt`Selection is too long to quote` : gt`Quote selection in composer`
+          }
+          aria-keyshortcuts="Meta+L Control+L"
+          onClick={quote}
+        >
+          <QuoteIcon aria-hidden="true" className="size-3.5" />
+          {tooLong
+            ? gt`Shorten selection`
+            : gt({ context: "verb, button that quotes the selected text" })`Quote`}
+        </Button>
+      ) : null}
       {onCiteToSideChat && !tooLong ? (
         <SharedTooltipTrigger
           disabled={!sideChatDisabledReason}
@@ -289,6 +311,12 @@ export function AssistantSelectionToolbar({
             </span>
           }
         />
+      ) : null}
+      {readable ? (
+        <Button type="button" size="xs" variant="glass" onClick={read}>
+          <Volume2Icon aria-hidden="true" className="size-3.5" />
+          {gt`Read from here`}
+        </Button>
       ) : null}
     </div>,
     document.body,

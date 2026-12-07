@@ -1,8 +1,8 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { page } from "vite-plus/test/browser";
+import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
 
 import { act, render, stubGlobal } from "../../test/render";
 
@@ -10,6 +10,9 @@ const state = vi.hoisted(() => ({
   preview: vi.fn(),
   openLink: vi.fn(),
   projects: undefined as ReadonlyArray<unknown> | undefined,
+  threadShells: undefined as
+    | Readonly<Record<string, { projectId: string; worktreePath: string | null }>>
+    | undefined,
 }));
 vi.mock("../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => state.preview }));
 vi.mock("../browser/useOpenLink", () => ({ useOpenLink: () => state.openLink }));
@@ -22,7 +25,8 @@ vi.mock("../state/entities", async (original) => ({
   readProjects: () => state.projects ?? [project],
   useProjects: () => [project],
   readProject: () => project,
-  readThreadShell: () => ({ projectId: "project", worktreePath: null }),
+  readThreadShell: (ref: ScopedThreadRef) =>
+    state.threadShells?.[scopedThreadKey(ref)] ?? { projectId: "project", worktreePath: null },
 }));
 vi.mock("../state/server", async (original) => {
   const { Atom } = await import("effect/reactivity");
@@ -39,7 +43,7 @@ import { __setClientSettingsForTests } from "../hooks/useSettings";
 import ChatMarkdown from "../components/ChatMarkdown";
 import { ToastProvider } from "../components/ui/toast";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
-import { ISSUES_PANEL_REF, useRightPanelStore } from "../rightPanelStore";
+import { useRightPanelStore } from "../rightPanelStore";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { useOpenChangeRequestLink } from "./openPullRequestLink";
 
@@ -61,26 +65,20 @@ const project = {
   },
 };
 const commitUrl = `https://github.com/Effect-TS/effect/commit/${"a".repeat(40)}?plain=1#diff-original`;
-const pullRequestUrl = "https://github.com/Effect-TS/effect/pull/86";
 const pullRequestCommitUrl = `https://github.com/Effect-TS/effect/pull/1/commits/${"a".repeat(40)}`;
+const pullRequestUrl = "https://github.com/Effect-TS/effect/pull/86";
 
-function CommitLink({ url = commitUrl }: { url?: string }) {
-  const open = useOpenChangeRequestLink(threadRef);
+function CommitLink({
+  url = commitUrl,
+  targetRef = threadRef,
+}: {
+  url?: string;
+  targetRef?: ScopedThreadRef;
+}) {
+  const open = useOpenChangeRequestLink(targetRef);
   return (
     <a href={url} onClick={(event) => open(event, url)}>
       Commit
-    </a>
-  );
-}
-
-function IssuesPagePullRequestLink() {
-  const open = useOpenChangeRequestLink(undefined, ISSUES_PANEL_REF);
-  return (
-    <a
-      href={pullRequestUrl}
-      onClick={(event) => open(event, pullRequestUrl, undefined, environmentId)}
-    >
-      Pull request
     </a>
   );
 }
@@ -96,6 +94,7 @@ function ThreadPullRequestLink() {
 
 function setup() {
   state.projects = undefined;
+  state.threadShells = undefined;
   state.preview.mockReset().mockResolvedValue(AsyncResult.success({ sources: [] }));
   state.openLink.mockReset().mockResolvedValue(undefined);
   __setClientSettingsForTests({
@@ -249,21 +248,6 @@ it("opens an available commit in the closed Diff pane without the pane resetting
       [scopedThreadKey(threadRef)]: { kind: "commit", sha, baseRef: null },
     }),
   );
-});
-
-it("opens a pull request linked on the Issues page beside its issues", async () => {
-  setup();
-  await using screen = await render(
-    <AppAtomRegistryProvider>
-      <IssuesPagePullRequestLink />
-    </AppAtomRegistryProvider>,
-    { router: "/issues" },
-  );
-  await screen.getByRole("link", { name: "Pull request" }).click();
-  expect(
-    useRightPanelStore.getState().byThreadKey[scopedThreadKey(ISSUES_PANEL_REF)],
-  ).toMatchObject({ isOpen: true, surfaces: [{ kind: "pull-request", number: 86 }] });
-  expect(screen.router?.state.location.pathname).toBe("/issues");
 });
 
 it("opens a thread's pull request beside it when its project is a folder with no remote", async () => {

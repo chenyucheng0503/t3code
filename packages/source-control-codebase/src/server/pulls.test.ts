@@ -10,6 +10,8 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import { makeCli, type Cli } from "./cli.ts";
 
+const decodeMR = S.decodeSync(MR);
+
 const cliWithProcess = (run: SourceControlHost.SourceControlHost["Service"]["process"]["run"]) =>
   makeCli.pipe(
     Effect.provideService(SourceControlHost.SourceControlHost, {
@@ -79,7 +81,7 @@ it.effect("merges independently paged states in update order without dropping su
 );
 
 it("reads localized names and picks the highest MR version after a push", () => {
-  const mr = S.decodeSync(MR)({
+  const mr = decodeMR({
     ...fixture(1, "open"),
     CreatedBy: { Username: "user", DisplayName: { Content: "Example" } },
     Versions: [

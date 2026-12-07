@@ -16,7 +16,7 @@ export function useSidebarProjectGroups() {
   const sortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
   // Activity order lags a running thread's streaming ticks until its next
   // real change; reading every tick re-rendered the whole sidebar with it.
-  const threads = useQuietThreadShells(sortOrder !== "manual");
+  const threads = useQuietThreadShells(false, sortOrder !== "manual");
   const delegatedUnderParent = useDelegatedUnderParent();
   const projectOrder = useUiStateStore((store) => store.projectOrder);
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);

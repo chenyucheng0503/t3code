@@ -119,6 +119,7 @@ export interface TranscriptionPostProcessingResult {
 }
 
 export interface NextTurnSuggestionGenerationInput {
+  readonly instructions?: string | undefined;
   readonly cwd: string;
   readonly initialUserMessage?: string | undefined;
   readonly recentTurns: ReadonlyArray<{

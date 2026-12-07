@@ -190,6 +190,7 @@ export const start = Effect.fn("PromptSuggestionWorker.start")(function* () {
       .generateNextTurnSuggestion({
         cwd,
         projectId: thread.projectId,
+        instructions: settings.promptSuggestionInstructions,
         modelSelection: resolvePromptSuggestionModelSelection(settings),
         ...conversationContext(
           data,

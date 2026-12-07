@@ -1,3 +1,4 @@
+import { nextTurnSuggestionInstructions } from "@t3tools/contracts/settings";
 import {
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   ProjectId,
@@ -284,9 +285,10 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
             ? Effect.sync(() => ({ config, environment: { ...process.env }, revision: "1" }))
             : undefined,
         );
-        const predict = () =>
+        const predict = (instructions?: string) =>
           service.generateNextTurnSuggestion({
             cwd: dir,
+            instructions,
             recentTurns: [{ role: "user", text: mode }],
             modelSelection: createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna", [
               { id: "serviceTier", value: "priority" },
@@ -294,11 +296,13 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
           });
         if (mode === "warm" || mode === "managed") {
           expect(yield* predict()).toEqual({ suggestion: "运行测试" });
-          expect(yield* predict()).toEqual({ suggestion: "运行测试" });
+          expect(yield* predict(" Custom prediction. ")).toEqual({ suggestion: "运行测试" });
           const calls = (yield* fs.readFileString(log)).trim().split("\n");
           expect(calls.filter((line) => line === "app-server")).toHaveLength(1);
           expect(calls.filter((line) => line === "initialize")).toHaveLength(1);
           expect(calls.filter((line) => line === "mcp list")).toHaveLength(1);
+          expect(calls).toContain(JSON.stringify(nextTurnSuggestionInstructions));
+          expect(calls).toContain(JSON.stringify("Custom prediction."));
           expect(calls.filter((line) => line === "thread/start")).toHaveLength(2);
           yield* probe.started;
           yield* TestClock.adjust("10 minutes");

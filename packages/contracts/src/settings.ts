@@ -1476,6 +1476,20 @@ const TextGenerationModelSelection = ModelSelection.pipe(
   ),
 );
 
+export const nextTurnSuggestionInstructions = `Predict the exact next message the user would type in the input box. Output it only if you are confident they would send it nearly as written.
+
+It must be one of:
+1. A concrete next action toward the user's original goal (e.g. run the tests, apply the same fix to X, retry the failed command, commit).
+2. A specific question that seeks new information about a gap, risk or detail the assistant left unresolved.
+
+Never output acknowledgment, thanks, praise, agreement, evaluation, or a summary or restatement of the assistant's reply (e.g. "OK got it", "makes sense", "so the cause was X"). Never repeat finished work, re-ask answered questions, start an unrelated task, or invent preferences or approvals the user has not shown.
+
+Base the prediction on what remains between the original goal and what is done: unfinished plan steps, failed commands, changes not yet tested. If the assistant proposed one concrete next step, you may name that action. If several next steps are equally likely, choose none.
+
+Return nothing if the task looks complete, the assistant asked the user to choose between options or provide new facts, there was a misunderstanding, or you are unsure.
+
+Match the language of the user's latest message. Write as the user, as an imperative or a question, at most 25 Chinese characters or 16 English words, on one line, with no tools, quotes, Markdown or explanation.`;
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1655,6 +1669,7 @@ export const ServerSettings = Schema.Struct({
   ghqCloneLayout: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   textGenerationModelSelection: TextGenerationModelSelection,
   promptSuggestionModelSelection: TextGenerationModelSelection,
+  promptSuggestionInstructions: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   threadTitleInstructions: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   branchNamingMode: BranchNamingMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("static" as const)),
@@ -2062,6 +2077,7 @@ export const ServerSettingsPatch = Schema.Struct({
   addProjectBaseDirectory: Schema.optionalKey(TrimmedString),
   ghqCloneLayout: Schema.optionalKey(Schema.Boolean),
   promptSuggestionModelSelection: Schema.optionalKey(ModelSelectionPatch),
+  promptSuggestionInstructions: Schema.optionalKey(TrimmedString),
   textGenerationModelSelection: Schema.optionalKey(ModelSelectionPatch),
   threadTitleInstructions: Schema.optionalKey(TrimmedString),
   branchNamingMode: Schema.optionalKey(BranchNamingMode),

@@ -1,3 +1,6 @@
+import { useRef } from "react";
+import { nextTurnSuggestionInstructions } from "@t3tools/contracts/settings";
+import { Textarea } from "../ui/textarea";
 import { msg } from "gt-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { useAuth } from "@clerk/react";
@@ -58,6 +61,7 @@ export function LabsSettingsPanel() {
         <WorkflowSkippedRunsRow />
         <PromptSuggestionsRow />
         <PromptSuggestionModelRow />
+        <PromptSuggestionInstructionsRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
         <AgentFeedbackRow />
@@ -314,6 +318,56 @@ function PromptSuggestionsRow() {
         />
       }
     />
+  );
+}
+
+export function PromptSuggestionInstructionsRow() {
+  const gt = useGT();
+  const setting = useSearchableSetting();
+  const { promptSuggestionInstructions: saved } = useScopedSettings();
+  const mixed = useScopedSettingsMixed(["promptSuggestionInstructions"]);
+  const { targets } = useSettingsScope();
+  const scopeKey = targets.map((target) => target.environmentId).join(",");
+  const update = useUpdateScopedSettings();
+  const edited = useRef(false);
+  return (
+    <SettingsRow
+      serverScoped
+      settingKeys={["promptSuggestionInstructions"]}
+      {...setting("prompt-suggestion-instructions")}
+      description={gt`Customize how Codex and text generators predict your next message. Clear or reset to restore the built-in prompt. Claude uses its own suggestions.`}
+      resetAction={
+        mixed || saved ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset prompt suggestion instructions`}
+            onClick={() => update({ promptSuggestionInstructions: "" })}
+          />
+        ) : null
+      }
+    >
+      <div className="mt-3 max-w-2xl pb-3.5">
+        <Textarea
+          key={`${scopeKey}:${mixed}:${saved}`}
+          aria-label={gt`Prompt suggestion instructions`}
+          rows={8}
+          defaultValue={mixed ? "" : saved || nextTurnSuggestionInstructions}
+          placeholder={
+            mixed ? gt`Mixed. Enter instructions to apply to all selected targets.` : undefined
+          }
+          onChange={() => {
+            edited.current = true;
+          }}
+          onBlur={(event) => {
+            if (!edited.current) return;
+            edited.current = false;
+            const text = event.currentTarget.value.trim();
+            const value = text === nextTurnSuggestionInstructions ? "" : text;
+            event.currentTarget.value = value || nextTurnSuggestionInstructions;
+            if (mixed || value !== saved) update({ promptSuggestionInstructions: value });
+          }}
+        />
+      </div>
+    </SettingsRow>
   );
 }
 

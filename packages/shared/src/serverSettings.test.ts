@@ -1143,3 +1143,18 @@ describe("resolvePromptSuggestionModelSelection", () => {
     ).toBeUndefined();
   });
 });
+
+it("loads old settings and applies and clears custom prompt suggestion instructions", () => {
+  const settings = decodeServerSettings({});
+  expect(settings.promptSuggestionInstructions).toBe("");
+  const instructions = "分段说明\n".repeat(1500).trim();
+  const updated = applyServerSettingsPatch(
+    settings,
+    decodeServerSettingsPatch({ promptSuggestionInstructions: instructions }),
+  );
+  expect(updated.promptSuggestionInstructions).toBe(instructions);
+  expect(
+    applyServerSettingsPatch(updated, { promptSuggestionInstructions: "" })
+      .promptSuggestionInstructions,
+  ).toBe("");
+});

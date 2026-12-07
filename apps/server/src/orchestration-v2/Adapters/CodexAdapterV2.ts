@@ -8,7 +8,10 @@ import {
 } from "../../provider/CodexThreadRevert.ts";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
-import { nextTurnSuggestionInstructions } from "@t3tools/provider-core/server/textGenerationPrompts";
+import {
+  nextTurnSuggestionInstructions,
+  resolveNextTurnSuggestionInstructions,
+} from "@t3tools/provider-core/server/textGenerationPrompts";
 import { sanitizeNextTurnSuggestion } from "@t3tools/provider-core/server/textGenerationUtils";
 import { repeatsAttachmentPrompt } from "./promptSuggestion.ts";
 import {
@@ -2780,7 +2783,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               .request("thread/sample", {
                 threadId: nativeThreadId,
                 expectedTurnId: nativeTurnId,
-                prompt: CODEX_PROMPT_SUGGESTION_PROMPT,
+                prompt: resolveNextTurnSuggestionInstructions(
+                  yield* input.promptSuggestionInstructions ?? Effect.succeed(""),
+                ),
                 effort: "low",
               })
               .pipe(

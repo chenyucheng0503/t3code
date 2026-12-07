@@ -1,7 +1,7 @@
 import type { NextTurnSuggestionGenerationInput } from "@t3tools/provider-core/server/textGeneration";
 import {
   nextTurnSuggestionContext,
-  nextTurnSuggestionInstructions,
+  resolveNextTurnSuggestionInstructions,
 } from "@t3tools/provider-core/server/textGenerationPrompts";
 import { sanitizeNextTurnSuggestion } from "@t3tools/provider-core/server/textGenerationUtils";
 import { TextGenerationError } from "@t3tools/contracts";
@@ -101,7 +101,7 @@ export const makeWarmPromptSuggestionRunner = Effect.fn("CodexWarmPromptSuggesti
                 approvalPolicy: "never",
                 cwd,
                 model: options.model,
-                baseInstructions: nextTurnSuggestionInstructions,
+                baseInstructions: resolveNextTurnSuggestionInstructions(options.input.instructions),
               })
               .pipe(Effect.flatMap(Schema.decodeUnknownEffect(ThreadStarted)));
             let turnId: string | undefined;

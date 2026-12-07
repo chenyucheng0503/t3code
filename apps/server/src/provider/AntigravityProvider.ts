@@ -1,4 +1,5 @@
 import {
+  makeUsageProbeLogger,
   resolveUsageLimitsAfterProbe,
   withUsageAccess,
 } from "@t3tools/provider-core/server/usageLimits";
@@ -324,6 +325,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
 
   const scope = yield* Effect.scope;
   let revocation = Deferred.makeUnsafe<void>();
+  const logUsageProbeFailure = makeUsageProbeLogger();
   const checkUsage = Effect.gen(function* () {
     const before = yield* SubscriptionRef.get(metadata);
     const read = options.checkUsageLimits;
@@ -341,7 +343,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       revocation = Deferred.makeUnsafe<void>();
       yield* Deferred.succeed(generation, undefined);
     } else if (!(yield* options.usageAccess)) return undefined;
-    return yield* SubscriptionRef.modifySome(metadata, (current) => {
+    const resolved = yield* SubscriptionRef.modifySome(metadata, (current) => {
       if (
         current.draft.auth.status !== "authenticated" ||
         (!probed.needsUsageAccess &&
@@ -362,6 +364,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             }),
       ];
     });
+    if (resolved) yield* logUsageProbeFailure("antigravity", probed, resolved);
+    return resolved;
   });
 
   const checkProvider = Effect.fn("checkAntigravityProvider")(function* () {
@@ -463,6 +467,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     haveSettingsChanged: () => false,
     initialSnapshot: () => getSnapshot,
     checkProvider: checkProvider(),
+    usageProbesAlreadyResolved: true,
     ...(options.checkUsageLimits ? { checkUsageLimits: checkUsage } : {}),
     enrichSnapshot: ({ publishSnapshot }) =>
       Stream.merge(

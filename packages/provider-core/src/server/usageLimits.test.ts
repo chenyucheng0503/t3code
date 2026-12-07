@@ -162,7 +162,36 @@ describe("resolveUsageLimitsAfterProbe", () => {
   it("keeps the last good windows through a failed probe but not an unsupported one", () => {
     const failed = { checkedAt, windows: [], unavailable: { reason: "probeFailed" as const } };
     const unsupported = { checkedAt, windows: [], unavailable: { reason: "unsupported" as const } };
-    expect(resolveUsageLimitsAfterProbe({ published, probed: failed })).toBe(published);
+    const first = resolveUsageLimitsAfterProbe({
+      published,
+      probed: { ...failed, unavailable: { ...failed.unavailable, message: "Offline" } },
+    });
+    expect(first).toEqual({
+      ...published,
+      refreshFailure: { failedAt: checkedAt, message: "Offline", consecutiveFailures: 1 },
+    });
+    const failedAt = "2026-09-03T12:02:00.000Z";
+    const second = resolveUsageLimitsAfterProbe({
+      published: first,
+      probed: { ...failed, checkedAt: failedAt },
+    });
+    expect(second).toEqual({ ...published, refreshFailure: { failedAt, consecutiveFailures: 2 } });
+    expect(resolveUsageLimitsAfterProbe({ published: second, probed: published })).toEqual(
+      published,
+    );
+    expect(
+      applyUsageLimitsUpdate({
+        previous: second,
+        checkedAt: failedAt,
+        update: { windows: [weekly] },
+      }),
+    ).toEqual({ ...published, checkedAt: failedAt });
+    expect(
+      resolveUsageLimitsAfterProbe({
+        published: { ...published, checkedAt: failedAt },
+        probed: second,
+      }),
+    ).toEqual({ ...published, checkedAt: failedAt });
     expect(resolveUsageLimitsAfterProbe({ published, probed: unsupported })).toBe(unsupported);
     expect(resolveUsageLimitsAfterProbe({ published: undefined, probed: failed })).toBe(failed);
   });

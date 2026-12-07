@@ -113,3 +113,53 @@ it("shows the Codex account weekly allowance across models and hides it without 
   await screen.rerender(quota("gpt-y", "codex", false, { ...account, windows: [session] }));
   await expect.element(button).not.toBeInTheDocument();
 });
+
+it.each([
+  {
+    locale: "en",
+    checked: "02:45",
+    failures: 1,
+    label: "Weekly limit: 77% left (outdated)",
+    heading: "Usage data is outdated",
+  },
+  {
+    locale: "en",
+    checked: "02:46",
+    failures: 1,
+    label: "Weekly limit: 77% left",
+    heading: "Last refresh failed",
+  },
+  {
+    locale: "zh",
+    checked: "02:59",
+    failures: 2,
+    label: "每周额度剩余 77%（数据已过期）",
+    heading: "额度数据已过期",
+  },
+] as const)(
+  "shows $heading after $failures failed refreshes at $checked",
+  async ({ locale, checked, failures, label, heading }) => {
+    const failedAt = "2026-12-05T03:00:00Z";
+    await using screen = await render(
+      quota("gemini-x", "antigravity", false, {
+        ...limits,
+        checkedAt: `2026-12-05T${checked}:00Z`,
+        refreshFailure: { failedAt, message: "Service offline", consecutiveFailures: failures },
+      }),
+      { locale },
+    );
+    const button = screen.getByRole("button", { name: label, exact: true });
+    expect(button.element().querySelector("[aria-hidden=true]") !== null).toBe(checked !== "02:46");
+    await userEvent.hover(button);
+    await expect.element(page.getByText(heading)).toBeVisible();
+    await expect.element(page.getByText("Service offline")).toBeVisible();
+    const time = new Date(failedAt).toLocaleString(locale, {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+    await expect
+      .element(page.getByText((locale === "zh" ? "上次尝试时间：" : "Last attempt ") + time))
+      .toBeVisible();
+    if (failures === 2) await expect.element(page.getByText("连续失败 2 次")).toBeVisible();
+  },
+);

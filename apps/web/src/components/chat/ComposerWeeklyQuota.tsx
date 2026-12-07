@@ -4,6 +4,7 @@ import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
 import { useGT, useLocale, useMessages } from "gt-react";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
+import { UsageRefreshWarning, isUsageOutdated } from "../usage/UsageRefreshWarning";
 import { ComposerMetricPreview, MetricRing } from "./ComposerMetricPreview";
 
 function quotaText(percent: number) {
@@ -15,17 +16,18 @@ function quotaText(percent: number) {
 }
 
 function QuotaDetails({
-  checkedAt,
+  limits,
+  now,
   groups,
 }: {
-  checkedAt: string;
+  limits: ServerProviderUsageLimits;
+  now: number;
   groups: ReadonlyArray<{ title: string; windows: ServerProviderUsageLimits["windows"] }>;
 }) {
   const gt = useGT();
   const m = useMessages();
   const locale = useLocale();
-  const now = Date.parse(`${useNowMinute()}:00Z`);
-  const checked = new Date(checkedAt).toLocaleString(locale, {
+  const checked = new Date(limits.checkedAt).toLocaleString(locale, {
     dateStyle: "medium",
     timeStyle: "short",
   });
@@ -71,6 +73,7 @@ function QuotaDetails({
           </section>
         );
       })}
+      <UsageRefreshWarning limits={limits} now={now} />
       <footer className="border-t border-border/60 pt-2 text-2xs text-muted-foreground">{gt`Last checked ${{ time: checked }}`}</footer>
     </div>
   );
@@ -88,6 +91,7 @@ export function ComposerWeeklyQuota({
   size: "sm" | "xs";
 }) {
   const gt = useGT();
+  const now = Date.parse(`${useNowMinute()}:00Z`);
   const limits = provider?.usageLimits;
   const driver = provider?.driver;
   if (multiple || (driver !== "antigravity" && driver !== "codex") || !limits || limits.unavailable)
@@ -107,21 +111,27 @@ export function ComposerWeeklyQuota({
             .sort((a, b) => Number(b.kind === "weekly") - Number(a.kind === "weekly")),
         }));
   const percent = remainingPercent(weekly);
+  const outdated = isUsageOutdated(limits, now);
   return (
     <ComposerMetricPreview
-      details={<QuotaDetails checkedAt={limits.checkedAt} groups={groups} />}
+      details={<QuotaDetails limits={limits} now={now} groups={groups} />}
       trigger={
         <button
           type="button"
-          aria-label={gt`Weekly limit: ${{ percent }}% left`}
+          aria-label={
+            outdated
+              ? gt`Weekly limit: ${{ percent }}% left (outdated)`
+              : gt`Weekly limit: ${{ percent }}% left`
+          }
           className={cn(
             "inline-flex shrink-0 items-center rounded-(--control-radius) px-1.5 text-xs font-medium whitespace-nowrap tabular-nums hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
             size === "sm" ? "h-7" : "h-6",
-            quotaText(percent),
+            outdated ? "text-warning-foreground" : quotaText(percent),
           )}
         />
       }
     >
+      {outdated && <span aria-hidden="true" className="me-1 size-1.5 rounded-full bg-warning" />}
       {percent}%
     </ComposerMetricPreview>
   );

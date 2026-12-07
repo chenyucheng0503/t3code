@@ -1003,6 +1003,10 @@ describe("makeManagedServerProvider", () => {
         const refreshed = yield* provider.refresh;
         assert.strictEqual(refreshed.message, refreshedSnapshotSecond.message);
         assert.deepStrictEqual(refreshed.usageLimits?.windows, [liveWindow]);
+        assert.deepStrictEqual(refreshed.usageLimits?.refreshFailure, {
+          failedAt: "2026-04-10T00:00:03.000Z",
+          consecutiveFailures: 1,
+        });
         assert.strictEqual(refreshed.auth.workspaceId, "ws-a");
         assert.strictEqual(refreshed.auth.label, clearPlan ? undefined : "tier-2");
 

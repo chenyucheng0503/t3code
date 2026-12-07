@@ -2,6 +2,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as Path from "effect/Path";
 import {
   antigravityUsageJsonToLimits,
@@ -136,8 +138,29 @@ echo '${JSON.stringify(sample)}'`);
         yield* install(source);
         expect((yield* probe()).unavailable?.reason).toBe(reason);
       }
+      for (const [source, message] of [
+        [
+          "echo ignored; echo 'Error: service' >&2; echo '   unavailable Bearer topsecret' >&2; exit 1",
+          "service unavailable Bearer [REDACTED]",
+        ],
+        ["echo 'Error: only stdout'; exit 1", "only stdout"],
+        ["exit 17", "Antigravity usage check failed (exit code 17)."],
+        ["echo malformed", "Antigravity returned an unreadable usage response."],
+        ["echo '{}'", "Antigravity returned an unreadable usage response."],
+      ] as const) {
+        yield* install(source);
+        expect((yield* probe()).unavailable).toEqual({ reason: "probeFailed", message });
+      }
+      yield* install("echo " + "x".repeat(300) + " >&2; exit 1");
+      expect((yield* probe()).unavailable?.message?.length).toBe(240);
+      yield* install("exec sleep 60");
+      const waiting = yield* probe().pipe(Effect.forkChild);
+      yield* TestClock.adjust("15 seconds");
+      expect((yield* Fiber.join(waiting)).unavailable?.message).toBe(
+        "Antigravity usage check timed out.",
+      );
       yield* fs.remove(binaryPath);
-      expect((yield* probe()).unavailable?.reason).toBe("probeFailed");
+      expect((yield* probe()).unavailable?.message).toBe("Could not run Antigravity usage check.");
     }),
   );
 });

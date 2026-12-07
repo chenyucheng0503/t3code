@@ -15,6 +15,7 @@ function useMetricFormats() {
   const locale = useLocale();
   return {
     speed: (value: number) => gt`${{ speed: formatSessionTps(value, locale) }} tok/s`,
+    tokens: (value: number | null) => tokens(value, locale),
     seconds: (ms: number) =>
       gt`${{ seconds: (ms / 1000).toLocaleString(locale, { maximumFractionDigits: 1 }) }} s`,
     rate: (value: number) =>
@@ -52,7 +53,7 @@ function SpeedHistory({
   const step = width / turns.length;
   const y = (v: number) => height - (v / (peak || 1)) * (height - 3);
   const describe = (turn: ThreadSessionTpsTurn) =>
-    gt`#${{ ordinal: turn.ordinal }} · ${{ speed: fmt.speed(turn.tps) }} · ${{ count: tokens(turn.outputTokens) }} tokens · ${{ duration: fmt.seconds(turn.durationMs) }}`;
+    gt`#${{ ordinal: turn.ordinal }} · ${{ speed: fmt.speed(turn.tps) }} · ${{ count: fmt.tokens(turn.outputTokens) }} tokens · ${{ duration: fmt.seconds(turn.durationMs) }}`;
   return (
     <div className="space-y-1 text-2xs text-muted-foreground">
       <div className="text-right">{fmt.speed(peak)}</div>
@@ -209,7 +210,7 @@ export function SessionMetricsDetails({ metrics }: { metrics: ThreadSessionMetri
           <dl className="flex justify-between gap-2 rounded-md bg-muted/50 px-2 py-1.5">
             <div>
               <dt className="text-2xs text-muted-foreground">{gt`Output`}</dt>
-              <dd>{gt`${{ count: tokens(metrics.tpsOutputTokens) }} tokens`}</dd>
+              <dd>{gt`${{ count: fmt.tokens(metrics.tpsOutputTokens) }} tokens`}</dd>
             </div>
             <div>
               <dt className="text-2xs text-muted-foreground">{gt`Duration`}</dt>
@@ -258,7 +259,7 @@ export function SessionMetricsDetails({ metrics }: { metrics: ThreadSessionMetri
                   {label}
                 </dt>
                 <dd>
-                  {tokens(count)} · {fmt.rate(rate)}
+                  {fmt.tokens(count)} · {fmt.rate(rate)}
                 </dd>
               </div>
             ))}

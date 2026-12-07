@@ -7,7 +7,11 @@ import { CornerDownRightIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
-import { useEnvironmentIdentities, useEnvironmentMachines } from "../../state/environments";
+import {
+  useEnvironmentIdentities,
+  useEnvironmentMachines,
+  usePrimaryEnvironmentId,
+} from "../../state/environments";
 import { textDirection } from "../../textDirection";
 import type { SidebarThreadSummary } from "../../types";
 import { useUiStateStore } from "../../uiStateStore";
@@ -29,7 +33,9 @@ import { hasSideChatUnseenCompletion } from "./recentSideChats.logic";
 import { ThreadTopStatusLabel } from "../sidebar/ThreadTopStatus";
 
 export function useRecentThreadRowDetails(thread: SidebarThreadSummary, now: string) {
+  const gt = useGT();
   const m = useMessages();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
   const localLastVisitedAt = useUiStateStore((state) => state.threadLastVisitedAtById[threadKey]);
   const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt);
@@ -52,7 +58,10 @@ export function useRecentThreadRowDetails(thread: SidebarThreadSummary, now: str
   const environmentLabel =
     useEnvironmentIdentities().find(
       (environment) => environment.environmentId === thread.environmentId,
-    )?.label ?? null;
+    )?.label ??
+    (thread.environmentId !== primaryEnvironmentId
+      ? gt({ context: "machine location" })`Remote`
+      : null);
   return { status, topStatus, environmentLabel };
 }
 

@@ -156,7 +156,7 @@ export function isActiveRun(run: OrchestrationV2Run): boolean {
   );
 }
 
-export function nativeForkSourceTurns(
+function nativeForkSourceTurns(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "providerTurns" | "attempts">,
 ) {
   const rolledBackRuns = new Set(

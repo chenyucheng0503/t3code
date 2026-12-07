@@ -2,7 +2,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { cdp } from "vite-plus/test/browser";
 import "~/index.css";
 import { act, fakeTimers, render } from "../../../test/render";
-import { ComposerSurface } from "./ComposerSurface";
+import { composerMainSurfaceClassName, ComposerSurface } from "./ComposerSurface";
 import { ComposerPrismGlow } from "./ComposerPrismGlow";
 
 it("only subscribes in an eligible run, and pauses and releases the layers on exit", async () => {
@@ -84,10 +84,10 @@ it("extends the halo beyond the rounded surface without clipping or growing the 
   const composer = (running: boolean) => (
     <ComposerSurface.Shell>
       <ComposerSurface.Host>
-        <ComposerSurface.Main>
+        <div data-chat-composer-main-surface="true" className={composerMainSurfaceClassName()}>
           <ComposerPrismGlow running={running} />
           <div className="h-12" />
-        </ComposerSurface.Main>
+        </div>
       </ComposerSurface.Host>
     </ComposerSurface.Shell>
   );

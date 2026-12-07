@@ -257,13 +257,28 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     return imagePaths;
   });
 
-  const listEnabledMcpServers = Effect.fn("listEnabledMcpServers")(
-    function* (input: {
-      readonly binary: string;
-      readonly cwd: string;
-      readonly env: NodeJS.ProcessEnv;
-      readonly launchArgs: ReadonlyArray<string>;
-    }) {
+  // No override turns every MCP server off, so a run whose servers cannot be listed would leave
+  // them able to act on the prompt; it fails instead.
+  const listEnabledMcpServers = Effect.fn("listEnabledMcpServers")(function* (input: {
+    readonly operation: TextGenerationOperations.Operation;
+    readonly binary: string;
+    readonly cwd: string;
+    readonly env: NodeJS.ProcessEnv;
+    readonly launchArgs: ReadonlyArray<string>;
+  }) {
+    const failed = (reason: string, cause?: unknown) =>
+      Effect.logWarning("codex mcp list failed; text generation stops", { reason }).pipe(
+        Effect.andThen(
+          Effect.fail(
+            new TextGenerationError({
+              operation: input.operation,
+              detail: "Codex could not list its MCP servers to turn them off for this request.",
+              ...(cause === undefined ? {} : { cause }),
+            }),
+          ),
+        ),
+      );
+    const listed = yield* Effect.gen(function* () {
       const spawnCommand = yield* resolveSpawnCommand(
         input.binary,
         [...input.launchArgs, ...CODEX_NO_PLUGIN_ARGS, "mcp", "list", "--json"],
@@ -285,18 +300,19 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         ],
         { concurrency: "unbounded" },
       );
-      if (exitCode !== 0) {
-        return yield* new TextGenerationError({
-          operation: "listMcpServers",
-          detail: "Could not enumerate Codex MCP servers.",
-        });
-      }
-      const servers = yield* decodeCodexMcpServers(stdout);
-      return servers.filter((server) => server.enabled).map((server) => server.name);
-    },
-    Effect.scoped,
-    Effect.timeout(CODEX_MCP_LIST_TIMEOUT_MS),
-  );
+      return { stdout, exitCode };
+    }).pipe(
+      Effect.scoped,
+      Effect.timeoutOption(CODEX_MCP_LIST_TIMEOUT_MS),
+      Effect.catch((cause) => failed("spawn", cause)),
+    );
+    if (Option.isNone(listed)) return yield* failed("timeout");
+    if (listed.value.exitCode !== 0) return yield* failed("exit");
+    const servers = yield* decodeCodexMcpServers(listed.value.stdout).pipe(
+      Effect.catch((cause) => failed("decode", cause)),
+    );
+    return servers.filter((server) => server.enabled).map((server) => server.name);
+  });
 
   const resolveLaunch = Effect.fn("CodexTextGeneration.resolveLaunch")(function* (
     operation: TextGenerationOperations.Operation,
@@ -403,6 +419,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         ? []
         : yield* listEnabledMcpServers({
             ...launch,
+            operation: "generateNextTurnSuggestion",
             cwd,
             launchArgs: codexMcpListLaunchArgs(launch.launchArgs),
           });
@@ -453,16 +470,12 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       const { snapshot, model, reasoningEffort, serviceTier, binary, env, launchArgs } =
         yield* resolveLaunch(operation, modelSelection);
       const enabledMcpServers = yield* listEnabledMcpServers({
+        operation,
         binary,
         cwd,
         env,
         launchArgs: codexMcpListLaunchArgs(launchArgs),
-      }).pipe(
-        Effect.tapError(() =>
-          Effect.logWarning("codex mcp list failed; text generation keeps its MCP servers"),
-        ),
-        Effect.orElseSucceed((): ReadonlyArray<string> => []),
-      );
+      });
       const spawnCommand = yield* resolveSpawnCommand(
         binary,
         [

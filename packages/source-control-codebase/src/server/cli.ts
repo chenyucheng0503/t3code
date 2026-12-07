@@ -12,6 +12,9 @@ import {
 import { definition, HOST } from "../shared/definition.ts";
 import { Auth } from "./model.ts";
 
+const decodeAuthJson = S.decodeSync(S.fromJsonString(Auth));
+const decodeUnknownJson = S.decodeEffect(S.fromJsonString(S.Unknown));
+
 export const discovery: SourceControlCliDiscoverySpec = {
   type: "cli",
   kind: definition.kind,
@@ -22,7 +25,7 @@ export const discovery: SourceControlCliDiscoverySpec = {
   installHint: "Install Codebase CLI and run codebase auth login on the T3 server.",
   parseAuth: ({ stdout }) => {
     try {
-      const auth = S.decodeSync(S.fromJsonString(Auth))(stdout);
+      const auth = decodeAuthJson(stdout);
       if (auth.Authenticated && auth.Valid)
         return providerAuth({ status: "authenticated", host: HOST, account: auth.User?.Username });
       return providerAuth({ status: "unauthenticated", detail: "Run codebase auth login." });
@@ -88,7 +91,7 @@ export const makeCli = Effect.gen(function* () {
             failure(operation, e.message, isMissingExecutable(e) ? "missing-tool" : "failed"),
           ),
           Effect.flatMap((result) =>
-            S.decodeEffect(S.fromJsonString(S.Unknown))(result.stdout).pipe(
+            decodeUnknownJson(result.stdout).pipe(
               Effect.mapError(() => failure(operation, "Invalid JSON from Codebase CLI.")),
             ),
           ),

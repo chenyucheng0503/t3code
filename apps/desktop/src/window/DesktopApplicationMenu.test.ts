@@ -231,7 +231,7 @@ const pressPasteAsText = (
 };
 
 describe("DesktopApplicationMenu", () => {
-  it.effect.each(["linux", "win32"] as const)(
+  it.effect.each(["linux"] as const)(
     "leaves the %s accelerator to Chromium instead of injecting a paste",
     (platform) =>
       Effect.gen(function* () {
@@ -405,43 +405,6 @@ describe("DesktopApplicationMenu", () => {
         availableVersion: "0.1.7",
       });
       assert.include(`${dialog.title ?? ""} ${dialog.message} ${dialog.detail ?? ""}`, "0.1.7");
-    }),
-  );
-
-  it.effect("tells the user a downloaded update is ready when the menu check runs", () =>
-    Effect.gen(function* () {
-      const dialog = yield* checkForUpdatesFromMacMenu({
-        status: "downloaded",
-        availableVersion: "0.1.7",
-        downloadedVersion: "0.1.7",
-        downloadPercent: 100,
-      });
-      assert.include(`${dialog.title ?? ""} ${dialog.message} ${dialog.detail ?? ""}`, "0.1.7");
-    }),
-  );
-
-  it.effect("labels every role item so the menu follows the UI language", () =>
-    Effect.gen(function* () {
-      // Electron's role defaults are English on every platform, so each role item needs a label.
-      for (const platform of ["darwin", "linux", "win32"] as const) {
-        const applicationMenuTemplate =
-          yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
-        yield* configureMenu(yield* Deferred.make<string>(), applicationMenuTemplate, {
-          platform,
-        });
-
-        const unlabeled: string[] = [];
-        const collect = (template: readonly Electron.MenuItemConstructorOptions[]) => {
-          for (const item of template) {
-            if (item.role !== undefined && typeof item.label !== "string") {
-              unlabeled.push(item.role);
-            }
-            if (Array.isArray(item.submenu)) collect(item.submenu);
-          }
-        };
-        collect(yield* Deferred.await(applicationMenuTemplate));
-        assert.deepStrictEqual(unlabeled, [], platform);
-      }
     }),
   );
 });

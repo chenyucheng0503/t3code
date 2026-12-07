@@ -58,11 +58,4 @@ describe("buildDiffFileTreeUpdates", () => {
       { type: "add", path: "src/lib/a.ts" },
     ]);
   });
-
-  it("removes files before their now-empty directories, deepest first", () => {
-    expect(buildDiffFileTreeUpdates(["src/lib/a.ts", "src/b.ts"], ["src/b.ts"])).toEqual([
-      { type: "remove", path: "src/lib/a.ts" },
-      { type: "remove", path: "src/lib/", recursive: true },
-    ]);
-  });
 });

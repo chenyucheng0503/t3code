@@ -105,7 +105,10 @@ export function useProjects(): ReadonlyArray<EnvironmentProject> {
   return useAtomValue(environmentProjects.projectsAtom);
 }
 
-/** Providers are left out; read them with `useEnvironmentProviders()`. */
+/**
+ * Providers and host pressure are left out; read them with `useEnvironmentProviders()` and
+ * `environmentHostPressureAtom`.
+ */
 export function useServerConfigs() {
   return useAtomValue(environmentPresentations.serverConfigsAtom);
 }
@@ -169,10 +172,17 @@ export function useQuietThreadShell(ref: ScopedThreadRef | null): EnvironmentThr
   );
 }
 
-/** Every thread shell, held through streaming ticks; see quietThreadShellAtom. */
-export function useQuietThreadShells(enabled = true): ReadonlyArray<EnvironmentThreadShell> {
+/** Every thread shell, held through streaming ticks and recorded opens unless `live` is set. */
+export function useQuietThreadShells(
+  live = false,
+  enabled = true,
+): ReadonlyArray<EnvironmentThreadShell> {
   return useAtomValue(
-    enabled ? environmentThreadShells.quietThreadShellsAtom : EMPTY_THREAD_SHELLS_ATOM,
+    !enabled
+      ? EMPTY_THREAD_SHELLS_ATOM
+      : live
+        ? environmentThreadShells.visibleThreadShellsAtom
+        : environmentThreadShells.quietThreadShellsAtom,
   );
 }
 

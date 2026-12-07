@@ -628,6 +628,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("next prompt model reasoning effort text generator")],
   },
   {
+    id: "prompt-suggestion-instructions",
+    title: msg("Prompt suggestion instructions"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [msg("custom prompt predict next message instructions")],
+  },
+  {
     id: "simlock-hosts",
     title: msg("Simlock device hosts (alpha)"),
     to: "/settings/labs",

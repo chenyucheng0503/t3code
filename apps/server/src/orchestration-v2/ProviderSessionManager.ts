@@ -559,6 +559,12 @@ export const layerWithOptions = (
             Effect.map((settings) => settings.promptSuggestionsEnabled),
             Effect.orElseSucceed(() => false),
           );
+      const promptSuggestionInstructions = Option.isNone(serverSettings)
+        ? Effect.succeed("")
+        : serverSettings.value.getSettings.pipe(
+            Effect.map((settings) => settings.promptSuggestionInstructions),
+            Effect.orElseSucceed(() => ""),
+          );
       const clearPromptSuggestion = (threadId?: ThreadId) =>
         SubscriptionRef.update(promptSuggestionStore, (current) => {
           if (threadId === undefined) return new Map();
@@ -3584,6 +3590,7 @@ export const layerWithOptions = (
                     modelSelection: input.modelSelection,
                     runtimePolicy: input.runtimePolicy,
                     promptSuggestions: promptSuggestionsEnabled,
+                    promptSuggestionInstructions,
                     ...(input.resumeFromSession === undefined
                       ? {}
                       : { resumeFromSession: input.resumeFromSession }),

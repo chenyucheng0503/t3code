@@ -181,11 +181,13 @@ it.effect.each(["antigravity", "acpRegistry"])(
   (driver) =>
     Effect.gen(function* () {
       const h = yield* harness(driver);
+      h.settings.promptSuggestionInstructions = "Ask about the release.";
       yield* h.send();
       yield* h.send();
       yield* TestClock.adjust(0);
       assert.deepEqual(h.published, ["检查发布结果"]);
       assert.lengthOf(h.calls, 1);
+      assert.equal(h.calls[0]?.instructions, "Ask about the release.");
       assert.equal(h.calls[0]?.initialUserMessage, "修复发布流程");
       assert.deepEqual(h.calls[0]?.recentTurns, [
         { role: "user", text: "跑一遍测试" },

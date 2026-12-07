@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { limitSection, sanitizeCommitSubject, sanitizeThreadTitle } from "./textGenerationUtils.ts";
+import {
+  sanitizeNextTurnSuggestion,
+  limitSection,
+  sanitizeCommitSubject,
+  sanitizeThreadTitle,
+} from "./textGenerationUtils.ts";
 
 describe("limitSection", () => {
   it("cuts a long section without splitting an emoji", () => {
@@ -43,4 +48,26 @@ describe("sanitizeThreadTitle", () => {
 
     expect(sanitizeThreadTitle(title)).toBe(`${prefix}${retained}...`);
   });
+});
+
+it("discards standalone acknowledgments and placeholders while preserving actionable text", () => {
+  for (const raw of [
+    "",
+    "N/A",
+    "none.",
+    "无",
+    "（明白了！）",
+    "好的。",
+    "谢谢！",
+    "GOT IT.",
+    "OK got it",
+    "Sounds good!",
+    "LGTM",
+    "…",
+  ]) {
+    expect(sanitizeNextTurnSuggestion(raw)).toBeNull();
+  }
+  for (const raw of ["好的，帮我跑下测试", "Looks good, commit it.", "Which tests failed?"]) {
+    expect(sanitizeNextTurnSuggestion(raw)).toBe(raw);
+  }
 });

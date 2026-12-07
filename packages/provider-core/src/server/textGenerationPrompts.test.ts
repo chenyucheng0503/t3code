@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildThreadTitlePrompt } from "./textGenerationPrompts.ts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import {
+  buildNextTurnSuggestionPrompt,
+  nextTurnSuggestionInstructions,
+  buildThreadTitlePrompt,
+} from "./textGenerationPrompts.ts";
 import { normalizeCliError } from "./textGenerationUtils.ts";
 
 describe("normalizeCliError", () => {
@@ -34,4 +39,22 @@ describe("buildThreadTitlePrompt", () => {
       "3-8 words, fewer than 40 characters.",
     );
   });
+});
+
+it("selects prediction instructions while retaining the JSON output contract", () => {
+  for (const instructions of [undefined, "  ", "  Ask about the failing test.  "]) {
+    const { prompt } = buildNextTurnSuggestionPrompt({
+      cwd: ".",
+      modelSelection: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection,
+      recentTurns: [],
+      instructions,
+    });
+    expect(prompt.split("\nUse null")[0]).toBe(
+      instructions?.trim() || nextTurnSuggestionInstructions,
+    );
+    expect(prompt).toContain("Use null for silence, never an empty string or placeholder.");
+  }
+  expect(nextTurnSuggestionInstructions).toContain(
+    "A specific question that seeks new information",
+  );
 });

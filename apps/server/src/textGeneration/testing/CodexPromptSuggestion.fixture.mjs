@@ -71,6 +71,7 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
       !params.baseInstructions
     )
       process.exit(3);
+    record(JSON.stringify(params.baseInstructions));
     reply({ thread: { id: String(++count) } });
   }
   if (method === "turn/start") {

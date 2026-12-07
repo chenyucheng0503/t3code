@@ -137,7 +137,10 @@ export function sanitizeNextTurnSuggestion(raw: string | null): string | null {
     !text ||
     text.length > 120 ||
     /[\r\n\u2028\u2029]/u.test(text) ||
-    /^(?:null$|Delegated task\b)/iu.test(text)
+    /^Delegated task\b/iu.test(text) ||
+    /^(?:null|n\/a|none|无|好的?|明白了?|知道了|了解了?|收到|谢谢|感谢|赞|不错|有道理|挺好|ok(?:ay)?(?:[,，]? got it)?|got it|thanks|thank you|sounds good|makes sense|looks good|lgtm|great|nice)?$/iu.test(
+      text.replace(/^[\s\p{P}]+|[\s\p{P}]+$/gu, ""),
+    )
   )
     return null;
   return text;

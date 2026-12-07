@@ -1825,6 +1825,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     promptSuggestions: Effect.Effect<boolean> = Effect.succeed(false),
     onNotification: (method: string) => Effect.Effect<void> = () => Effect.void,
     models?: CodexAdapterV2.CodexAdapterV2Options["models"],
+    promptSuggestionInstructions: Effect.Effect<string> = Effect.succeed(""),
   ) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -1911,6 +1912,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         modelSelection: CODEX_TEST_MODEL_SELECTION,
         runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
         promptSuggestions,
+        promptSuggestionInstructions,
       });
       const providerThread = yield* runtime.ensureThread({
         threadId,
@@ -3886,7 +3888,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             params: {
               threadId: nativeThreadId,
               expectedTurnId: nativeTurnId,
-              prompt: CodexAdapterV2.CODEX_PROMPT_SUGGESTION_PROMPT,
+              prompt:
+                nativeTurnId === "wake-turn-1"
+                  ? CodexAdapterV2.CODEX_PROMPT_SUGGESTION_PROMPT
+                  : "Predict a test command.",
               effort: "low",
             },
           },
@@ -3898,6 +3903,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         },
       ];
       // The second turn's ordinary suggestion is the barrier for the first turn's sample.
+      const instructions = yield* Ref.make(" ");
       const firstSampleAnswered = yield* Deferred.make<void>();
       const harness = yield* makeCodexReplayHarness(
         makeCodexReplayTranscript({
@@ -3922,6 +3928,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             : Effect.void,
         undefined,
         Effect.succeed(true),
+        undefined,
+        undefined,
+        Ref.get(instructions),
       );
       const turn = makeCodexTestTurnInput({
         threadId: harness.threadId,
@@ -3933,6 +3942,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       yield* harness.runtime.startTurn(turn);
       yield* harness.awaitTerminal(1);
       yield* Deferred.await(firstSampleAnswered);
+      yield* Ref.set(instructions, " Predict a test command. ");
       yield* harness.runtime.startTurn({
         ...turn,
         runId: RunId.make("wake-run-2"),

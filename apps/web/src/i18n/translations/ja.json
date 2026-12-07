@@ -8788,15 +8788,6 @@
   "890b662798f00182": "出力はありません。",
   "346e42415ac6d374": "以前の出力は表示されていません",
   "c1bd3baa29cca071": "その他の入力欄のコントロール",
-  "883cb1fd1467ce6f": "使用量",
-  "e82d4be5f0de0ea1": "Gemini モデル",
-  "e7dbd51d86a9acbd": "Claude and GPT models",
-  "1ab673a0ed313801": "Weekly limit",
-  "c9156b8bf1e1b640": "5h limit",
-  "e5e8ba5c8b18773d": ["Resets in ", ["duration"]],
-  "dc2dba10a4ff852d": [["percent"], "% left"],
-  "6906222db4dac2ad": ["最終確認 ", ["time"]],
-  "965a08f2d81decd2": ["Weekly limit: ", ["percent"], "% left"],
   "3276283a85b605cb": "画像の添付ファイル",
   "2b42c1091a72572f": "下書きの添付ファイルは保持されない可能性があります",
   "92628396c558d315": "準備中",
@@ -9033,6 +9024,16 @@
   "5c40f1cc9782862d": "クリックしてアカウントを表示",
   "e8077c880effb48e": "クリックしてアカウントを非表示",
   "6df4c22a9ae17336": "使用量を管理",
+  "883cb1fd1467ce6f": "使用量",
+  "1ab673a0ed313801": "Weekly limit",
+  "c9156b8bf1e1b640": "5h limit",
+  "e5e8ba5c8b18773d": ["Resets in ", ["duration"]],
+  "dc2dba10a4ff852d": [["percent"], "% left"],
+  "6906222db4dac2ad": ["最終確認 ", ["time"]],
+  "e82d4be5f0de0ea1": "Gemini モデル",
+  "e7dbd51d86a9acbd": "Claude and GPT models",
+  "a08ffc3a024ae888": ["Weekly limit: ", ["percent"], "% left (outdated)"],
+  "965a08f2d81decd2": ["Weekly limit: ", ["percent"], "% left"],
   "af8cf253663d2106": "System prompt",
   "f4b9d2fee3465fe5": "Rules & AGENTS.md",
   "6d094f19f872ffda": "Tools",
@@ -20887,6 +20888,26 @@
   "c11edf3b18611877": "プロバイダー別の 1 時間ごとのコスト",
   "b29c533ced7a7884": "プロバイダー別の 1 日ごとの処理トークン",
   "5785fd3d7b2b3e8d": "プロバイダー別の 1 日ごとのコスト",
+  "7bbefba2de6937b2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " consecutive failure"],
+        "other": [["count"], " consecutive failures"]
+      }
+    ]
+  ],
+  "59f729ab9c27bc58": "Usage data is outdated",
+  "5256ae704ff701a6": "Last refresh failed",
+  "207776c1e8363cf6": [
+    "Last attempt ",
+    {
+      "i": 1,
+      "k": "time",
+      "v": "v"
+    }
+  ],
   "5012753505e77a68": "入力",
   "28b61d66af6934a2": "キャッシュの読み取り",
   "8a51da6d48b38844": "キャッシュの書き込み",

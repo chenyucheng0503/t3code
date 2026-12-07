@@ -1,6 +1,7 @@
 import type { ServerProviderModel, ServerProviderUsageWindow } from "@t3tools/contracts";
 import {
   clampPercent,
+  usageProbeFailureMessage,
   makeUnavailableUsageLimits,
   makeUsageLimits,
 } from "@t3tools/provider-core/server/usageLimits";
@@ -42,8 +43,9 @@ const overriddenEnvironmentKeys = new Set([
   "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
   "BROWSER",
 ]);
-const failed = (checkedAt: string) =>
-  makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" });
+const unreadable = "Antigravity returned an unreadable usage response.";
+const failed = (checkedAt: string, message: string) =>
+  makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed", message });
 
 export function antigravityUsageJsonToLimits(payload: unknown, models: Models, checkedAt: string) {
   const command = Predicate.isObject(payload) && payload.status === "SUCCESS" && payload.command;
@@ -103,7 +105,7 @@ export function antigravityUsageJsonToLimits(payload: unknown, models: Models, c
       });
     }
   }
-  return windows.length ? makeUsageLimits({ checkedAt, windows }) : failed(checkedAt);
+  return windows.length ? makeUsageLimits({ checkedAt, windows }) : failed(checkedAt, unreadable);
 }
 
 export const checkAntigravityUsageLimits = Effect.fn("checkAntigravityUsageLimits")(
@@ -165,13 +167,19 @@ export const checkAntigravityUsageLimits = Effect.fn("checkAntigravityUsageLimit
       );
       if (Number(code) === 2 || /unknown (?:sub)?command[:\s]+['"`]?usage\b/i.test(stderr))
         return unsupported;
-      if (Number(code) !== 0) return failed(checkedAt);
-      const json = yield* decodeJson(stdout);
+      if (Number(code) !== 0) {
+        const reason = usageProbeFailureMessage(stderr.trim() || stdout);
+        return failed(checkedAt, reason || `Antigravity usage check failed (exit code ${code}).`);
+      }
+      const json = yield* decodeJson(stdout).pipe(Effect.orElseSucceed(() => null));
       return antigravityUsageJsonToLimits(json, input.models, checkedAt);
     }).pipe(
       Effect.scoped,
-      Effect.timeout(15_000),
-      Effect.orElseSucceed(() => failed(checkedAt)),
+      Effect.orElseSucceed(() => failed(checkedAt, "Could not run Antigravity usage check.")),
+      Effect.timeoutOrElse({
+        duration: 15_000,
+        orElse: () => Effect.succeed(failed(checkedAt, "Antigravity usage check timed out.")),
+      }),
     );
   },
 );

@@ -6,6 +6,41 @@ import type {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
+import { sanitizeProviderFailureText } from "./failure.ts";
+
+export function usageProbeFailureMessage(text: string): string {
+  return sanitizeProviderFailureText(
+    text
+      .trim()
+      .replace(/^Error:\s*/i, "")
+      .replace(/\s+/g, " "),
+    240,
+  );
+}
+
+export function makeUsageProbeLogger() {
+  let consecutiveFailures = 0;
+  return Effect.fnUntraced(function* (
+    driver: string,
+    probed: ServerProviderUsageLimits | undefined,
+    resolved: ServerProviderUsageLimits | undefined,
+  ) {
+    if (!probed) return;
+    if (probed.unavailable?.reason !== "probeFailed") {
+      consecutiveFailures = 0;
+      return;
+    }
+    consecutiveFailures = resolved?.refreshFailure?.consecutiveFailures ?? consecutiveFailures + 1;
+    yield* Effect.logWarning("Usage limit probe failed", {
+      driver,
+      failedAt: probed.checkedAt,
+      consecutiveFailures,
+      ...(resolved?.refreshFailure ? { lastCheckedAt: resolved.checkedAt } : {}),
+      reason: usageProbeFailureMessage(probed.unavailable.message ?? "") || "Usage probe failed.",
+    });
+  });
+}
+
 const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
   session: 0,
   weekly: 1,
@@ -68,9 +103,13 @@ export function applyUsageLimitsUpdate(input: {
   ) {
     return previous;
   }
+  if (previous?.refreshFailure && update.windows.length === 0) {
+    return { ...previous, hasCredits: nextHasCredits };
+  }
   const merged = new Map(previous?.windows.map((window) => [window.id, window] as const));
   // Codex repeats unchanged limits on token ticks; avoid allocating snapshots for no-ops.
-  let changed = hasCreditsChanged;
+  let changed =
+    hasCreditsChanged || (previous?.refreshFailure !== undefined && update.windows.length > 0);
   for (const window of update.windows) {
     const existing = merged.get(window.id);
     const next: ServerProviderUsageWindow = {
@@ -132,18 +171,26 @@ export function resolveUsageLimitsAfterProbe(input: {
 }): ServerProviderUsageLimits | undefined {
   const { published, probed } = input;
   if (probed?.unavailable?.reason === "probeFailed" && published && !published.unavailable) {
-    return published;
+    return {
+      ...published,
+      refreshFailure: {
+        failedAt: probed.checkedAt,
+        consecutiveFailures: (published.refreshFailure?.consecutiveFailures ?? 0) + 1,
+        ...(probed.unavailable.message ? { message: probed.unavailable.message } : {}),
+      },
+    };
   }
+  if (!probed || probed.unavailable) return probed;
+  const { refreshFailure: _failure, ...fresh } = probed;
+  const limits = probed.refreshFailure ? fresh : probed;
   if (
     published &&
-    probed &&
     !published.unavailable &&
-    !probed.unavailable &&
     Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
   ) {
-    return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
+    return { ...limits, checkedAt: published.checkedAt, windows: published.windows };
   }
-  return probed;
+  return limits;
 }
 
 /** What a provider reports when its limits need the user's usage access first. */

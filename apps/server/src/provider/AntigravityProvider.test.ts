@@ -11,6 +11,7 @@ import {
   type RuntimeMode,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
+import * as Logger from "effect/Logger";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -394,11 +395,40 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         Effect.succeed({
           checkedAt: "2026-12-02T00:00:00.000Z",
           windows: [],
-          unavailable: { reason: "probeFailed" },
+          unavailable: { reason: "probeFailed", message: "Offline" },
         }),
       );
       const refreshUsage = harness.provider.snapshot.refreshUsage;
       if (!refreshUsage) return yield* Effect.die("Missing usage refresh");
+      const warnings: unknown[] = [];
+      const logger = Logger.layer([
+        Logger.make(({ logLevel, message }) => {
+          if (logLevel === "Warn") warnings.push(message);
+        }),
+      ]);
+      for (const consecutiveFailures of [1, 2]) {
+        yield* refreshUsage.pipe(Effect.provide(logger));
+        expect(warnings).toHaveLength(consecutiveFailures);
+        expect(warnings.at(-1)).toEqual([
+          "Usage limit probe failed",
+          {
+            driver: "antigravity",
+            failedAt: "2026-12-02T00:00:00.000Z",
+            lastCheckedAt: good.checkedAt,
+            consecutiveFailures,
+            reason: "Offline",
+          },
+        ]);
+        expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual({
+          ...good,
+          refreshFailure: {
+            failedAt: "2026-12-02T00:00:00.000Z",
+            message: "Offline",
+            consecutiveFailures,
+          },
+        });
+      }
+      yield* Ref.set(work, Effect.succeed(good));
       yield* refreshUsage;
       expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual(good);
       const entered = yield* Deferred.make<void>();

@@ -9324,15 +9324,6 @@
   "890b662798f00182": "Aucune sortie.",
   "346e42415ac6d374": "Sortie antérieure non affichée",
   "c1bd3baa29cca071": "Plus de commandes de la zone de saisie",
-  "883cb1fd1467ce6f": "Utilisation",
-  "e82d4be5f0de0ea1": "Modèles Gemini",
-  "e7dbd51d86a9acbd": "Claude and GPT models",
-  "1ab673a0ed313801": "Weekly limit",
-  "c9156b8bf1e1b640": "5h limit",
-  "e5e8ba5c8b18773d": ["Resets in ", ["duration"]],
-  "dc2dba10a4ff852d": [["percent"], "% left"],
-  "6906222db4dac2ad": ["Dernière vérification : ", ["time"]],
-  "965a08f2d81decd2": ["Weekly limit: ", ["percent"], "% left"],
   "3276283a85b605cb": "Image jointe",
   "2b42c1091a72572f": "La pièce jointe du brouillon risque de ne pas être conservée",
   "92628396c558d315": "Préparation",
@@ -9584,6 +9575,16 @@
   "5c40f1cc9782862d": "Cliquez pour afficher le compte",
   "e8077c880effb48e": "Cliquez pour masquer le compte",
   "6df4c22a9ae17336": "Gérer l’utilisation",
+  "883cb1fd1467ce6f": "Utilisation",
+  "1ab673a0ed313801": "Weekly limit",
+  "c9156b8bf1e1b640": "5h limit",
+  "e5e8ba5c8b18773d": ["Resets in ", ["duration"]],
+  "dc2dba10a4ff852d": [["percent"], "% left"],
+  "6906222db4dac2ad": ["Dernière vérification : ", ["time"]],
+  "e82d4be5f0de0ea1": "Modèles Gemini",
+  "e7dbd51d86a9acbd": "Claude and GPT models",
+  "a08ffc3a024ae888": ["Weekly limit: ", ["percent"], "% left (outdated)"],
+  "965a08f2d81decd2": ["Weekly limit: ", ["percent"], "% left"],
   "af8cf253663d2106": "System prompt",
   "f4b9d2fee3465fe5": "Rules & AGENTS.md",
   "6d094f19f872ffda": "Tools",
@@ -21925,6 +21926,26 @@
   "c11edf3b18611877": "Coût par heure et par fournisseur",
   "b29c533ced7a7884": "Tokens traités par jour et par fournisseur",
   "5785fd3d7b2b3e8d": "Coût par jour et par fournisseur",
+  "7bbefba2de6937b2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " consecutive failure"],
+        "other": [["count"], " consecutive failures"]
+      }
+    ]
+  ],
+  "59f729ab9c27bc58": "Usage data is outdated",
+  "5256ae704ff701a6": "Last refresh failed",
+  "207776c1e8363cf6": [
+    "Last attempt ",
+    {
+      "i": 1,
+      "k": "time",
+      "v": "v"
+    }
+  ],
   "5012753505e77a68": "Entrée",
   "28b61d66af6934a2": "Lecture du cache",
   "8a51da6d48b38844": "Écriture du cache",

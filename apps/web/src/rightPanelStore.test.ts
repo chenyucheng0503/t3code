@@ -14,6 +14,7 @@ import {
   withPullRequestUrlHost,
   selectActiveRightPanel,
   selectActiveRightPanelSurface,
+  selectThreadPanelOpen,
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "./rightPanelStore";
@@ -1158,5 +1159,75 @@ describe("rightPanelStore", () => {
       "diff",
       "file:src/next.ts",
     ]);
+  });
+
+  it("defaults inline thread details to hidden and persists per-thread overrides across reload", async () => {
+    const store = useRightPanelStore.getState();
+    expect(
+      selectThreadPanelOpen(
+        useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
+        refA,
+        "inline",
+      ),
+    ).toBe(false);
+    expect(
+      selectThreadPanelOpen(
+        useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
+        refA,
+        "inline",
+        true,
+      ),
+    ).toBe(true);
+
+    store.toggleThreadPanel(refA, "inline", false);
+    expect(
+      selectThreadPanelOpen(
+        useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
+        refA,
+        "inline",
+        false,
+      ),
+    ).toBe(true);
+
+    store.toggleThreadPanel(refB, "inline", true);
+    expect(
+      selectThreadPanelOpen(
+        useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
+        refB,
+        "inline",
+        true,
+      ),
+    ).toBe(false);
+
+    await reloadRightPanelStore();
+    expect(
+      selectThreadPanelOpen(
+        useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
+        refA,
+        "inline",
+        false,
+      ),
+    ).toBe(true);
+    expect(
+      selectThreadPanelOpen(
+        useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
+        refB,
+        "inline",
+        true,
+      ),
+    ).toBe(false);
+
+    store.toggleThreadPanel(refA, "inline", false);
+    expect(
+      selectThreadPanelOpen(
+        useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
+        refA,
+        "inline",
+        false,
+      ),
+    ).toBe(false);
+    expect(useRightPanelStore.getState().threadPanelVisibilityByThreadKey).not.toHaveProperty(
+      `${refA.environmentId}:${refA.threadId}`,
+    );
   });
 });

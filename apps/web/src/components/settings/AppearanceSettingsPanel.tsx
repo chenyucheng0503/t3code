@@ -343,6 +343,32 @@ export function AppearanceSettingsPanel() {
           }
         />
         <ThreadDetailsItemsRow />
+        <SettingsRow
+          {...searchableSetting("thread-details-default-open")}
+          description={gt`Automatically show the thread details card on wide screens when opening a thread.`}
+          resetAction={
+            settings.threadDetailsDefaultOpen !==
+            DEFAULT_UNIFIED_SETTINGS.threadDetailsDefaultOpen ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset default thread details visibility`}
+                onClick={() =>
+                  updateSettings({
+                    threadDetailsDefaultOpen: DEFAULT_UNIFIED_SETTINGS.threadDetailsDefaultOpen,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.threadDetailsDefaultOpen}
+              onCheckedChange={(checked) =>
+                updateSettings({ threadDetailsDefaultOpen: Boolean(checked) })
+              }
+              aria-label={gt`Show thread details by default`}
+            />
+          }
+        />
         <SidebarRowLayoutRow />
         <SettingsRow
           {...searchableSetting("effort-display")}

@@ -4,8 +4,7 @@ import { expect, it } from "vite-plus/test";
 
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import { selectThreadRightPanelState } from "../rightPanelStore";
-import { useComposerDraftStore } from "../composerDraftStore";
-import { appendSideChatQuote, openSideThread, resolveThreadOpenRoute } from "./sideChatPane";
+import { openSideThread, resolveThreadOpenRoute } from "./sideChatPane";
 
 const environmentId = EnvironmentId.make("environment:test");
 const mainRef = scopeThreadRef(environmentId, ThreadId.make("main"));
@@ -62,15 +61,3 @@ it("opens a side thread beside the thread the click was in, or in its place", ()
   expect(navigated).toEqual([sideChatRef, mainRef, elsewhere, sideChatRef]);
   expect(surfaces()).toHaveLength(1);
 });
-
-it.each(["", "draft", "draft ", "draft\n"])(
-  "preserves a draft and its whitespace before the side editor mounts (%j)",
-  (prompt) => {
-    const drafts = useComposerDraftStore.getState();
-    drafts.setPrompt(sideChatRef, prompt);
-    appendSideChatQuote(sideChatRef, "first ");
-    appendSideChatQuote(sideChatRef, "second ");
-    const prefix = prompt === "draft" ? "draft " : prompt;
-    expect(drafts.getComposerDraft(sideChatRef)?.prompt).toBe(prefix + "first second ");
-  },
-);

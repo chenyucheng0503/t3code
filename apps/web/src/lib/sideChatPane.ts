@@ -9,8 +9,6 @@ import type {
   SideThreadOpenTarget,
 } from "@t3tools/contracts";
 
-import { useComposerDraftStore } from "../composerDraftStore";
-import type { ComposerHandleRef } from "../composerHandleContext";
 import type { ToolCallDiffTarget } from "../diffPanelStore";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import type { useNavigate } from "@tanstack/react-router";
@@ -32,16 +30,8 @@ export function isInSideChatPane(target: EventTarget | null): boolean {
 export interface SideChatParentPanel {
   /** The thread whose panel shows the embedded one. */
   readonly hostRef: ScopedThreadRef;
-  readonly composerRef?: ComposerHandleRef;
-  readonly takeQuoteFocus?: (target: ScopedThreadRef) => boolean;
   readonly openToolDiff: (target: ToolCallDiffTarget) => void;
   readonly runShellCommand: (command: string) => void;
-}
-
-export function appendSideChatQuote(target: ScopedThreadRef, text: string) {
-  const drafts = useComposerDraftStore.getState();
-  const prompt = drafts.getComposerDraft(target)?.prompt ?? "";
-  drafts.setPrompt(target, prompt + (/\S$/.test(prompt) ? " " : "") + text);
 }
 
 /**

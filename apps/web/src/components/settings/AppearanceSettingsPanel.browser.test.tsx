@@ -32,3 +32,25 @@ it("saves the composer prism preference and restores its default", async () => {
     __resetClientSettingsPersistenceForTests();
   }
 });
+
+it("defaults thread details to hidden and lets the user toggle and reset it", async () => {
+  __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+  try {
+    await using screen = await render(
+      <SettingsScopeProvider search={{}} onChange={() => {}} deviceOnly>
+        <AppearanceSettingsPanel />
+      </SettingsScopeProvider>,
+    );
+    const toggle = screen.getByRole("switch", { name: "Show thread details by default" });
+    await expect.element(toggle).not.toBeChecked();
+    expect(getClientSettings().threadDetailsDefaultOpen).toBe(false);
+    await toggle.click();
+    await expect.element(toggle).toBeChecked();
+    expect(getClientSettings().threadDetailsDefaultOpen).toBe(true);
+    await screen.getByRole("button", { name: "Reset default thread details visibility" }).click();
+    await expect.element(toggle).not.toBeChecked();
+    expect(getClientSettings().threadDetailsDefaultOpen).toBe(false);
+  } finally {
+    __resetClientSettingsPersistenceForTests();
+  }
+});

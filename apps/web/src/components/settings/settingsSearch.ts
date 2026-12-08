@@ -421,6 +421,12 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "thread-details-default-open",
+    title: msg("Show thread details by default"),
+    to: "/settings/appearance",
+    searchTerms: [msg("thread details panel card open show hide default new thread inline")],
+  },
+  {
     id: "sidebar-row-layout",
     title: msg("Sidebar thread rows"),
     to: "/settings/appearance",

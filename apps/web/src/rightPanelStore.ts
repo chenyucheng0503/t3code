@@ -3,7 +3,13 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, RunId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  EnvironmentId,
+  RunId,
+  ThreadId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { msg } from "gt-react";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -192,7 +198,7 @@ export interface ThreadRightPanelState {
 }
 
 export interface ThreadPanelVisibility {
-  inlineOpen: boolean;
+  inlineOpen?: boolean;
   popoverOpen: boolean;
 }
 
@@ -341,8 +347,13 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     presentation: ThreadPanelPresentation,
     open: boolean,
+    defaultInlineOpen?: boolean,
   ) => void;
-  toggleThreadPanel: (ref: ScopedThreadRef, presentation: ThreadPanelPresentation) => void;
+  toggleThreadPanel: (
+    ref: ScopedThreadRef,
+    presentation: ThreadPanelPresentation,
+    defaultInlineOpen?: boolean,
+  ) => void;
   removeThread: (ref: ScopedThreadRef) => void;
 }
 
@@ -357,8 +368,7 @@ const EMPTY_THREAD_STATE: ThreadRightPanelState = {
   surfaces: [],
 };
 
-const DEFAULT_THREAD_PANEL_VISIBILITY: ThreadPanelVisibility = {
-  inlineOpen: true,
+const EMPTY_THREAD_PANEL_VISIBILITY: ThreadPanelVisibility = {
   popoverOpen: false,
 };
 
@@ -588,9 +598,9 @@ const updateThreadPanelVisibilityMap = (
   threadKey: string,
   updater: (current: ThreadPanelVisibility) => ThreadPanelVisibility,
 ): Record<string, ThreadPanelVisibility> => {
-  const current = byThreadKey[threadKey] ?? DEFAULT_THREAD_PANEL_VISIBILITY;
+  const current = byThreadKey[threadKey] ?? EMPTY_THREAD_PANEL_VISIBILITY;
   const next = updater(current);
-  if (next.inlineOpen && !next.popoverOpen) {
+  if (next.inlineOpen === undefined && !next.popoverOpen) {
     if (!(threadKey in byThreadKey)) return byThreadKey;
     const { [threadKey]: _removed, ...rest } = byThreadKey;
     return rest;
@@ -625,7 +635,7 @@ const updateThread = (
       threadPanelVisibilityByThreadKey,
       threadKey,
       (visibility) =>
-        visibility.popoverOpen && !visibility.inlineOpen
+        visibility.popoverOpen && visibility.inlineOpen !== true
           ? { ...visibility, inlineOpen: true }
           : visibility,
     );
@@ -983,8 +993,8 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
             persistedState.threadPanelVisibilityByThreadKey as Record<string, unknown>,
           ).flatMap(([threadKey, value]) => {
             if (!value || typeof value !== "object" || !("inlineOpen" in value)) return [];
-            return value.inlineOpen === false
-              ? [[threadKey, { inlineOpen: false, popoverOpen: false }]]
+            return typeof value.inlineOpen === "boolean"
+              ? [[threadKey, { inlineOpen: value.inlineOpen, popoverOpen: false }]]
               : [];
           }),
         )
@@ -1673,26 +1683,48 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return upsertSurface(current, singletonSurface(kind));
           }),
         ),
-      setThreadPanelOpen: (ref, presentation, open) =>
+      setThreadPanelOpen: (ref, presentation, open, defaultInlineOpen) =>
         set((state) => ({
           threadPanelVisibilityByThreadKey: updateThreadPanelVisibilityMap(
             state.threadPanelVisibilityByThreadKey,
             scopedThreadKey(ref),
             (visibility) => {
-              const key = presentation === "inline" ? "inlineOpen" : "popoverOpen";
-              return visibility[key] === open ? visibility : { ...visibility, [key]: open };
+              if (presentation !== "inline") {
+                return visibility.popoverOpen === open
+                  ? visibility
+                  : { ...visibility, popoverOpen: open };
+              }
+              if (defaultInlineOpen !== undefined && open === defaultInlineOpen) {
+                if (visibility.inlineOpen === undefined) return visibility;
+                const { inlineOpen: _cleared, ...rest } = visibility;
+                return rest;
+              }
+              return visibility.inlineOpen === open
+                ? visibility
+                : { ...visibility, inlineOpen: open };
             },
           ),
         })),
-      toggleThreadPanel: (ref, presentation) =>
+      toggleThreadPanel: (
+        ref,
+        presentation,
+        defaultInlineOpen = DEFAULT_CLIENT_SETTINGS.threadDetailsDefaultOpen,
+      ) =>
         set((state) => ({
           threadPanelVisibilityByThreadKey: updateThreadPanelVisibilityMap(
             state.threadPanelVisibilityByThreadKey,
             scopedThreadKey(ref),
-            (visibility) =>
-              presentation === "inline"
-                ? { ...visibility, inlineOpen: !visibility.inlineOpen }
-                : { ...visibility, popoverOpen: !visibility.popoverOpen },
+            (visibility) => {
+              if (presentation !== "inline") {
+                return { ...visibility, popoverOpen: !visibility.popoverOpen };
+              }
+              const nextOpen = !(visibility.inlineOpen ?? defaultInlineOpen);
+              if (nextOpen === defaultInlineOpen) {
+                const { inlineOpen: _cleared, ...rest } = visibility;
+                return rest;
+              }
+              return { ...visibility, inlineOpen: nextOpen };
+            },
           ),
         })),
       removeThread: (ref) =>
@@ -1747,7 +1779,9 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         threadPanelVisibilityByThreadKey: Object.fromEntries(
           Object.entries(state.threadPanelVisibilityByThreadKey).flatMap(
             ([threadKey, visibility]) =>
-              visibility.inlineOpen ? [] : [[threadKey, { inlineOpen: false, popoverOpen: false }]],
+              typeof visibility.inlineOpen === "boolean"
+                ? [[threadKey, { inlineOpen: visibility.inlineOpen, popoverOpen: false }]]
+                : [],
           ),
         ),
         terminalObservationsByThreadKey: Object.fromEntries(
@@ -1812,17 +1846,20 @@ function selectThreadPanelVisibility(
   byThreadKey: Record<string, ThreadPanelVisibility>,
   ref: ScopedThreadRef | null | undefined,
 ): ThreadPanelVisibility {
-  if (!ref) return DEFAULT_THREAD_PANEL_VISIBILITY;
-  return byThreadKey[scopedThreadKey(ref)] ?? DEFAULT_THREAD_PANEL_VISIBILITY;
+  if (!ref) return EMPTY_THREAD_PANEL_VISIBILITY;
+  return byThreadKey[scopedThreadKey(ref)] ?? EMPTY_THREAD_PANEL_VISIBILITY;
 }
 
 export function selectThreadPanelOpen(
   byThreadKey: Record<string, ThreadPanelVisibility>,
   ref: ScopedThreadRef | null | undefined,
   presentation: ThreadPanelPresentation,
+  defaultInlineOpen = DEFAULT_CLIENT_SETTINGS.threadDetailsDefaultOpen,
 ): boolean {
   const visibility = selectThreadPanelVisibility(byThreadKey, ref);
-  return presentation === "inline" ? visibility.inlineOpen : visibility.popoverOpen;
+  return presentation === "inline"
+    ? (visibility.inlineOpen ?? defaultInlineOpen)
+    : visibility.popoverOpen;
 }
 
 export function selectActiveRightPanel(

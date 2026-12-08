@@ -1,8 +1,14 @@
 import { StrictMode } from "react";
 import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
+import {
+  __resetClientSettingsPersistenceForTests,
+  __setClientSettingsForTests,
+  updateClientSettings,
+} from "../../hooks/useSettings";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { PopoverCreateHandle } from "../ui/popover";
 import { ChatCanvasContext } from "./ChatCanvasContext";
@@ -112,4 +118,24 @@ it("reopens after a normal close", async () => {
   await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
   await setOpen(true);
   await expect.element(page.getByText("Details for thread-b")).toBeVisible();
+});
+
+it("hides inline details by default and follows the default-open setting", async () => {
+  __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+  using fixture = setup();
+  try {
+    await using _screen = await render(<Card threadRef={threadB} inline fixture={fixture} />);
+    await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
+
+    await act(() => useRightPanelStore.getState().toggleThreadPanel(threadB, "inline", false));
+    await expect.element(page.getByText("Details for thread-b")).toBeVisible();
+
+    await act(() => useRightPanelStore.getState().toggleThreadPanel(threadB, "inline", false));
+    await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
+
+    await act(() => updateClientSettings({ threadDetailsDefaultOpen: true }));
+    await expect.element(page.getByText("Details for thread-b")).toBeVisible();
+  } finally {
+    __resetClientSettingsPersistenceForTests();
+  }
 });

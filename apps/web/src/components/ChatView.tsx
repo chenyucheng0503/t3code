@@ -181,7 +181,7 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { isElectron } from "../env";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
-import { composerRequiresModifier } from "../composer-logic";
+import { composerRequiresModifier, formatAssistantCitationForComposer } from "../composer-logic";
 import {
   deriveTimelineEntriesFromVisibleTurnItems,
   derivePhase,
@@ -651,7 +651,7 @@ export default function ChatView(props: ChatViewProps) {
         });
   const promptRef = useRef("");
   const localComposerRef = useRef<ChatComposerHandle | null>(null);
-  const composerRef = useComposerHandleContext() ?? parentPanel?.composerRef ?? localComposerRef;
+  const composerRef = useComposerHandleContext() ?? localComposerRef;
   const queuedRunEdit = useQueuedRunEdit({
     environmentId,
     routeThreadRef,
@@ -3268,6 +3268,11 @@ export default function ChatView(props: ChatViewProps) {
                 ? gt`Available once the thread's worktree is set up.`
                 : null;
   const openSideChatStable = useStableCallback(() => void sideChat.open());
+  // The citation goes to the side chat's own draft, unsent; this thread's draft stays as it is.
+  const askInSideChatStable = useStableCallback(
+    (citation: AssistantCitation) =>
+      void sideChat.openDraft(formatAssistantCitationForComposer(citation)),
+  );
   const openSurfaceInMainView = useOpenSurfaceInMainView(activeThreadRef);
   const sendSideChatStable = useStableCallback(sideChat.open);
   const { onForkFromRunStable, onRevertTimelineTurnStable } = useTimelineRewind({
@@ -3724,8 +3729,6 @@ export default function ChatView(props: ChatViewProps) {
   // Above the early return, where React Compiler can cache it for the side chat pane.
   const sideChatParentPanel = {
     hostRef: scopeThreadRef(environmentId, threadId),
-    composerRef: sideChat.composerRef,
-    takeQuoteFocus: sideChat.takeQuoteFocus,
     openToolDiff: onOpenToolDiffStable,
     runShellCommand: runSideChatShellCommandStable,
   };
@@ -3983,8 +3986,9 @@ export default function ChatView(props: ChatViewProps) {
                   citationRequest={citationRequest}
                   citationHistory={citationHistory}
                   onCiteAssistantText={citeAssistantTextStable}
-                  onCiteToSideChat={sideChatsOffered ? sideChat.quote : undefined}
-                  sideChatDisabledReason={sideChatDisabledReason}
+                  {...(sideChat.available && sideChatDisabledReason === null
+                    ? { onAskAssistantTextInSideChat: askInSideChatStable }
+                    : {})}
                   onReplyToResponse={replyToResponseStable}
                   {...(activeProject && !runsOutsideHostCheckout
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
@@ -4331,7 +4335,6 @@ export default function ChatView(props: ChatViewProps) {
                                 handleRuntimeModeChange={handleRuntimeModeChangeStable}
                                 focusComposer={focusComposerStable}
                                 scheduleComposerFocus={scheduleComposerFocusStable}
-                                takeSideQuoteFocus={parentPanel?.takeQuoteFocus}
                                 setThreadError={setThreadError}
                                 onExpandImage={onExpandDraftImage}
                                 onFileOpen={openFileAttachmentStable}

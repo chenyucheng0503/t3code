@@ -1056,7 +1056,7 @@ describe("MessagesTimeline citations", () => {
       new KeyboardEvent("keydown", { key, [modifier]: true, bubbles: true, cancelable: true }),
     );
 
-  it("quotes send_to_user text with Cmd+L and leaves Ctrl+E alone without a side chat action", async () => {
+  it("cites send_to_user text with Cmd+L and leaves Ctrl+E alone without a side chat action", async () => {
     const text = "The draft the next question refers to";
     const cite = vi.fn(() => true);
     await using screen = await renderTimeline([selectionEntry(text)], {
@@ -1065,10 +1065,10 @@ describe("MessagesTimeline citations", () => {
     await expect.element(screen.getByText(text)).toHaveStyle({ pointerEvents: "auto" });
     await userEvent.tripleClick(screen.getByText(text));
     await expect
-      .element(page.getByRole("button", { name: "Quote selection in composer" }))
-      .toHaveTextContent("Quote");
+      .element(page.getByRole("button", { name: "Cite selection in composer" }))
+      .toHaveTextContent("Cite");
     await expect
-      .element(page.getByRole("button", { name: "Quote selection in side chat" }))
+      .element(page.getByRole("button", { name: "Ask in side chat" }))
       .not.toBeInTheDocument();
     expect(shortcut("e", "ctrlKey")).toBe(true);
     expect(shortcut("l", "metaKey")).toBe(false);
@@ -1078,63 +1078,51 @@ describe("MessagesTimeline citations", () => {
     );
   });
 
-  it("shows both English action labels in Chinese and keeps the selection through Tab and a pending Side Quote", async () => {
+  it("supports Tab navigation and Cmd/Ctrl+E for Ask in side chat", async () => {
     const text = "Check the reasoning";
-    const pending = Promise.withResolvers<boolean>();
-    const side = vi.fn(() => pending.promise);
+    const side = vi.fn();
     await using screen = await renderElement(
       <MessagesTimeline
         {...baseProps()}
         timelineEntries={[selectionEntry(text)]}
         onCiteAssistantText={() => true}
-        onCiteToSideChat={side}
+        onAskAssistantTextInSideChat={side}
       />,
-      { locale: "zh" },
     );
-    const quote = page.getByText("Quote", { exact: true });
-    const sideQuote = page.getByText("Side Quote", { exact: true });
+    const cite = page.getByRole("button", { name: "Cite selection in composer" });
+    const askInSideChat = page.getByRole("button", { name: "Ask in side chat" });
     await userEvent.tripleClick(screen.getByText(text));
-    await expect.element(quote).toBeVisible();
-    await expect.element(sideQuote).toBeVisible();
+    await expect.element(cite).toBeVisible();
+    await expect.element(askInSideChat).toBeVisible();
     await userEvent.keyboard("{Tab}");
-    await expect.element(quote).toHaveFocus();
+    await expect.element(cite).toHaveFocus();
     await userEvent.keyboard("{Tab}");
-    await expect.element(sideQuote).toHaveFocus();
+    await expect.element(askInSideChat).toHaveFocus();
     await userEvent.keyboard("{Escape}");
-    await expect.element(sideQuote).not.toBeInTheDocument();
+    await expect.element(askInSideChat).not.toBeInTheDocument();
     await userEvent.tripleClick(screen.getByText(text));
-    await expect.element(sideQuote).toBeVisible();
+    await expect.element(askInSideChat).toBeVisible();
     expect(shortcut("e", "metaKey")).toBe(false);
-    expect(shortcut("e", "ctrlKey")).toBe(false);
     expect(side).toHaveBeenCalledTimes(1);
     expect(side).toHaveBeenCalledWith(expect.objectContaining({ text }));
-    pending.resolve(true);
-    await expect.element(sideQuote).not.toBeInTheDocument();
+    await expect.element(askInSideChat).not.toBeInTheDocument();
   });
 
-  it("keeps the selection when side chat creation is unavailable and blocks both actions for an oversized quote", async () => {
+  it("blocks both Cmd/Ctrl+L and Cmd/Ctrl+E for an oversized selection", async () => {
     const cite = vi.fn(() => true);
-    const side = vi.fn(async () => true);
-    const text = "Unavailable";
+    const side = vi.fn();
     const long = "x".repeat(ASSISTANT_CITATION_MAX_TEXT_LENGTH + 1);
-    const timeline = (value: string) => (
+    await using screen = await renderElement(
       <MessagesTimeline
         {...baseProps()}
-        timelineEntries={[selectionEntry(value)]}
+        timelineEntries={[selectionEntry(long)]}
         onCiteAssistantText={cite}
-        onCiteToSideChat={side}
-        sideChatDisabledReason="Worktree pending"
-      />
+        onAskAssistantTextInSideChat={side}
+      />,
     );
-    await using screen = await renderElement(timeline(text));
-    await userEvent.tripleClick(screen.getByText(text));
-    const sideQuote = page.getByRole("button", { name: "Quote selection in side chat" });
-    await expect.element(sideQuote).toBeDisabled();
-    await expect.element(sideQuote).toHaveAttribute("aria-description", "Worktree pending");
-    expect(shortcut("e", "ctrlKey")).toBe(true);
-    await screen.rerender(timeline(long));
     await userEvent.tripleClick(screen.getByText(long));
     await expect.element(page.getByText("Shorten selection", { exact: true })).toBeDisabled();
+    await expect.element(page.getByRole("button", { name: "Ask in side chat" })).toBeDisabled();
     expect(shortcut("l", "ctrlKey")).toBe(true);
     expect(shortcut("e", "metaKey")).toBe(true);
     expect(cite).not.toHaveBeenCalled();
@@ -1371,6 +1359,10 @@ describe("MessagesTimeline agent messages", () => {
     expect(range.getBoundingClientRect().bottom).toBeLessThanOrEqual(
       body.getBoundingClientRect().bottom,
     );
+    // The find ::highlight rules match only under this marker.
+    expect(
+      range.startContainer.parentElement?.closest("[data-thread-find-highlights]"),
+    ).not.toBeNull();
   });
 });
 

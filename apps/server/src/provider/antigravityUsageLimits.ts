@@ -173,14 +173,6 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business") {
       return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
     }
-    if (!(yield* fs.exists(tokenPath))) {
-      yield* fs.remove(usageTokenPath, { force: true });
-      return makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "unsupported",
-        message: SIGN_IN_MESSAGE,
-      });
-    }
     const executable = yield* input.executable;
     if (
       executable.version !== null &&
@@ -192,34 +184,55 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         message: UPDATE_MESSAGE,
       });
     }
-    // Copy each time so the read follows the instance's current sign-in, not an older account.
-    yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
-    yield* fs.copyFile(tokenPath, usageTokenPath);
-    yield* fs.chmod(usageTokenPath, 0o600);
-    const env = antigravityUsageEnvironment(input.environment, usageHome, caBundlePath);
-    const resolved = yield* resolveSpawnCommand(executable.executablePath, ["usage", "--json"], {
-      env,
-    });
-    const child = yield* spawner.spawn(
-      ChildProcess.make(resolved.command, resolved.args, {
-        cwd: usageHome,
+    const userHome = yield* HostProcess.HomeDirectory;
+    const runUsage = Effect.fnUntraced(function* (useFileToken: boolean) {
+      const home = useFileToken ? usageHome : userHome;
+      const env = antigravityUsageEnvironment(input.environment, home, caBundlePath, {
+        useFileToken,
+      });
+      const resolved = yield* resolveSpawnCommand(executable.executablePath, ["usage", "--json"], {
         env,
-        extendEnv: false,
-        shell: resolved.shell,
-        stdin: "ignore",
-      }),
-    );
-    const [stdout, stderr, exitCode] = yield* Effect.all(
-      [
-        collectUint8StreamText({ stream: child.stdout, maxBytes: 256 * 1024 }),
-        collectUint8StreamText({ stream: child.stderr, maxBytes: 16 * 1024 }),
-        child.exitCode,
-      ],
-      { concurrency: "unbounded" },
-    );
-    if (Number(exitCode) === 0)
-      return antigravityUsageOutputToLimits(stdout.text, checkedAt, yield* models);
-    if (/please sign in/i.test(stderr.text)) {
+      });
+      const child = yield* spawner.spawn(
+        ChildProcess.make(resolved.command, resolved.args, {
+          cwd: home,
+          env,
+          extendEnv: false,
+          shell: resolved.shell,
+          stdin: "ignore",
+        }),
+      );
+      const [stdout, stderr, exitCode] = yield* Effect.all(
+        [
+          collectUint8StreamText({ stream: child.stdout, maxBytes: 256 * 1024 }),
+          collectUint8StreamText({ stream: child.stderr, maxBytes: 16 * 1024 }),
+          child.exitCode,
+        ],
+        { concurrency: "unbounded" },
+      );
+      return { stdout: stdout.text, stderr: stderr.text, exitCode: Number(exitCode) };
+    });
+
+    const hasTokenFile = yield* fs.exists(tokenPath);
+    let result: { readonly stdout: string; readonly stderr: string; readonly exitCode: number };
+    if (hasTokenFile) {
+      // Copy each time so the read follows the instance's current sign-in, not an older account.
+      yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
+      yield* fs.copyFile(tokenPath, usageTokenPath);
+      yield* fs.chmod(usageTokenPath, 0o600);
+      result = yield* runUsage(true);
+      if (result.exitCode !== 0 && /please sign in/i.test(result.stderr)) {
+        result = yield* runUsage(false);
+      }
+    } else {
+      yield* fs.remove(usageTokenPath, { force: true });
+      // macOS / native CLI sign-ins may live in the OS keyring rather than a profile token file.
+      result = yield* runUsage(false);
+    }
+
+    if (result.exitCode === 0)
+      return antigravityUsageOutputToLimits(result.stdout, checkedAt, yield* models);
+    if (/please sign in/i.test(result.stderr)) {
       return makeUnavailableUsageLimits({
         checkedAt,
         reason: "unsupported",
@@ -227,7 +240,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       });
     }
     // An unversioned custom or PATH executable has no known version until it rejects the subcommand.
-    if (/unexpected argument "usage"/.test(stderr.text)) {
+    if (/unexpected argument "usage"/.test(result.stderr)) {
       return makeUnavailableUsageLimits({
         checkedAt,
         reason: "unsupported",
@@ -237,7 +250,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     return makeUnavailableUsageLimits({
       checkedAt,
       reason: "probeFailed",
-      message: usageProbeFailureMessage(stderr.text) || FAILED_MESSAGE,
+      message: usageProbeFailureMessage(result.stderr) || FAILED_MESSAGE,
     });
   });
 

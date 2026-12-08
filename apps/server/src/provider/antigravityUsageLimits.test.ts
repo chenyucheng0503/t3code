@@ -193,6 +193,39 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect("falls back to OS keyring home when no profile token file exists", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const userHome = yield* HostProcess.HomeDirectory;
+        const limits = yield* probeWith({
+          signedIn: false,
+          script: [
+            `[ "$HOME" = ${shellQuote(userHome)} ] || exit 11`,
+            `[ -z "\${SSH_CONNECTION:-}" ] || exit 12`,
+            `[ -z "\${AGY_ACP_FORCE_FILE_STORAGE:-}" ] || exit 13`,
+            `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          ].join("\n"),
+        });
+        expect(limits.unavailable).toBeUndefined();
+        expect(limits.windows.find((window) => window.id === "gemini-weekly")).toBeDefined();
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("falls back to OS keyring home when file-token probe asks to sign in", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const limits = yield* probeWith({
+          signedIn: true,
+          script: [
+            `if [ -n "\${SSH_CONNECTION:-}" ]; then echo 'Error: Please sign in to view account usage.' >&2; exit 1; fi`,
+            `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          ].join("\n"),
+        });
+        expect(limits.unavailable).toBeUndefined();
+        expect(limits.windows.find((window) => window.id === "gemini-weekly")).toBeDefined();
+      }).pipe(Effect.scoped),
+    );
+
     it.effect.each([
       {
         name: "a runtime older than 1.5.22",

@@ -5,6 +5,7 @@ import type {
   ProjectId,
   PullRequestReviewGuide,
   TextGenerationError,
+  ThreadId,
 } from "@t3tools/contracts";
 import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
@@ -122,6 +123,7 @@ export interface TranscriptionPostProcessingResult {
 }
 
 export interface NextTurnSuggestionGenerationInput {
+  readonly threadId?: ThreadId | undefined;
   readonly instructions?: string | undefined;
   readonly cwd: string;
   readonly initialUserMessage?: string | undefined;
@@ -134,6 +136,13 @@ export interface NextTurnSuggestionGenerationInput {
   readonly projectId?: ProjectId | null | undefined;
 }
 
+export interface NextTurnSuggestionPrewarmInput {
+  readonly threadId: ThreadId;
+  readonly instructions?: string | undefined;
+  readonly modelSelection: ModelSelection;
+  readonly projectId?: ProjectId | null | undefined;
+}
+
 export interface NextTurnSuggestionGenerationResult {
   readonly suggestion: string | null;
 }
@@ -142,6 +151,12 @@ export interface ProviderTextGeneration {
   readonly generateNextTurnSuggestion: (
     input: NextTurnSuggestionGenerationInput,
   ) => Effect.Effect<NextTurnSuggestionGenerationResult, TextGenerationError>;
+
+  readonly prewarmNextTurnSuggestion?: (
+    input: NextTurnSuggestionPrewarmInput,
+  ) => Effect.Effect<void, TextGenerationError>;
+
+  readonly releaseNextTurnSuggestionThread?: (threadId: ThreadId) => Effect.Effect<void>;
 
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
@@ -167,3 +182,5 @@ export interface ProviderTextGeneration {
     input: ReviewGuideGenerationInput,
   ) => Effect.Effect<ReviewGuideGenerationResult, TextGenerationError>;
 }
+
+export type TextGenerationOperation = Extract<keyof ProviderTextGeneration, `generate${string}`>;

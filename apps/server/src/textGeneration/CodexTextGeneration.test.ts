@@ -26,7 +26,7 @@ import * as Scope from "effect/Scope";
 import { createModelSelection } from "@t3tools/shared/model";
 import { expect } from "vite-plus/test";
 
-import { CodexSettings, ProviderInstanceId } from "@t3tools/contracts";
+import { CodexSettings, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
 import { makeProcessProbe, processProbeSource } from "../testUtils/processProbe.ts";
@@ -384,6 +384,198 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
         expect(calls.filter((line) => line === "app-server")).toHaveLength(1);
         expect(calls.filter((line) => line === "mcp list")).toHaveLength(0);
       }),
+  );
+
+  it.effect(
+    "reuses per-source-thread warm ephemeral threads, isolates across chats, prewarms, and evicts on change/release",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped();
+        const log = path.join(dir, "requests");
+        const probe = yield* makeProcessProbe;
+        const fixture = yield* fs.readFileString(
+          yield* path.fromFileUrl(
+            new URL("./testing/CodexPromptSuggestion.fixture.mjs", import.meta.url),
+          ),
+        );
+        const binaryPath = writeFakeCli({
+          directory: dir,
+          name: "codex",
+          source: fixture,
+          env: { SUGGESTION_LOG: log, SUGGESTION_PROBE: String(probe.port) },
+        });
+        const service = yield* makeCodexTextGeneration(decodeCodexSettings({ binaryPath }));
+        const modelSelection = createModelSelection(
+          ProviderInstanceId.make("codex"),
+          "gpt-6-luna",
+          [{ id: "serviceTier", value: "priority" }],
+        );
+        const threadA = ThreadId.make("source-thread-a");
+        const threadB = ThreadId.make("source-thread-b");
+
+        // Prewarm thread A, then predict twice on thread A: only 1 thread/start, 2nd turn gets reuse note.
+        yield* service.prewarmNextTurnSuggestion!({ threadId: threadA, modelSelection });
+        expect(
+          yield* service.generateNextTurnSuggestion({
+            threadId: threadA,
+            cwd: dir,
+            recentTurns: [{ role: "user", text: "warm" }],
+            modelSelection,
+          }),
+        ).toEqual({ suggestion: "运行测试" });
+        expect(
+          yield* service.generateNextTurnSuggestion({
+            threadId: threadA,
+            cwd: dir,
+            recentTurns: [{ role: "user", text: "warm" }],
+            modelSelection,
+          }),
+        ).toEqual({ suggestion: "运行测试" });
+
+        // Thread B gets its own separate native thread (id=2).
+        expect(
+          yield* service.generateNextTurnSuggestion({
+            threadId: threadB,
+            cwd: dir,
+            recentTurns: [{ role: "user", text: "warm" }],
+            modelSelection,
+          }),
+        ).toEqual({ suggestion: "运行测试" });
+
+        // Changing instructions on thread A unsubscribes native thread 1 and starts native thread 3.
+        expect(
+          yield* service.generateNextTurnSuggestion({
+            threadId: threadA,
+            cwd: dir,
+            instructions: "Custom prompt.",
+            recentTurns: [{ role: "user", text: "warm" }],
+            modelSelection,
+          }),
+        ).toEqual({ suggestion: "运行测试" });
+
+        // Releasing thread B unsubscribes native thread 2.
+        yield* service.releaseNextTurnSuggestionThread!(threadB);
+
+        const calls = (yield* fs.readFileString(log)).trim().split("\n");
+        expect(calls.filter((line) => line === "app-server")).toHaveLength(1);
+        expect(calls.filter((line) => line === "thread/start")).toHaveLength(3);
+        expect(calls).toContain("turn/start:1:1");
+        expect(calls).toContain("turn/start:1:2");
+        expect(calls).toContain("turn/start:2:1");
+        expect(calls).toContain("thread/unsubscribe:1");
+        expect(calls).toContain("turn/start:3:1");
+        expect(calls).toContain("thread/unsubscribe:2");
+      }),
+  );
+
+  it.effect(
+    "evicts and unsubscribes a cached warm thread when an in-flight prediction is interrupted",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped();
+        const log = path.join(dir, "requests");
+        const probe = yield* makeProcessProbe;
+        const fixture = yield* fs.readFileString(
+          yield* path.fromFileUrl(
+            new URL("./testing/CodexPromptSuggestion.fixture.mjs", import.meta.url),
+          ),
+        );
+        const binaryPath = writeFakeCli({
+          directory: dir,
+          name: "codex",
+          source: fixture,
+          env: { SUGGESTION_LOG: log, SUGGESTION_PROBE: String(probe.port) },
+        });
+        const service = yield* makeCodexTextGeneration(decodeCodexSettings({ binaryPath }));
+        const modelSelection = createModelSelection(
+          ProviderInstanceId.make("codex"),
+          "gpt-6-luna",
+          [{ id: "serviceTier", value: "priority" }],
+        );
+        const threadA = ThreadId.make("source-thread-interrupt");
+
+        // Prewarm starts native thread 1 without hitting probe.started.
+        yield* service.prewarmNextTurnSuggestion!({ threadId: threadA, modelSelection });
+        const hung = yield* service
+          .generateNextTurnSuggestion({
+            threadId: threadA,
+            cwd: dir,
+            recentTurns: [{ role: "user", text: "hang" }],
+            modelSelection,
+          })
+          .pipe(Effect.forkScoped);
+        yield* probe.started;
+        yield* Fiber.interrupt(hung);
+        expect(Exit.isFailure(yield* Fiber.await(hung))).toBe(true);
+
+        // Next call starts fresh native thread 2 on the same warm app-server.
+        expect(
+          yield* service.generateNextTurnSuggestion({
+            threadId: threadA,
+            cwd: dir,
+            recentTurns: [{ role: "user", text: "warm" }],
+            modelSelection,
+          }),
+        ).toEqual({ suggestion: "运行测试" });
+
+        const calls = (yield* fs.readFileString(log)).trim().split("\n");
+        expect(calls.filter((line) => line === "app-server")).toHaveLength(1);
+        expect(calls.filter((line) => line === "thread/start")).toHaveLength(2);
+        expect(calls).toContain("turn/interrupt");
+        expect(calls).toContain("thread/unsubscribe:1");
+        expect(calls).toContain("turn/start:2:1");
+      }),
+  );
+
+  it.effect("rotates warm prediction threads after max turns and enforces LRU cap", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const log = path.join(dir, "requests");
+      const probe = yield* makeProcessProbe;
+      const fixture = yield* fs.readFileString(
+        yield* path.fromFileUrl(
+          new URL("./testing/CodexPromptSuggestion.fixture.mjs", import.meta.url),
+        ),
+      );
+      const binaryPath = writeFakeCli({
+        directory: dir,
+        name: "codex",
+        source: fixture,
+        env: { SUGGESTION_LOG: log, SUGGESTION_PROBE: String(probe.port) },
+      });
+      const service = yield* makeCodexTextGeneration(decodeCodexSettings({ binaryPath }));
+      const modelSelection = createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna", [
+        { id: "serviceTier", value: "priority" },
+      ]);
+      const busy = ThreadId.make("busy-thread");
+      for (let i = 0; i < 13; i++) {
+        expect(
+          yield* service.generateNextTurnSuggestion({
+            threadId: busy,
+            cwd: dir,
+            recentTurns: [{ role: "user", text: "warm" }],
+            modelSelection,
+          }),
+        ).toEqual({ suggestion: "运行测试" });
+      }
+      // Adding 8 more distinct threads pushes `busy` (native id 2) out of the 8-slot LRU cache.
+      for (let i = 0; i < 8; i++) {
+        yield* service.prewarmNextTurnSuggestion!({
+          threadId: ThreadId.make(`other-thread-${i}`),
+          modelSelection,
+        });
+      }
+      const calls = (yield* fs.readFileString(log)).trim().split("\n");
+      expect(calls).toContain("thread/unsubscribe:1");
+      expect(calls).toContain("turn/start:2:1");
+      expect(calls).toContain("thread/unsubscribe:2");
+    }),
   );
 
   it.effect.each(["exec"] as const)(

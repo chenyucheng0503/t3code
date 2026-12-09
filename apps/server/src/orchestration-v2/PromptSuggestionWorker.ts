@@ -35,6 +35,26 @@ function humanMessage(message: OrchestrationV2ConversationMessage) {
   );
 }
 
+function delegatedCompletionMessage(
+  message: OrchestrationV2ConversationMessage,
+): message is OrchestrationV2ConversationMessage & {
+  readonly delegatedCompletion: NonNullable<
+    OrchestrationV2ConversationMessage["delegatedCompletion"]
+  >;
+} {
+  return (
+    message.role === "user" &&
+    !message.streaming &&
+    message.delegatedCompletion !== undefined &&
+    !message.scheduledTaskId &&
+    !message.notification &&
+    !message.workflowScript &&
+    !message.senderThreadId &&
+    !message.linkedSender &&
+    !message.idleCompaction
+  );
+}
+
 function conversationContext(
   data: ProjectionStore.ProjectionRecords<
     "messages" | "subagents" | "plans" | "checkpoints" | "turnItems"
@@ -156,30 +176,42 @@ export const start = Effect.fn("PromptSuggestionWorker.start")(function* () {
       run.providerInstanceId;
     if (driver === "claudeAgent" || (driver === "codex" && unsupported.get(threadId) !== runId))
       return;
-    const [source, first, data] = yield* Effect.all(
+    const [source, first] = yield* Effect.all(
       [
         projections.getThreadRecords(threadId, ["messages"], { messageIds: [run.userMessageId] }),
         projections.getThreadRecords(threadId, ["messages"], {
           firstHumanMessage: true,
           messageRoles: ["user"],
         }),
-        projections.getThreadRecords(
-          threadId,
-          ["messages", "subagents", "plans", "turnItems", "checkpoints"],
-          {
-            recentMessageLimit: 12,
-            messageRoles: ["user", "assistant"],
-            subagentRunIds: [runId],
-            turnItemRunIds: [runId],
-            turnItemStatuses: ["failed"],
-            ...(run.checkpointId ? { checkpointIds: [run.checkpointId] } : {}),
-          },
-        ),
       ],
       { concurrency: "unbounded" },
     );
-    const message = source.messages.find(humanMessage);
-    if (!message || attempted.get(threadId) === runId) return;
+    const sourceMessage = source.messages[0];
+    const isHumanTurn = sourceMessage !== undefined && humanMessage(sourceMessage);
+    const delegatedCompletion =
+      sourceMessage !== undefined &&
+      delegatedCompletionMessage(sourceMessage) &&
+      first.messages.some(humanMessage)
+        ? sourceMessage.delegatedCompletion
+        : undefined;
+    if ((!isHumanTurn && delegatedCompletion === undefined) || attempted.get(threadId) === runId)
+      return;
+    const subagentRunIds =
+      delegatedCompletion !== undefined && delegatedCompletion.parentRunId !== runId
+        ? [delegatedCompletion.parentRunId, runId]
+        : [runId];
+    const data = yield* projections.getThreadRecords(
+      threadId,
+      ["messages", "subagents", "plans", "turnItems", "checkpoints"],
+      {
+        recentMessageLimit: 12,
+        messageRoles: ["user", "assistant"],
+        subagentRunIds,
+        turnItemRunIds: [runId],
+        turnItemStatuses: ["failed"],
+        ...(run.checkpointId ? { checkpointIds: [run.checkpointId] } : {}),
+      },
+    );
     attempted.set(threadId, runId);
     const cwd =
       thread.worktreePath &&
@@ -201,7 +233,11 @@ export const start = Effect.fn("PromptSuggestionWorker.start")(function* () {
         ),
       })
       .pipe(Effect.timeout("25 seconds"));
-    if (!suggestion || repeatsAttachmentPrompt({ message }, suggestion)) return;
+    if (
+      !suggestion ||
+      (isHumanTurn && repeatsAttachmentPrompt({ message: sourceMessage }, suggestion))
+    )
+      return;
     if (
       !(yield* preferences.getSettings).promptSuggestionsEnabled ||
       !(yield* liveRun(threadId, runId))

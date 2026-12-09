@@ -6,7 +6,7 @@ import { type ChatAttachment, type ModelSelection, TextGenerationError } from "@
 import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
 
-import type { ProviderTextGeneration } from "./textGeneration.ts";
+import type { ProviderTextGeneration, TextGenerationOperation } from "./textGeneration.ts";
 import {
   buildBranchNamePrompt,
   buildNextTurnSuggestionPrompt,
@@ -24,7 +24,7 @@ import {
 
 export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: Schema.String });
 
-export type Operation = keyof ProviderTextGeneration;
+export type Operation = TextGenerationOperation;
 
 export interface Request<S extends Schema.Top> {
   readonly operation: Operation;

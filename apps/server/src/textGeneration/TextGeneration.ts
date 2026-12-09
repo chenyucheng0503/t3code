@@ -11,7 +11,10 @@ import * as DateTime from "effect/DateTime";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
 import * as ServerSettings from "../serverSettings.ts";
-import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
+import type {
+  ProviderTextGeneration,
+  TextGenerationOperation,
+} from "@t3tools/provider-core/server/textGeneration";
 import { TextGenerationError } from "@t3tools/contracts";
 
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
@@ -29,6 +32,7 @@ export type {
   CommitMessageGenerationResult,
   NextTurnSuggestionGenerationInput,
   NextTurnSuggestionGenerationResult,
+  NextTurnSuggestionPrewarmInput,
   PrContentGenerationInput,
   PrContentGenerationResult,
   ReviewGuideGenerationInput,
@@ -43,7 +47,7 @@ export class TextGeneration extends Context.Service<TextGeneration, ProviderText
   "t3/textGeneration/TextGeneration",
 ) {}
 
-type TextGenerationOp = keyof ProviderTextGeneration;
+type TextGenerationOp = TextGenerationOperation;
 
 const resolveInstance = (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
@@ -178,6 +182,34 @@ export const make = Effect.gen(function* () {
           input.projectId,
           (service, modelSelection) =>
             service.generateNextTurnSuggestion({ ...input, modelSelection }),
+        );
+      },
+    ),
+    prewarmNextTurnSuggestion: Effect.fn("TextGeneration.prewarmNextTurnSuggestion")(
+      function (input) {
+        return generate(
+          "generateNextTurnSuggestion",
+          input.modelSelection,
+          input.projectId,
+          (service, modelSelection) =>
+            service.prewarmNextTurnSuggestion
+              ? service.prewarmNextTurnSuggestion({ ...input, modelSelection })
+              : Effect.void,
+        );
+      },
+    ),
+    releaseNextTurnSuggestionThread: Effect.fn("TextGeneration.releaseNextTurnSuggestionThread")(
+      function* (threadId) {
+        const instances = yield* registry.listInstances;
+        yield* Effect.forEach(
+          instances,
+          (instance) =>
+            instance.textGeneration.releaseNextTurnSuggestionThread
+              ? instance.textGeneration
+                  .releaseNextTurnSuggestionThread(threadId)
+                  .pipe(Effect.ignore)
+              : Effect.void,
+          { concurrency: "unbounded", discard: true },
         );
       },
     ),

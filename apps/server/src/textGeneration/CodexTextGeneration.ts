@@ -597,7 +597,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       function* (input) {
         const { binary, env, launchArgs, revision, model, reasoningEffort, serviceTier, snapshot } =
           yield* resolveLaunch("generateNextTurnSuggestion", input.modelSelection);
-        return yield* warmRunner(
+        return yield* warmRunner.predict(
           {
             binary,
             env,
@@ -622,5 +622,37 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           ),
       }),
     ),
+    prewarmNextTurnSuggestion: Effect.fn("CodexTextGeneration.prewarmNextTurnSuggestion")(
+      function* (input) {
+        const { binary, env, launchArgs, revision, model, snapshot } = yield* resolveLaunch(
+          "generateNextTurnSuggestion",
+          input.modelSelection,
+        );
+        return yield* warmRunner.prewarm(
+          {
+            binary,
+            env,
+            launchArgs: codexSuggestionLaunchArgs(
+              launchArgs,
+              snapshot.installedVersion ?? snapshot.version,
+            ),
+            revision,
+          },
+          { threadId: input.threadId, model, instructions: input.instructions },
+        );
+      },
+      Effect.scoped,
+      Effect.timeoutOrElse({
+        duration: "10 seconds",
+        orElse: () =>
+          Effect.fail(
+            new TextGenerationError({
+              operation: "generateNextTurnSuggestion",
+              detail: "Codex suggestion prewarm timed out.",
+            }),
+          ),
+      }),
+    ),
+    releaseNextTurnSuggestionThread: (threadId) => warmRunner.releaseThread(threadId),
   } satisfies ProviderTextGeneration;
 });

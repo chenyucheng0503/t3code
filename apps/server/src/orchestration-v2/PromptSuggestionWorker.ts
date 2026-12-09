@@ -1,5 +1,6 @@
 import {
   isDelegatedAppThread,
+  isOrchestrationV2WorkActive,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   type RunId,
@@ -19,6 +20,7 @@ import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import * as ThreadViewers from "./ThreadViewers.ts";
 
 function humanMessage(message: OrchestrationV2ConversationMessage) {
   return (
@@ -52,6 +54,19 @@ function delegatedCompletionMessage(
     !message.senderThreadId &&
     !message.linkedSender &&
     !message.idleCompaction
+  );
+}
+
+function isPrewarmRunStatus(status: OrchestrationV2Run["status"]) {
+  return status === "preparing" || status === "starting" || status === "running";
+}
+
+function isSkippedRunKind(run: OrchestrationV2Run) {
+  return Boolean(
+    run.delegatedTaskId ||
+    run.manualContinuationOfRunId ||
+    run.usageLimitContinuationOfRunId ||
+    run.restartContinuationOfRunId,
   );
 }
 
@@ -126,12 +141,34 @@ export const start = Effect.fn("PromptSuggestionWorker.start")(function* () {
   const sink = yield* EventSink.EventSinkV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+  const viewers = yield* ThreadViewers.ThreadViewers;
   const preferences = yield* ServerSettings.ServerSettingsService;
   const generator = yield* TextGeneration.TextGeneration;
   const fibers = yield* FiberMap.make<ThreadId, void, never>();
+  const prewarmFibers = yield* FiberMap.make<ThreadId, void, never>();
   const latest = new Map<ThreadId, OrchestrationV2Run>();
+  const latestDrivers = new Map<ThreadId, string | undefined>();
   const unsupported = new Map<ThreadId, RunId>();
   const attempted = new Map<ThreadId, RunId>();
+  const pendingCatchup = new Map<
+    ThreadId,
+    { readonly runId: RunId; readonly driver?: string | undefined }
+  >();
+
+  const usesExternalSuggestionWorker = (
+    settings: Effect.Success<typeof preferences.getSettings>,
+    run: OrchestrationV2Run,
+    driverHint?: string,
+  ) => {
+    const driver =
+      driverHint ??
+      settings.providerInstances[run.providerInstanceId]?.driver ??
+      run.providerInstanceId;
+    return (
+      driver !== "claudeAgent" && (driver !== "codex" || unsupported.get(run.threadId) === run.id)
+    );
+  };
+
   const liveRun = Effect.fn("PromptSuggestionWorker.liveRun")(function* (
     threadId: ThreadId,
     runId: RunId,
@@ -151,6 +188,33 @@ export const start = Effect.fn("PromptSuggestionWorker.start")(function* () {
       return;
     return { thread: state.thread, run };
   });
+
+  const prewarm = Effect.fn("PromptSuggestionWorker.prewarm")(function* (
+    threadId: ThreadId,
+    run: OrchestrationV2Run,
+    driverHint?: string,
+  ) {
+    const prewarmNextTurnSuggestion = generator.prewarmNextTurnSuggestion;
+    if (!prewarmNextTurnSuggestion || !viewers.isViewed(threadId) || isSkippedRunKind(run)) return;
+    const settings = yield* preferences.getSettings;
+    if (!settings.promptSuggestionsEnabled) return;
+    if (!usesExternalSuggestionWorker(settings, run, driverHint)) return;
+    const state = yield* projections.getThreadRecords(threadId, ["runs"], { latestRunLimit: 1 });
+    if (
+      state.thread.archivedAt ||
+      state.thread.deletedAt ||
+      state.thread.workflowRun ||
+      isDelegatedAppThread(state.thread)
+    )
+      return;
+    yield* prewarmNextTurnSuggestion({
+      threadId,
+      projectId: state.thread.projectId,
+      instructions: settings.promptSuggestionInstructions,
+      modelSelection: resolvePromptSuggestionModelSelection(settings),
+    }).pipe(Effect.timeout("10 seconds"));
+  });
+
   const predict = Effect.fn("PromptSuggestionWorker.predict")(function* (
     threadId: ThreadId,
     runId: RunId,
@@ -158,24 +222,15 @@ export const start = Effect.fn("PromptSuggestionWorker.start")(function* () {
   ) {
     const settings = yield* preferences.getSettings;
     if (!settings.promptSuggestionsEnabled) return;
+    if (!viewers.isViewed(threadId)) {
+      pendingCatchup.set(threadId, { runId, driver: driverHint });
+      return;
+    }
     const active = yield* liveRun(threadId, runId);
     if (!active) return;
     const { run, thread } = active;
-    if (
-      run.delegatedTaskId ||
-      run.manualContinuationOfRunId ||
-      run.usageLimitContinuationOfRunId ||
-      run.restartContinuationOfRunId ||
-      thread.workflowRun ||
-      isDelegatedAppThread(thread)
-    )
-      return;
-    const driver =
-      driverHint ??
-      settings.providerInstances[run.providerInstanceId]?.driver ??
-      run.providerInstanceId;
-    if (driver === "claudeAgent" || (driver === "codex" && unsupported.get(threadId) !== runId))
-      return;
+    if (isSkippedRunKind(run) || thread.workflowRun || isDelegatedAppThread(thread)) return;
+    if (!usesExternalSuggestionWorker(settings, run, driverHint)) return;
     const [source, first] = yield* Effect.all(
       [
         projections.getThreadRecords(threadId, ["messages"], { messageIds: [run.userMessageId] }),
@@ -212,6 +267,10 @@ export const start = Effect.fn("PromptSuggestionWorker.start")(function* () {
         ...(run.checkpointId ? { checkpointIds: [run.checkpointId] } : {}),
       },
     );
+    if (data.subagents.some((child) => isOrchestrationV2WorkActive(child.status))) {
+      attempted.set(threadId, runId);
+      return;
+    }
     attempted.set(threadId, runId);
     const cwd =
       thread.worktreePath &&
@@ -220,6 +279,7 @@ export const start = Effect.fn("PromptSuggestionWorker.start")(function* () {
         : serverCwd;
     const { suggestion } = yield* generator
       .generateNextTurnSuggestion({
+        threadId,
         cwd,
         projectId: thread.projectId,
         instructions: settings.promptSuggestionInstructions,
@@ -245,6 +305,7 @@ export const start = Effect.fn("PromptSuggestionWorker.start")(function* () {
       return;
     yield* manager.publishPromptSuggestion({ threadId, runId, text: suggestion });
   });
+
   const schedule = (threadId: ThreadId, runId: RunId, driver?: string) =>
     FiberMap.run(
       fibers,
@@ -253,35 +314,86 @@ export const start = Effect.fn("PromptSuggestionWorker.start")(function* () {
         Effect.catchCause((cause) => Effect.logDebug("Prompt suggestion unavailable", { cause })),
       ),
     );
+
+  const schedulePrewarm = (threadId: ThreadId, run: OrchestrationV2Run, driver?: string) =>
+    FiberMap.run(
+      prewarmFibers,
+      threadId,
+      prewarm(threadId, run, driver).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logDebug("Prompt suggestion prewarm unavailable", { cause }),
+        ),
+      ),
+    );
+
+  const scheduleOrDeferCompletion = (threadId: ThreadId, runId: RunId, driver?: string) => {
+    if (!viewers.isViewed(threadId)) {
+      pendingCatchup.set(threadId, { runId, driver });
+      return Effect.void;
+    }
+    pendingCatchup.delete(threadId);
+    return schedule(threadId, runId, driver);
+  };
+
   const settingsChanges = yield* preferences.subscribeChanges;
   yield* settingsChanges.pipe(
-    Stream.runForEach((settings) =>
-      settings.promptSuggestionsEnabled
-        ? Effect.void
-        : FiberMap.clear(fibers).pipe(Effect.andThen(manager.clearPromptSuggestion())),
-    ),
+    Stream.runForEach((settings) => {
+      if (settings.promptSuggestionsEnabled) return Effect.void;
+      pendingCatchup.clear();
+      return FiberMap.clear(fibers).pipe(
+        Effect.andThen(FiberMap.clear(prewarmFibers)),
+        Effect.andThen(manager.clearPromptSuggestion()),
+      );
+    }),
     Effect.forkScoped,
   );
+
+  yield* viewers.viewerOpened.pipe(
+    Stream.runForEach((rawThreadId) => {
+      const threadId = rawThreadId as ThreadId;
+      const pending = pendingCatchup.get(threadId);
+      if (pending !== undefined) {
+        pendingCatchup.delete(threadId);
+        return schedule(threadId, pending.runId, pending.driver);
+      }
+      const current = latest.get(threadId);
+      if (current !== undefined && isPrewarmRunStatus(current.status)) {
+        return schedulePrewarm(threadId, current, latestDrivers.get(threadId));
+      }
+      return Effect.void;
+    }),
+    Effect.forkScoped,
+  );
+
   yield* manager.unsupportedPromptSuggestions.pipe(
     Stream.runForEach(({ threadId, runId }) => {
       if (unsupported.get(threadId) === runId) return Effect.void;
       unsupported.set(threadId, runId);
       return latest.get(threadId)?.id === runId && latest.get(threadId)?.status === "completed"
-        ? schedule(threadId, runId, "codex")
+        ? scheduleOrDeferCompletion(threadId, runId, "codex")
         : Effect.void;
     }),
     Effect.forkScoped,
   );
+
   const afterSequence = yield* sink.latestSequence();
   yield* sink.stream({ afterSequence }).pipe(
     Stream.runForEach(({ event }) => {
       const { threadId } = event;
       if (event.type === "thread.deleted" || event.type === "thread.archived") {
         latest.delete(threadId);
+        latestDrivers.delete(threadId);
         attempted.delete(threadId);
         unsupported.delete(threadId);
+        pendingCatchup.delete(threadId);
         return FiberMap.remove(fibers, threadId).pipe(
+          Effect.andThen(FiberMap.remove(prewarmFibers, threadId)),
           Effect.andThen(manager.clearPromptSuggestion(threadId)),
+          Effect.andThen(
+            generator.releaseNextTurnSuggestionThread
+              ? generator.releaseNextTurnSuggestionThread(threadId).pipe(Effect.ignore)
+              : Effect.void,
+          ),
         );
       }
       if (event.type !== "run.updated" && event.type !== "run.created") return Effect.void;
@@ -294,16 +406,26 @@ export const start = Effect.fn("PromptSuggestionWorker.start")(function* () {
       )
         return Effect.void;
       latest.set(threadId, run);
-      if (event.type === "run.updated" && run.status === "completed")
-        return schedule(threadId, run.id, event.driver);
-      if (!previous || previous.id !== run.id) {
-        attempted.delete(threadId);
-        if (unsupported.get(threadId) !== run.id) unsupported.delete(threadId);
-        return FiberMap.remove(fibers, threadId).pipe(
-          Effect.andThen(manager.clearPromptSuggestion(threadId)),
-        );
+      latestDrivers.set(threadId, event.driver);
+      if (event.type === "run.updated" && run.status === "completed") {
+        return scheduleOrDeferCompletion(threadId, run.id, event.driver);
       }
-      return Effect.void;
+      const isNewRun = !previous || previous.id !== run.id;
+      const clearPrevious = isNewRun
+        ? (() => {
+            attempted.delete(threadId);
+            pendingCatchup.delete(threadId);
+            if (unsupported.get(threadId) !== run.id) unsupported.delete(threadId);
+            return FiberMap.remove(fibers, threadId).pipe(
+              Effect.andThen(manager.clearPromptSuggestion(threadId)),
+            );
+          })()
+        : Effect.void;
+      const triggerPrewarm =
+        isPrewarmRunStatus(run.status) && viewers.isViewed(threadId)
+          ? schedulePrewarm(threadId, run, event.driver)
+          : Effect.void;
+      return clearPrevious.pipe(Effect.andThen(triggerPrewarm));
     }),
     Effect.forkScoped,
   );

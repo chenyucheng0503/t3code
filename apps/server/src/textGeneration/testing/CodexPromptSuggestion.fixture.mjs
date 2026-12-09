@@ -77,6 +77,7 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
   if (method === "turn/start") {
     const { threadId } = params;
     if (params.effort !== "low" || params.model !== "gpt-6-luna") process.exit(4);
+    record(`turn/start:${threadId}:${params.input.length}`);
 
     const notify = (method, fields) =>
       send({ method, params: { threadId, turnId: "turn", ...fields } });
@@ -108,5 +109,10 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
       reply({ turn: { id: "turn" } });
     }
   }
-  if (method === "turn/interrupt" || method === "thread/unsubscribe") reply({});
+  if (method === "thread/unsubscribe") {
+    record(`thread/unsubscribe:${params.threadId}`);
+    reply({});
+  } else if (method === "turn/interrupt") {
+    reply({});
+  }
 }

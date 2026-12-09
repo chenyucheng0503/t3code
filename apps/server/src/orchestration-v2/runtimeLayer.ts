@@ -472,6 +472,7 @@ export const layerProduction = Layer.mergeAll(
         layerEventSink,
         ProjectionStore.layer,
         layerProviderSessionManagerProvided,
+        ThreadViewers.layer,
         TextGeneration.layer.pipe(Layer.provide(ProviderInstallationGate.layer)),
       ),
     ),

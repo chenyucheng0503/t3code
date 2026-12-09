@@ -289,6 +289,21 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
       protect("generateReviewGuide", nativeGeneration.generateReviewGuide(value)),
     generateNextTurnSuggestion: (value) =>
       protect("generateNextTurnSuggestion", nativeGeneration.generateNextTurnSuggestion(value)),
+    ...(nativeGeneration.prewarmNextTurnSuggestion
+      ? {
+          prewarmNextTurnSuggestion: (value) =>
+            protect(
+              "generateNextTurnSuggestion",
+              nativeGeneration.prewarmNextTurnSuggestion!(value),
+            ),
+        }
+      : {}),
+    ...(nativeGeneration.releaseNextTurnSuggestionThread
+      ? {
+          releaseNextTurnSuggestionThread: (threadId) =>
+            nativeGeneration.releaseNextTurnSuggestionThread!(threadId),
+        }
+      : {}),
     generateTranscriptionPostProcessing: (value) =>
       protect(
         "generateTranscriptionPostProcessing",

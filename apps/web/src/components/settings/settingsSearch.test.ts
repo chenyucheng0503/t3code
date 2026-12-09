@@ -113,6 +113,23 @@ describe("searchSettings", () => {
     ).toEqual(["network-access", "connections-environment"]);
   });
 
+  it("finds the Amphetamine setting only for capable environments", () => {
+    for (const supported of [false, true]) {
+      const items = filterAvailableSettingsSearchItems({
+        hasEnvironment: true,
+        hasCloudPublicConfig: false,
+        hasProviderSettingsEnvironment: false,
+        canManageLocalBackend: false,
+        isWslSettingsRowVisible: false,
+        hasThreadAutoSettlement: false,
+        hasKeepAwakeWithAmphetamineEnvironment: supported,
+      });
+      expect(searchSettings("Amphetamine", items).map((item) => item.id)).toEqual(
+        supported ? ["keep-awake-with-amphetamine"] : [],
+      );
+    }
+  });
+
   it("hides settings whose controls are unavailable", () => {
     const available = filterAvailableSettingsSearchItems({
       hasCloudPublicConfig: false,
@@ -181,7 +198,11 @@ describe("searchSettings", () => {
       )
       .map((item) => item.id);
 
-    expect(blockedInAllScope).toEqual(["worktree-fast-checkout"]);
+    expect(blockedInAllScope).toEqual([
+      "prompt-suggestion-model",
+      "prompt-suggestion-instructions",
+      "worktree-fast-checkout",
+    ]);
   });
 
   it("opens commit and pull request writing targets from project and checkout scopes", () => {

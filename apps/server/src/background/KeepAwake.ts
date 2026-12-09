@@ -11,10 +11,12 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
+import * as ProcessRunner from "../processRunner.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as Settings from "../serverSettings.ts";
 
@@ -112,6 +114,65 @@ export const holdWhileWanted = <E, R>(
     Stream.runDrain,
   );
 
+const START_AMPHETAMINE = `tell application "Amphetamine"
+  if session is active then return "existing"
+  set allowDisplay to display sleep allowed
+  start new session with options {duration:0, interval:0, displaySleepAllowed:allowDisplay}
+  return "started"
+end tell`;
+
+const END_AMPHETAMINE = `tell application "Amphetamine"
+  if (session is active) and (session time remaining is 0) then end session
+end tell`;
+
+export function holdAmphetamine<E>(
+  run: (input: ProcessRunner.ProcessRunInput) => Effect.Effect<
+    {
+      readonly code: number | null;
+      readonly stdout: string;
+      readonly stderr: string;
+    },
+    E
+  >,
+) {
+  const running = run({
+    command: "pgrep",
+    args: ["-x", "Amphetamine"],
+    timeout: "5 seconds",
+  }).pipe(Effect.map(({ code }) => code === 0));
+  const script = (source: string, timeout: Duration.Input) =>
+    run({ command: "osascript", args: ["-e", source], timeout }).pipe(
+      Effect.flatMap(({ code, stdout, stderr }) =>
+        code === 0 ? Effect.succeed(stdout.trim()) : Effect.fail(stderr.trim()),
+      ),
+    );
+  return Effect.acquireRelease(
+    Effect.gen(function* () {
+      if (!(yield* running)) return false;
+      const started = (yield* script(START_AMPHETAMINE, "15 seconds")) === "started";
+      if (started) yield* Effect.logInfo("keep-awake started Amphetamine session");
+      return started;
+    }),
+    (started) =>
+      started
+        ? Effect.when(
+            script(END_AMPHETAMINE, "5 seconds").pipe(
+              Effect.andThen(Effect.logInfo("keep-awake released Amphetamine session")),
+            ),
+            running,
+          ).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("keep-awake could not release Amphetamine", { error }),
+            ),
+          )
+        : Effect.void,
+  ).pipe(
+    Effect.catch((error) => Effect.logWarning("keep-awake could not start Amphetamine", { error })),
+    Effect.andThen(Effect.never),
+    Effect.scoped,
+  );
+}
+
 // Reads, the event subscription and the inhibitor retry until they succeed; the cap keeps a
 // host without an inhibitor (e.g. no logind) from retrying and warning constantly.
 const backoff = Schedule.exponential("5 seconds").pipe(
@@ -190,19 +251,19 @@ export const layer = Layer.effectDiscard(
       ),
       Stream.retry(backoff),
     );
-    const enabled = Stream.unwrap(
+    const settingsStream = Stream.unwrap(
       Effect.gen(function* () {
         const changes = yield* settings.subscribeChanges;
         const current = yield* settings.getSettings.pipe(
-          Effect.map((value) => value.keepAwakeWhileAgentsWork),
-          Effect.orElseSucceed(() => true),
+          Effect.orElseSucceed(() => DEFAULT_SERVER_SETTINGS),
         );
-        return Stream.concat(
-          Stream.succeed(current),
-          Stream.map(changes, (value) => value.keepAwakeWhileAgentsWork),
-        );
+        return Stream.concat(Stream.succeed(current), changes);
       }),
     );
+    const wantedStream = Stream.zipLatestWith(settingsStream, active, (value, busy) => ({
+      awake: value.keepAwakeWhileAgentsWork && busy,
+      amphetamine: value.keepAwakeWithAmphetamine,
+    }));
 
     const holdOnce = Effect.gen(function* () {
       const child = yield* spawner.spawn(
@@ -245,11 +306,36 @@ export const layer = Layer.effectDiscard(
       Effect.ignore,
     );
 
+    const runner = platform === "darwin" ? yield* ProcessRunner.make() : undefined;
     yield* forkParked(
-      holdWhileWanted(
-        Stream.zipLatestWith(enabled, active, (on, busy) => on && busy),
-        hold,
-      ).pipe(Effect.catchCause((cause) => Effect.logWarning("keep-awake stopped", { cause }))),
+      Effect.gen(function* () {
+        const wanted = yield* wantedStream.pipe(
+          Stream.share({ capacity: 1, strategy: "sliding", replay: 1 }),
+        );
+        yield* Effect.all(
+          [
+            holdWhileWanted(
+              Stream.map(wanted, (state) => state.awake),
+              hold,
+            ).pipe(
+              Effect.catchCause((cause) => Effect.logWarning("keep-awake stopped", { cause })),
+            ),
+            ...(runner === undefined
+              ? []
+              : [
+                  holdWhileWanted(
+                    Stream.map(wanted, (state) => state.awake && state.amphetamine),
+                    holdAmphetamine(runner.run),
+                  ).pipe(
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning("keep-awake Amphetamine stopped", { cause }),
+                    ),
+                  ),
+                ]),
+          ],
+          { concurrency: "unbounded" },
+        );
+      }).pipe(Effect.scoped),
     );
   }),
 );

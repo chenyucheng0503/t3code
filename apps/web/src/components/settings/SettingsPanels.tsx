@@ -634,6 +634,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.keepAwakeWhileAgentsWork !== DEFAULT_UNIFIED_SETTINGS.keepAwakeWhileAgentsWork
       ? [gt`Keep awake while agents work`]
       : []),
+    ...(settings.keepAwakeWithAmphetamine !== DEFAULT_UNIFIED_SETTINGS.keepAwakeWithAmphetamine
+      ? [gt`Keep awake with Amphetamine`]
+      : []),
     ...(settings.defaultThreadEnvMode !== DEFAULT_UNIFIED_SETTINGS.defaultThreadEnvMode
       ? [gt`New thread mode`]
       : []),
@@ -769,6 +772,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       continueThreadsAfterServerUpdate: DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate,
       backgroundActivity: DEFAULT_UNIFIED_SETTINGS.backgroundActivity,
       keepAwakeWhileAgentsWork: DEFAULT_UNIFIED_SETTINGS.keepAwakeWhileAgentsWork,
+      keepAwakeWithAmphetamine: DEFAULT_UNIFIED_SETTINGS.keepAwakeWithAmphetamine,
       backgroundActivityProfile: DEFAULT_UNIFIED_SETTINGS.backgroundActivityProfile,
       automaticGitFetchInterval: DEFAULT_UNIFIED_SETTINGS.automaticGitFetchInterval,
       providerHealthRefreshInterval: DEFAULT_UNIFIED_SETTINGS.providerHealthRefreshInterval,
@@ -2431,6 +2435,44 @@ export function MaintenanceSettingsPanel() {
             />
           }
         />
+        {scope.kind !== "project" &&
+          scope.kind !== "checkout" &&
+          hasServerTargets &&
+          connectedEnvironments.every(
+            (environment) =>
+              environment.serverConfig?.environment.capabilities.keepAwakeWithAmphetamine === true,
+          ) && (
+            <SettingsRow
+              serverScoped
+              settingKeys={["keepAwakeWithAmphetamine"]}
+              {...setting("keep-awake-with-amphetamine")}
+              description={gt`When Amphetamine is running, it can keep your Mac awake with the lid closed according to its preferences. Existing sessions continue untouched.`}
+              resetAction={
+                settings.keepAwakeWithAmphetamine !==
+                DEFAULT_UNIFIED_SETTINGS.keepAwakeWithAmphetamine ? (
+                  <SettingResetButton
+                    ariaLabel={gt`Reset keep awake with Amphetamine to default`}
+                    onClick={() =>
+                      updateSettings({
+                        keepAwakeWithAmphetamine: DEFAULT_UNIFIED_SETTINGS.keepAwakeWithAmphetamine,
+                      })
+                    }
+                  />
+                ) : null
+              }
+              control={
+                <ScopedSwitch
+                  settingKeys={["keepAwakeWithAmphetamine"]}
+                  disabled={!settings.keepAwakeWhileAgentsWork}
+                  checked={settings.keepAwakeWithAmphetamine}
+                  onCheckedChange={(checked) =>
+                    updateSettings({ keepAwakeWithAmphetamine: Boolean(checked) })
+                  }
+                  aria-label={gt`Keep awake with Amphetamine`}
+                />
+              }
+            />
+          )}
       </SettingsSection>
 
       <StorageCleanupSections />

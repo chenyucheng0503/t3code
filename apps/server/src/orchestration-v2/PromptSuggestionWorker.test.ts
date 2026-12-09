@@ -27,19 +27,30 @@ import * as Worker from "./PromptSuggestionWorker.ts";
 
 const harness = Effect.fn("test.promptSuggestionWorker")(function* (
   driver: string,
-  mode?: "disabled" | "pending" | "hold" | "delegated" | "echo" | "long",
+  mode?:
+    | "disabled"
+    | "pending"
+    | "hold"
+    | "delegated"
+    | "delegatedCompletion"
+    | "delegatedCompletionNoHuman"
+    | "scheduled"
+    | "echo"
+    | "long",
 ) {
   const events = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
   const signals = yield* Queue.unbounded<{ threadId: ThreadId; runId: RunId }>();
   const changes = yield* Queue.unbounded<typeof DEFAULT_SERVER_SETTINGS>();
   const release = yield* Deferred.make<void>();
   const calls: TextGeneration.NextTurnSuggestionGenerationInput[] = [];
+  const subagentRunIdQueries: Array<ReadonlyArray<RunId> | undefined> = [];
   const published: string[] = [];
   const clears: Array<ThreadId | undefined> = [];
   let interrupted = false;
   const threadId = ThreadId.make("interactive-thread");
   const now = yield* DateTime.now;
   const instanceId = ProviderInstanceId.make("custom-instance");
+  const parentRunId = RunId.make("parent-run");
   const run: OrchestrationV2Run = {
     id: RunId.make("completed"),
     threadId,
@@ -74,6 +85,23 @@ const harness = Effect.fn("test.promptSuggestionWorker")(function* (
     createdBy: "user",
     text: "跑一遍测试",
   };
+  const delegatedWakeup = {
+    attachments: [],
+    role: "user",
+    createdBy: "agent",
+    text: "Delegated task completed raw payload",
+    delegatedCompletion: {
+      parentRunId,
+      generation: 1,
+      taskIds: ["node:child"],
+    },
+  };
+  const sourceMessage =
+    mode === "delegatedCompletion" || mode === "delegatedCompletionNoHuman"
+      ? delegatedWakeup
+      : mode === "scheduled"
+        ? { ...user, createdBy: "agent", scheduledTaskId: "sched-1" }
+        : user;
   yield* Worker.start().pipe(
     Effect.provide(
       Layer.mergeAll(
@@ -86,8 +114,11 @@ const harness = Effect.fn("test.promptSuggestionWorker")(function* (
           },
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          getThreadRecords: (_id, _fields, filter) =>
-            Effect.succeed({
+          getThreadRecords: (_id, _fields, filter) => {
+            if (filter?.subagentRunIds !== undefined) {
+              subagentRunIdQueries.push(filter.subagentRunIds);
+            }
+            return Effect.succeed({
               thread: {
                 worktreePath: mode === "long" ? "/active-worktree" : "/pruned",
                 archivedAt: live.archivedAt,
@@ -96,22 +127,32 @@ const harness = Effect.fn("test.promptSuggestionWorker")(function* (
               },
               runs: [live.run],
               messages: filter?.messageIds
-                ? [user]
+                ? [sourceMessage]
                 : filter?.firstHumanMessage
-                  ? [{ ...user, text: "修复发布流程" }]
+                  ? mode === "delegatedCompletionNoHuman"
+                    ? []
+                    : [{ ...user, text: "修复发布流程" }]
                   : mode === "long"
                     ? Array.from({ length: 8 }, (_, index) => ({
                         ...user,
                         role: index % 2 ? "assistant" : "user",
                         text: String(index).repeat(1000),
                       }))
-                    : [user, { ...user, role: "assistant", text: "测试通过" }],
+                    : mode === "delegatedCompletion"
+                      ? [
+                          user,
+                          { ...user, role: "assistant", text: "已委派子代理排查" },
+                          delegatedWakeup,
+                          { ...user, role: "assistant", text: "子代理已完成，可以直接合并 PR" },
+                        ]
+                      : [user, { ...user, role: "assistant", text: "测试通过" }],
               runtimeRequests: live.pending ? [{ status: "pending" }] : [],
               plans: [],
               subagents: [{ status: "completed", title: "检查依赖", result: "版本已确认" }],
               checkpoints: [],
               turnItems: [],
-            } as never),
+            } as never);
+          },
         }),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
           unsupportedPromptSuggestions: Stream.fromQueue(signals),
@@ -163,9 +204,11 @@ const harness = Effect.fn("test.promptSuggestionWorker")(function* (
     settings,
     live,
     calls,
+    subagentRunIdQueries,
     published,
     clears,
     run,
+    parentRunId,
     threadId,
     release,
     get interrupted() {
@@ -212,13 +255,39 @@ it.effect.each(["claudeAgent", "codex"])("respects native silence for %s", (driv
   }),
 );
 
-it.effect.each(["disabled", "pending", "delegated"] as const)("skips a %s turn", (mode) =>
+it.effect.each([
+  "disabled",
+  "pending",
+  "delegated",
+  "delegatedCompletionNoHuman",
+  "scheduled",
+] as const)("skips a %s turn", (mode) =>
   Effect.gen(function* () {
     const h = yield* harness("antigravity", mode);
     yield* h.send();
     yield* TestClock.adjust(0);
     assert.isEmpty(h.calls);
   }),
+);
+
+it.effect(
+  "predicts after a delegated completion wake on an interactive thread without leaking raw wake payload",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* harness("antigravity", "delegatedCompletion");
+      yield* h.send();
+      yield* TestClock.adjust(0);
+      assert.deepEqual(h.published, ["检查发布结果"]);
+      assert.lengthOf(h.calls, 1);
+      assert.deepEqual(h.subagentRunIdQueries, [[h.parentRunId, h.run.id]]);
+      assert.equal(h.calls[0]?.initialUserMessage, "修复发布流程");
+      assert.deepEqual(h.calls[0]?.recentTurns, [
+        { role: "user", text: "跑一遍测试" },
+        { role: "assistant", text: "已委派子代理排查" },
+        { role: "assistant", text: "子代理已完成，可以直接合并 PR" },
+      ]);
+      assert.include(h.calls[0]?.contextSummary, "检查依赖: 版本已确认");
+    }),
 );
 
 it.effect.each(["new run", "settings off"] as const)(

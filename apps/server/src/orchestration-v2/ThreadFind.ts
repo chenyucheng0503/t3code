@@ -459,9 +459,10 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             const decoded = yield* decode(row);
             const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme);
             const segments =
-              decoded.item.type === "assistant_message" &&
-              row.emptyText &&
-              embeddedResultRunIds.has(decoded.item.runId)
+              (decoded.item.type === "user_message" && decoded.item.withdrawn === true) ||
+              (decoded.item.type === "assistant_message" &&
+                row.emptyText &&
+                embeddedResultRunIds.has(decoded.item.runId))
                 ? []
                 : yield* Cache.get(
                     key.text.length <= 32_768 ? textCache.text : textCache.largeText,

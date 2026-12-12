@@ -257,6 +257,10 @@ export interface DismissThreadUserInputInput extends ThreadCommandInput {
   readonly requestId: RuntimeRequestId;
 }
 
+export interface WithdrawSteerMessageInput extends ThreadCommandInput {
+  readonly messageId: MessageId;
+}
+
 export interface RevertThreadCheckpointInput extends ThreadCommandInput {
   readonly restoreFiles?: boolean;
   readonly checkpointId?: string;
@@ -1284,6 +1288,17 @@ export const cancelQueuedRun = Effect.fn("EnvironmentCommands.cancelQueuedRun")(
     runId: input.runId,
   });
 });
+
+export const withdrawSteerMessage = Effect.fn("EnvironmentCommands.withdrawSteerMessage")(
+  function* (input: WithdrawSteerMessageInput) {
+    return yield* dispatch({
+      type: "steer.withdraw",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      messageId: input.messageId,
+    });
+  },
+);
 
 export const retryWorkspacePreparation = Effect.fn("EnvironmentCommands.retryWorkspacePreparation")(
   function* (input: RetryWorkspacePreparationInput) {

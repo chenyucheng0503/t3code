@@ -146,7 +146,9 @@ export function visibleConversationItems(
     attempts: projection.attempts,
     items,
   });
-  return items.filter(visible);
+  return items.filter(
+    (item) => visible(item) && !(item.type === "user_message" && item.withdrawn === true),
+  );
 }
 
 type ForkHistorySource = Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "attempts">;
@@ -236,7 +238,7 @@ export const readForkHistoryItems = Effect.fn(
 function summarizeDeltaItem(item: OrchestrationV2TurnItem): string | null {
   switch (item.type) {
     case "user_message":
-      return `- User: ${compactText(item.text)}`;
+      return item.withdrawn === true ? null : `- User: ${compactText(item.text)}`;
     case "assistant_message":
       return `- Assistant: ${compactText(item.text)}`;
     case "command_execution":
@@ -317,7 +319,7 @@ function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>):
   const sections = items.flatMap((item) => {
     switch (item.type) {
       case "user_message":
-        return [{ label: "User", body: item.text }];
+        return item.withdrawn === true ? [] : [{ label: "User", body: item.text }];
       case "assistant_message":
         return [{ label: "Assistant", body: item.text }];
       default:

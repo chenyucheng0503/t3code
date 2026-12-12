@@ -1,7 +1,7 @@
 import { deriveRevertTurnCountByUserMessageId } from "../session-logic";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
-import { rewindToMessage } from "./chat/chatViewSend";
+import { restoreRecalledMessageToDraft, rewindToMessage } from "./chat/chatViewSend";
 import * as session from "../state/session";
 import {
   environmentContextRecord,
@@ -46,6 +46,7 @@ import type { Thread } from "../types";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture, makeThreadProjectionFixture } from "../test-fixtures";
 import {
+  applyPendingThreadRewindToTimeline,
   getAntigravitySendBlockReason,
   resolveComposerProviderSelection,
   peekRememberedThreadTimeline,
@@ -610,6 +611,76 @@ describe("waitForRevertedMessage", () => {
       return false;
     });
     expect(checkpoint).toBeNull();
+  });
+
+  it("trims timeline entries optimistically for turn rewinds and steer withdrawals", () => {
+    const entry = (id: string) => ({
+      id,
+      kind: "message" as const,
+      createdAt: "2026-03-29T00:00:00.000Z",
+      message: {
+        id: MessageId.make(id),
+        role: "user" as const,
+        text: id,
+        runId: RunId.make("run-1"),
+        streaming: false,
+        createdAt: "2026-03-29T00:00:00.000Z",
+        updatedAt: "2026-03-29T00:00:00.000Z",
+      },
+    });
+    const entries = [entry("m1"), entry("m2"), entry("m3")];
+
+    expect(
+      applyPendingThreadRewindToTimeline(entries, {
+        kind: "turn",
+        targetTurnCount: 1,
+        messageId: MessageId.make("m2"),
+      }).map((item) => item.id),
+    ).toEqual(["m1"]);
+
+    expect(
+      applyPendingThreadRewindToTimeline(entries, {
+        kind: "steer",
+        messageId: MessageId.make("m2"),
+      }).map((item) => item.id),
+    ).toEqual(["m1", "m3"]);
+  });
+
+  it("rolls back an unedited optimistic recall draft on failure but preserves user edits", () => {
+    useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
+    useComposerDraftStore.getState().setPrompt(threadRef, "existing");
+
+    const recalledMessage = {
+      id: MessageId.make("recalled-1"),
+      role: "user" as const,
+      text: "recalled text",
+      runId: RunId.make("run-1"),
+      streaming: false,
+      createdAt: "2026-03-29T00:00:00.000Z",
+      updatedAt: "2026-03-29T00:00:00.000Z",
+    };
+
+    const unedited = restoreRecalledMessageToDraft({
+      message: recalledMessage,
+      files: [],
+      draftTarget: threadRef,
+    });
+    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe(
+      "existing\n\nrecalled text",
+    );
+    unedited.rollbackIfUnedited();
+    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe("existing");
+
+    const edited = restoreRecalledMessageToDraft({
+      message: recalledMessage,
+      files: [],
+      draftTarget: threadRef,
+    });
+    useComposerDraftStore.getState().setPrompt(threadRef, "existing\n\nrecalled text + my edit");
+    edited.rollbackIfUnedited();
+    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe(
+      "existing\n\nrecalled text + my edit",
+    );
   });
 
   it("rejects with the projected reason when the rollback fails for good", async () => {

@@ -29,6 +29,11 @@ export function turnItemIsWithdrawnReply(item: OrchestrationV2TurnItem): boolean
   );
 }
 
+/** A steer message the user recalled back into the composer. */
+export function turnItemIsWithdrawnUserMessage(item: OrchestrationV2TurnItem): boolean {
+  return item.type === "user_message" && item.withdrawn === true;
+}
+
 export function workspacePreparationRetryRunIds(
   runs: ReadonlyArray<
     Pick<OrchestrationV2Run, "id" | "status" | "startedAt" | "workspacePreparation">

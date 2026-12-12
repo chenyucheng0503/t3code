@@ -406,6 +406,7 @@ import {
   MOBILE_DRAFT_HEADLINE_VIEW_TRANSITION_NAME,
 } from "./chat/draftHeroTransition";
 import {
+  applyPendingThreadRewindToTimeline,
   buildLocalDraftThread,
   deriveCommittedServerUserMessageIds,
   deriveTimelineWorking,
@@ -866,6 +867,12 @@ export default function ChatView(props: ChatViewProps) {
   >({});
   const isRevertingCheckpoint = useComposerDraftStore((store) =>
     store.rewindingThreadKeys.has(routeThreadKey),
+  );
+  const pendingRewind = useComposerDraftStore(
+    (store) => store.pendingRewindsByThreadKey[routeThreadKey] ?? null,
+  );
+  const sendQueuedBehindRewind = useComposerDraftStore((store) =>
+    store.sendQueuedBehindRewindThreadKeys.has(routeThreadKey),
   );
 
   const workspaceFileDragRouteKey = `${routeThreadKey}:${draftId ?? ""}`;
@@ -1874,7 +1881,8 @@ export default function ChatView(props: ChatViewProps) {
         message,
       }) as const,
   );
-  const timelineEntries = isServerThread ? serverTimelineEntries : draftTimelineEntries;
+  const rawTimelineEntries = isServerThread ? serverTimelineEntries : draftTimelineEntries;
+  const timelineEntries = applyPendingThreadRewindToTimeline(rawTimelineEntries, pendingRewind);
   const readPromptHistory = createPromptHistoryReader({
     threadRef: isServerThread ? routeThreadDetailRef : null,
     entries: timelineEntries,
@@ -3281,24 +3289,27 @@ export default function ChatView(props: ChatViewProps) {
   );
   const openSurfaceInMainView = useOpenSurfaceInMainView(activeThreadRef);
   const sendSideChatStable = useStableCallback(sideChat.open);
-  const { onForkFromRunStable, onRevertTimelineTurnStable } = useTimelineRewind({
-    environmentId,
-    routeThreadRef,
-    routeThreadKey,
-    currentRouteThreadKeyRef,
-    activeThread,
-    timelineMessages,
-    phase,
-    isSendBusy,
-    isRevertingCheckpoint,
-    supportsConversationRollback,
-    activeEnvironmentUnavailable,
-    activeEnvironmentUnavailableLabel,
-    promptRef,
-    composerRef,
-    composerDraftTarget,
-    setThreadError,
-  });
+  const { onForkFromRunStable, onRevertTimelineTurnStable, onWithdrawTimelineSteerStable } =
+    useTimelineRewind({
+      environmentId,
+      routeThreadRef,
+      routeThreadKey,
+      currentRouteThreadKeyRef,
+      activeThread,
+      timelineMessages: rawTimelineEntries.flatMap((entry) =>
+        entry.kind === "message" ? [entry.message] : [],
+      ),
+      phase,
+      isSendBusy,
+      isRevertingCheckpoint,
+      supportsConversationRollback,
+      activeEnvironmentUnavailable,
+      activeEnvironmentUnavailableLabel,
+      promptRef,
+      composerRef,
+      composerDraftTarget,
+      setThreadError,
+    });
   const onCompactContext = () => {
     if (compactDisabled) return;
     void sendStandaloneCommand("/compact", gt`Failed to compact context.`);
@@ -3621,6 +3632,17 @@ export default function ChatView(props: ChatViewProps) {
     setDraftThreadContext,
     workLocallyResendReady,
   ]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dispatches a send the user submitted while a background conversation rewind was still settling
+  useEffect(() => {
+    if (!sendQueuedBehindRewind || isRevertingCheckpoint) return;
+    useComposerDraftStore.setState((store) => {
+      if (!store.sendQueuedBehindRewindThreadKeys.has(routeThreadKey)) return store;
+      const remaining = new Set(store.sendQueuedBehindRewindThreadKeys);
+      remaining.delete(routeThreadKey);
+      return { sendQueuedBehindRewindThreadKeys: remaining };
+    });
+    void onComposerSendStable();
+  }, [isRevertingCheckpoint, onComposerSendStable, routeThreadKey, sendQueuedBehindRewind]);
 
   const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
   const hasThreadNow = attentionNow !== null || workNow !== null || goalNow !== null;
@@ -3987,6 +4009,7 @@ export default function ChatView(props: ChatViewProps) {
                   entriesInput={timelineEntriesInput}
                   draftEntries={isServerThread ? null : draftTimelineEntries}
                   activeThreadKey={activeThreadKey}
+                  pendingRewind={pendingRewind}
                   syncing={threadSyncPhase !== null}
                   detailLoading={threadDetailLoading}
                   citationRequest={citationRequest}
@@ -3999,7 +4022,7 @@ export default function ChatView(props: ChatViewProps) {
                   {...(activeProject && !runsOutsideHostCheckout
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
                     : {})}
-                  isWorking={isWorking}
+                  isWorking={pendingRewind === null && isWorking}
                   runlessWorkActive={runlessWorkStartedAt !== null}
                   isCompacting={isCompacting}
                   awaitingUser={
@@ -4063,9 +4086,11 @@ export default function ChatView(props: ChatViewProps) {
                   parentThreadLink={parentThreadLink}
                   workflowOpening={workflowOpening}
                   supportsConversationRollback={supportsConversationRollback}
+                  canWithdrawSteer={canOperateThread}
                   threadStartCheckpointAvailable={threadStartCheckpointAvailable}
                   availableRevertTurnCounts={availableRevertTurnCounts}
                   onRevertToTurnCount={onRevertTimelineTurnStable}
+                  onWithdrawSteerMessage={onWithdrawTimelineSteerStable}
                   onUseArtifactTemplate={insertArtifactTemplateStable}
                   onSendAppMessage={sendAppMessageStable}
                   isRevertingCheckpoint={isRevertingCheckpoint}
@@ -4113,7 +4138,6 @@ export default function ChatView(props: ChatViewProps) {
                 setComposerOverlayElement(overlay);
                 attachFollowComposerOverlay(overlay);
               }}
-              inert={isRevertingCheckpoint}
               data-chat-composer-overlay="true"
               className={
                 isDraftHeroState
@@ -4217,19 +4241,23 @@ export default function ChatView(props: ChatViewProps) {
                                 projectSelectionRequired={
                                   isLocalDraftThread && activeProject === null
                                 }
-                                runtimeStatus={activeRuntime?.status}
-                                phase={phase}
-                                canSteer={canSteer}
-                                canInterrupt={canInterruptRunningThread}
+                                runtimeStatus={
+                                  isRevertingCheckpoint ? "idle" : activeRuntime?.status
+                                }
+                                phase={isRevertingCheckpoint ? "ready" : phase}
+                                canSteer={!isRevertingCheckpoint && canSteer}
+                                canInterrupt={!isRevertingCheckpoint && canInterruptRunningThread}
                                 isSendBusy={
                                   (isSendBusy && !sendQueuesBehindSetup) ||
                                   (setupQueueSendThreadKey !== null &&
                                     setupQueueSendThreadKey === activeThreadKey) ||
+                                  sendQueuedBehindRewind ||
                                   queuedRunEdit.isSaving ||
                                   isResuming
                                 }
-                                canResume={canResume && missingWorkspace === null}
-                                isRevertingCheckpoint={isRevertingCheckpoint}
+                                canResume={
+                                  !isRevertingCheckpoint && canResume && missingWorkspace === null
+                                }
                                 sendDisabledReason={
                                   !canOperateThread
                                     ? gt`This connection cannot change threads.`
@@ -4239,15 +4267,13 @@ export default function ChatView(props: ChatViewProps) {
                                       threadHandoffSendBlockReason(activeThreadShell, messages) ??
                                       (isEnvironmentChanging
                                         ? gt`Preparing machine`
-                                        : isRevertingCheckpoint
-                                          ? gt`Rewinding conversation`
-                                          : feedbackUploading
-                                            ? gt`Sending feedback`
-                                            : threadDetailLoading
-                                              ? gt`Messages loading`
-                                              : worktreeSetupBlocksSend
-                                                ? gt`Preparing worktree`
-                                                : projectCloneSendBlockReason))
+                                        : feedbackUploading
+                                          ? gt`Sending feedback`
+                                          : threadDetailLoading
+                                            ? gt`Messages loading`
+                                            : worktreeSetupBlocksSend
+                                              ? gt`Preparing worktree`
+                                              : projectCloneSendBlockReason))
                                 }
                                 isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
                                 bannerItems={

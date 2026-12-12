@@ -292,6 +292,38 @@ it("recalls the first destination prompt at its predecessor boundary", async () 
   expect(onRevert).toHaveBeenCalledWith(1, MessageId.make("destination"));
 });
 
+it("shows undo on a committed steer message in the latest run and triggers steer withdrawal", async () => {
+  const runId = RunId.make("run-1");
+  const startEntry = message("Initial prompt", { runId, inputIntent: "turn_start" }, "user-start");
+  const baseSteer = message(
+    "Follow-up steer",
+    { runId, inputIntent: "steer" },
+    "user-steer",
+  ) as Extract<Entry, { kind: "message" }>;
+  const steerEntry: Entry = {
+    ...baseSteer,
+    projectedItem: v2Item("user_message", {
+      id: "turn-item:message:user-steer",
+      runId,
+      messageId: MessageId.make("user-steer"),
+      inputIntent: "steer",
+      text: "Follow-up steer",
+      attachments: [],
+    }),
+  };
+  const onWithdrawSteerMessage = vi.fn();
+  await using screen = await renderTimeline([startEntry, steerEntry], {
+    isWorking: true,
+    supportsConversationRollback: false,
+    canWithdrawSteer: true,
+    onWithdrawSteerMessage,
+  });
+  const undoButton = screen.getByRole("button", { name: "Undo to this point" });
+  await expect.element(undoButton).toBeEnabled();
+  await undoButton.click();
+  expect(onWithdrawSteerMessage).toHaveBeenCalledWith(MessageId.make("user-steer"));
+});
+
 describe("MessagesTimeline work rows", () => {
   it.each([
     { targetEnvironment: ENVIRONMENT_ID, href: `/${ENVIRONMENT_ID}/older-thread`, refresh: true },

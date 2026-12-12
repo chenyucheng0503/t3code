@@ -7,7 +7,6 @@ import { findRevealRef } from "./markdownFindContext";
 import {
   type EnvironmentId,
   isThreadMoveMessage,
-  type MessageId,
   type ScheduledTaskId,
   type ServerProviderSkill,
   ThreadId,
@@ -421,7 +420,9 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
             <div className="flex items-center gap-0.5">
               <MessageCopyButton text={text} variant="ghost" />
               {typeof revertTurnCount === "number" && (
-                <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
+                <RevertUserMessageButton
+                  onRevert={() => ctx.onRevertToTurnCount(revertTurnCount, row.message.id)}
+                />
               )}
               {promptLink !== null && (
                 <MessageCopyButton
@@ -944,9 +945,13 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
             variant="ghost"
           />
         )}
-        {typeof revertTurnCount === "number" && (
-          <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
-        )}
+        {typeof revertTurnCount === "number" ? (
+          <RevertUserMessageButton
+            onRevert={() => ctx.onRevertToTurnCount(revertTurnCount, row.message.id)}
+          />
+        ) : row.canWithdrawSteer === true ? (
+          <RevertUserMessageButton onRevert={() => ctx.onWithdrawSteerMessage(row.message.id)} />
+        ) : null}
         {promptLink !== null && (
           <MessageCopyButton
             text={promptLink}
@@ -1228,14 +1233,7 @@ function UserMessageIntentMarker({
   );
 }
 
-function RevertUserMessageButton({
-  turnCount,
-  messageId,
-}: {
-  turnCount: number;
-  messageId: MessageId;
-}) {
-  const ctx = use(TimelineRowCtx);
+function RevertUserMessageButton({ onRevert }: { readonly onRevert: () => void }) {
   const activity = use(TimelineRowActivityCtx);
   const gt = useGT();
 
@@ -1247,7 +1245,7 @@ function RevertUserMessageButton({
           size="xs"
           variant="ghost"
           disabled={activity.isRevertingCheckpoint}
-          onClick={() => ctx.onRevertToTurnCount(turnCount, messageId)}
+          onClick={onRevert}
           aria-label={gt`Undo to this point`}
         />
       }

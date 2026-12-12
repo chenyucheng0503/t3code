@@ -29,6 +29,7 @@ import {
   deriveTimelineEntriesFromVisibleTurnItems,
   deriveTimelineEntriesFromVisibleTurnItemsWithState,
   deriveRevertTurnCountByUserMessageId,
+  deriveWithdrawableSteerMessageIds,
   derivePhase,
   isLatestRunSettled,
   selectMessageImageResources,
@@ -181,6 +182,129 @@ describe("V2 session presentation", () => {
 
     expect([...targets]).toEqual([[turnStartMessageId, 0]]);
     expect(targets.has(steerMessageId)).toBe(false);
+  });
+
+  it("marks user-authored steers in the latest local run withdrawable and hides withdrawn steers", () => {
+    const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+    const threadId = ThreadId.make("thread-steer-withdraw");
+    const earlierRunId = RunId.make("run-earlier");
+    const latestRunId = RunId.make("run-latest");
+    const userItem = (input: {
+      id: string;
+      ordinal: number;
+      runId: RunId;
+      messageId: string;
+      inputIntent: "turn_start" | "steer" | "promoted_queued_to_steer";
+      createdBy?: "user" | "agent";
+      withdrawn?: true;
+      visibility?: "local" | "inherited";
+    }): OrchestrationV2ProjectedTurnItem => {
+      const itemId = TurnItemId.make(input.id);
+      return {
+        position: input.ordinal,
+        visibility: input.visibility ?? "local",
+        sourceThreadId: threadId,
+        sourceItemId: itemId,
+        item: {
+          id: itemId,
+          threadId,
+          runId: input.runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: input.ordinal,
+          status: input.withdrawn ? "cancelled" : "completed",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "user_message",
+          messageId: MessageId.make(input.messageId),
+          inputIntent: input.inputIntent,
+          ...(input.withdrawn ? { withdrawn: true as const } : {}),
+          text: input.messageId,
+          attachments: [],
+          createdBy: input.createdBy ?? "user",
+          creationSource: "web",
+        },
+      };
+    };
+
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        userItem({
+          id: "item-1",
+          ordinal: 0,
+          runId: earlierRunId,
+          messageId: "msg-earlier-start",
+          inputIntent: "turn_start",
+        }),
+        userItem({
+          id: "item-2",
+          ordinal: 1,
+          runId: earlierRunId,
+          messageId: "msg-earlier-steer",
+          inputIntent: "steer",
+        }),
+        userItem({
+          id: "item-3",
+          ordinal: 2,
+          runId: latestRunId,
+          messageId: "msg-latest-start",
+          inputIntent: "turn_start",
+        }),
+        userItem({
+          id: "item-4",
+          ordinal: 3,
+          runId: latestRunId,
+          messageId: "msg-latest-steer",
+          inputIntent: "steer",
+        }),
+        userItem({
+          id: "item-5",
+          ordinal: 4,
+          runId: latestRunId,
+          messageId: "msg-promoted-steer",
+          inputIntent: "promoted_queued_to_steer",
+        }),
+        userItem({
+          id: "item-6",
+          ordinal: 5,
+          runId: latestRunId,
+          messageId: "msg-agent-steer",
+          inputIntent: "steer",
+          createdBy: "agent",
+        }),
+        userItem({
+          id: "item-7",
+          ordinal: 6,
+          runId: latestRunId,
+          messageId: "msg-withdrawn-steer",
+          inputIntent: "steer",
+          withdrawn: true,
+        }),
+      ],
+      optimisticMessages: [
+        {
+          id: MessageId.make("msg-optimistic-steer"),
+          role: "user",
+          text: "Optimistic steer",
+          runId: latestRunId,
+          inputIntent: "steer",
+          streaming: false,
+          createdAt: "2026-06-20T00:00:10.000Z",
+          updatedAt: "2026-06-20T00:00:10.000Z",
+        },
+      ],
+    });
+
+    expect(entries.some((entry) => entry.id === "msg-withdrawn-steer")).toBe(false);
+    expect([...deriveWithdrawableSteerMessageIds(entries)]).toEqual([
+      "msg-latest-steer",
+      "msg-promoted-steer",
+    ]);
   });
 
   describe("revert targets after a rewind", () => {

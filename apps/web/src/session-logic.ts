@@ -39,8 +39,10 @@ import type {
 } from "@t3tools/client-runtime/state/thread-requests";
 import type { ThreadRunSummary, ThreadRuntimeSummary } from "@t3tools/client-runtime/state/shell";
 import { threadRuntimeHasInterruptibleRun } from "@t3tools/client-runtime/state/thread-execution";
+import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
   turnItemIsWithdrawnReply,
+  turnItemIsWithdrawnUserMessage,
   turnItemIsWorkspacePreparation,
 } from "@t3tools/client-runtime/state/turn-item-presentation";
 
@@ -628,7 +630,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     const { item } = row;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
     if (item.type === "checkpoint") continue;
-    if (turnItemIsWithdrawnReply(item)) continue;
+    if (turnItemIsWithdrawnReply(item) || turnItemIsWithdrawnUserMessage(item)) continue;
     if (
       item.type === "user_message" &&
       item.inputIntent === "queued_turn" &&
@@ -1208,6 +1210,46 @@ export function deriveRevertTurnCountByUserMessageId(input: {
 // conversation position; only restoring files needs a ready one.
 function isRewindableCheckpoint(checkpoint: Pick<OrchestrationV2Checkpoint, "status">) {
   return checkpoint.status !== "stale";
+}
+
+export function deriveWithdrawableSteerMessageIds(
+  timelineEntries: ReadonlyArray<TimelineEntry>,
+): Set<ChatMessage["id"]> {
+  let latestLocalRunId: RunId | null = null;
+  for (const entry of timelineEntries) {
+    if (entry.kind !== "message" && entry.kind !== "work") continue;
+    const projectedItem =
+      entry.kind === "message" ? entry.projectedItem : entry.entry.projectedItem;
+    if (projectedItem?.visibility === "inherited") continue;
+    const runId =
+      entry.kind === "message"
+        ? entry.message.runId
+        : entry.entry.itemType === "notification"
+          ? entry.entry.runId
+          : null;
+    if (runId != null) {
+      latestLocalRunId = runId;
+    }
+  }
+  const withdrawable = new Set<ChatMessage["id"]>();
+  if (latestLocalRunId === null) return withdrawable;
+  for (const entry of timelineEntries) {
+    if (entry.kind !== "message") continue;
+    if (entry.projectedItem === undefined || entry.projectedItem.visibility === "inherited") {
+      continue;
+    }
+    const { message } = entry;
+    if (
+      message.role !== "user" ||
+      message.runId !== latestLocalRunId ||
+      (message.inputIntent !== "steer" && message.inputIntent !== "promoted_queued_to_steer") ||
+      resolveUserMessagePresentation(message).attribution !== null
+    ) {
+      continue;
+    }
+    withdrawable.add(message.id);
+  }
+  return withdrawable;
 }
 
 export function derivePhase(runtime: ThreadStructureRuntime | null): SessionPhase {

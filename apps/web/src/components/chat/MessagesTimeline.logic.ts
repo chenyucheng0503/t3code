@@ -46,6 +46,7 @@ import {
 } from "@t3tools/client-runtime/work-log/presentation";
 import {
   deriveRevertTurnCountByUserMessageId,
+  deriveWithdrawableSteerMessageIds,
   isStreamingMessageTextUpdate,
   isStreamingTurnItemTextUpdate,
   timelineEntryIsPersistentResourceCard,
@@ -677,6 +678,7 @@ type MessagesTimelineRowContent =
       showAssistantCopyButton: boolean;
       assistantCopyStreaming: boolean;
       revertTurnCount?: number | undefined;
+      canWithdrawSteer?: boolean | undefined;
       /** Another of your messages follows directly, so the two sit closer together. */
       groupedWithNext?: boolean;
       /** Another of your messages sits directly above, so the joined corners tighten. */
@@ -1792,6 +1794,7 @@ export function deriveMessagesTimelineRows(
     activeTurnStartedAt?: string | null;
     turnDiffSummaries: ReadonlyArray<TurnDiffSummary>;
     supportsConversationRollback: boolean;
+    canWithdrawSteer?: boolean | undefined;
     threadStartCheckpointAvailable?: boolean;
     historyGaps?: ReadonlyArray<ThreadHistoryGapSeam> | undefined;
     availableRevertTurnCounts?: ReadonlyMap<RunId | null, number> | undefined;
@@ -1825,6 +1828,10 @@ export function deriveMessagesTimelineRows(
         availableRevertTurnCounts: input.availableRevertTurnCounts,
       })
     : new Map<MessageId, number>();
+  const withdrawableSteerMessageIds =
+    (input.canWithdrawSteer ?? input.supportsConversationRollback)
+      ? deriveWithdrawableSteerMessageIds(input.timelineEntries)
+      : null;
   const nextRows: MessagesTimelineRow[] = [];
   const terminalAssistantMessageIds = deriveTerminalAssistantMessageIds(timelineEntries);
   const failedRunIds = failedTimelineRunIds(timelineEntries, input.latestRun ?? null);
@@ -2550,6 +2557,11 @@ export function deriveMessagesTimelineRows(
         timelineEntry.message.role === "user"
           ? revertTurnCountByUserMessageId.get(timelineEntry.message.id)
           : undefined,
+      canWithdrawSteer:
+        timelineEntry.message.role === "user" &&
+        withdrawableSteerMessageIds?.has(timelineEntry.message.id) === true
+          ? true
+          : undefined,
     });
   }
 
@@ -3157,6 +3169,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.showAssistantCopyButton === bm.showAssistantCopyButton &&
         a.assistantCopyStreaming === bm.assistantCopyStreaming &&
         a.revertTurnCount === bm.revertTurnCount &&
+        a.canWithdrawSteer === bm.canWithdrawSteer &&
         a.groupedWithNext === bm.groupedWithNext &&
         a.groupedWithPrevious === bm.groupedWithPrevious &&
         a.continuesSteer === bm.continuesSteer

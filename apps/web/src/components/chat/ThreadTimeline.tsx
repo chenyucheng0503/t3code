@@ -1,9 +1,11 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { type ComponentProps, useLayoutEffect } from "react";
+import type { PendingThreadRewind } from "../../composerDraftStore";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
 import { useTimelineVisibleTurnItems } from "../../state/entities";
 import {
+  applyPendingThreadRewindToTimeline,
   peekRememberedThreadTimeline,
   rememberReadyThreadTimeline,
   resolveThreadSwitchTimeline,
@@ -22,6 +24,7 @@ export function ThreadTimeline({
   entriesInput,
   draftEntries,
   activeThreadKey,
+  pendingRewind = null,
   syncing,
   detailLoading,
   ...timelineProps
@@ -32,6 +35,7 @@ export function ThreadTimeline({
   /** A local draft's optimistic rows; null for a server thread. */
   draftEntries: ReadonlyArray<TimelineEntry> | null;
   activeThreadKey: string | null;
+  pendingRewind?: PendingThreadRewind | null;
   syncing: boolean;
   detailLoading: boolean;
 }) {
@@ -46,19 +50,25 @@ export function ThreadTimeline({
     remembered,
   );
   const entries = draftEntries ?? serverEntries;
-  const displayedEntries = resolveThreadSwitchTimeline({
+  const switchedEntries = resolveThreadSwitchTimeline({
     loading: entries.length === 0 && syncing,
     activeThreadKey,
     nextEntries: entries,
     rememberedForActive: remembered,
   });
+  const displayedEntries = applyPendingThreadRewindToTimeline(switchedEntries, pendingRewind);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stores the committed ready timeline in the module-level cache used during thread switches
   useLayoutEffect(() => {
-    if (detailLoading || entries.length === 0 || timelineHasEphemeralPreviewUrls(entries)) {
+    if (
+      pendingRewind !== null ||
+      detailLoading ||
+      entries.length === 0 ||
+      timelineHasEphemeralPreviewUrls(entries)
+    ) {
       return;
     }
     rememberReadyThreadTimeline({ threadKey: activeThreadKey, entries });
-  }, [activeThreadKey, detailLoading, entries]);
+  }, [activeThreadKey, detailLoading, entries, pendingRewind]);
   return (
     <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={displayedEntries} />
   );

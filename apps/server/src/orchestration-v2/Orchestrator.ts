@@ -766,6 +766,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "queue.resume":
     case "queued-run.reorder":
     case "queued-run.cancel":
+    case "steer.withdraw":
     case "queued-run.edit":
     case "runtime-request.respond":
     case "runtime-request.delivery.fail":
@@ -13602,6 +13603,66 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
+  const dispatchSteerWithdraw = Effect.fn("Orchestrator.dispatchSteerWithdraw")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "steer.withdraw" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const userTurnItemId = idAllocator.derive.userTurnItem({ messageId: command.messageId });
+    const projection = yield* loadProjectionForCommand(command, ["runs"], {
+      turnItemTypes: [],
+      messageRoles: [],
+    });
+    if (projection.thread.deletedAt !== null) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${command.threadId} is deleted.`,
+      });
+    }
+    const item = yield* projectionStore
+      .getTurnItem({ threadId: command.threadId, itemId: userTurnItemId })
+      .pipe(mapDispatchError(command));
+    const isSteerTurnItem =
+      item?.type === "user_message" &&
+      item.messageId === command.messageId &&
+      (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer");
+    if (!isSteerTurnItem) {
+      return;
+    }
+    const now = yield* DateTime.now;
+    const emitEvent = emit(events, command);
+    if (!(item.withdrawn === true && item.status === "cancelled")) {
+      yield* emitEvent({
+        type: "turn-item.updated",
+        threadId: command.threadId,
+        ...(item.runId === null ? {} : { runId: item.runId }),
+        ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+        occurredAt: now,
+        payload: {
+          ...item,
+          status: "cancelled",
+          withdrawn: true,
+          completedAt: item.completedAt ?? now,
+          updatedAt: now,
+        },
+      });
+    }
+    const requeuedRun = projection.runs.find(
+      (candidate) => candidate.userMessageId === command.messageId && candidate.status === "queued",
+    );
+    if (requeuedRun !== undefined) {
+      yield* dispatchQueuedRunCancel(
+        {
+          type: "queued-run.cancel",
+          commandId: command.commandId,
+          threadId: command.threadId,
+          runId: requeuedRun.id,
+        },
+        events,
+      );
+    }
+  });
+
   const dispatchRunOutputSubmit = Effect.fn("Orchestrator.dispatchRunOutputSubmit")(function* (
     command: Extract<OrchestrationV2InternalCommand, { readonly type: "run.output.submit" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -17903,6 +17964,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "queued-run.cancel":
         yield* dispatchQueuedRunCancel(command, events);
         break;
+      case "steer.withdraw":
+        yield* dispatchSteerWithdraw(command, events);
+        break;
       case "queued-run.edit":
         yield* dispatchQueuedRunEdit(command, events, effects);
         break;
@@ -18117,6 +18181,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "thread.stop" ||
           (command.type === "run.interrupt" && command.allowAlreadySettled === true) ||
           command.type === "subagent.stop" ||
+          command.type === "steer.withdraw" ||
           // Closing a share again, or after it ended, is not an error.
           command.type === "thread.guest-share.close" ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),

@@ -605,18 +605,41 @@ export const layer: Layer.Layer<
                   nodeId: input.event.message.nodeId,
                 }),
               ];
-            case "turn_item.updated":
+            case "turn_item.updated": {
+              const turnItem = input.event.turnItem;
+              if (
+                turnItem.type === "system_notice" &&
+                turnItem.title === "Steer delivery not confirmed" &&
+                turnItem.runId !== null
+              ) {
+                const { turnItems } = yield* projections.getThreadRecords(
+                  turnItem.threadId,
+                  ["turnItems"],
+                  {
+                    turnItemTypes: ["user_message"],
+                    turnItemRunIds: [turnItem.runId],
+                  },
+                );
+                const matchesWithdrawnSteer = turnItems.some(
+                  (candidate) =>
+                    candidate.type === "user_message" &&
+                    candidate.withdrawn === true &&
+                    turnItem.message.endsWith(`: "${candidate.text}"`),
+                );
+                if (matchesWithdrawnSteer) {
+                  return [];
+                }
+              }
               return [
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
-                  threadId: input.event.turnItem.threadId,
-                  payload: boundFileChangeForStorage(
-                    stripUnservedToolOutputImageBytes(input.event.turnItem),
-                  ),
-                  runId: input.event.turnItem.runId,
-                  nodeId: input.event.turnItem.nodeId,
+                  threadId: turnItem.threadId,
+                  payload: boundFileChangeForStorage(stripUnservedToolOutputImageBytes(turnItem)),
+                  runId: turnItem.runId,
+                  nodeId: turnItem.nodeId,
                 }),
               ];
+            }
             case "runtime_request.updated":
               return [
                 yield* makeDomainEvent(input, {

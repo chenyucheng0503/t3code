@@ -41,6 +41,7 @@ import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -2610,6 +2611,57 @@ const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
       }),
     );
     walks.push(...(yield* historyWalks("queued-message.promote-to-steer")));
+    const steerMessageId = MessageId.make("message:long-history-reads:steer");
+    yield* projections.apply({
+      id: EventId.make("event:long-history-reads:steer-item"),
+      type: "turn-item.updated",
+      threadId,
+      runId: activeRun.id,
+      nodeId: activeRun.rootNodeId!,
+      driver,
+      occurredAt: now,
+      payload: {
+        id: IdAllocator.derive.userTurnItem({ messageId: steerMessageId }),
+        threadId,
+        runId: activeRun.id,
+        nodeId: activeRun.rootNodeId!,
+        providerThreadId,
+        providerTurnId: ProviderTurnId.make("provider-turn:long-history-reads"),
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: yield* nextOrdinal,
+        status: "pending",
+        title: null,
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+        createdBy: "user",
+        creationSource: "web",
+        type: "user_message",
+        messageId: steerMessageId,
+        inputIntent: "steer",
+        text: "Steer while running",
+        attachments: [],
+      },
+    });
+    statements.splice(0);
+    yield* observed(
+      orchestrator.dispatch({
+        type: "steer.withdraw",
+        commandId: CommandId.make("withdraw-steer:long-history-reads"),
+        threadId,
+        messageId: steerMessageId,
+      }),
+    );
+    walks.push(...(yield* historyWalks("steer.withdraw")));
+    const withdrawnSteerItem = (yield* projections.getThreadProjection(threadId)).turnItems.find(
+      (item) => item.type === "user_message" && item.messageId === steerMessageId,
+    );
+    assert.equal(withdrawnSteerItem?.type, "user_message");
+    if (withdrawnSteerItem?.type === "user_message") {
+      assert.equal(withdrawnSteerItem.withdrawn, true);
+      assert.equal(withdrawnSteerItem.status, "cancelled");
+    }
     yield* dispatch("cancelled");
     const cancelledRun = (yield* projections.getThreadProjection(threadId)).runs.at(-1)!;
     assert.equal(cancelledRun.status, "queued");

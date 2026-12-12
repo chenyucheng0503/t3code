@@ -11,6 +11,7 @@ import {
   DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
   EnvironmentId,
+  type MessageId,
   ModelSelection,
   ProjectId,
   ProviderInstanceId,
@@ -556,6 +557,17 @@ interface ProjectDraftSession extends DraftSessionState {
 
 export type ComposerThreadTarget = ScopedThreadRef | DraftId;
 
+export type PendingThreadRewind =
+  | {
+      readonly kind: "turn";
+      readonly targetTurnCount: number;
+      readonly messageId: MessageId;
+    }
+  | {
+      readonly kind: "steer";
+      readonly messageId: MessageId;
+    };
+
 interface ComposerDraftStoreState {
   draftsByThreadKey: Record<string, ComposerThreadDraftState>;
   draftThreadsByThreadKey: Record<string, DraftThreadState>;
@@ -567,6 +579,8 @@ interface ComposerDraftStoreState {
    */
   promotedDraftRedirects: Record<string, ScopedThreadRef>;
   rewindingThreadKeys: ReadonlySet<string>;
+  pendingRewindsByThreadKey: Readonly<Record<string, PendingThreadRewind>>;
+  sendQueuedBehindRewindThreadKeys: ReadonlySet<string>;
   stickyModelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
   stickyOptionsByModelByProvider: Partial<
     Record<ProviderInstanceId, Partial<Record<string, ReadonlyArray<ProviderOptionSelection>>>>
@@ -2857,6 +2871,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
         backgroundSubmissionThreadKeys: {},
         promotedDraftRedirects: {},
         rewindingThreadKeys: new Set<string>(),
+        pendingRewindsByThreadKey: {},
+        sendQueuedBehindRewindThreadKeys: new Set<string>(),
         stickyModelSelectionByProvider: {},
         stickyOptionsByModelByProvider: {},
         stickyActiveProvider: null,
@@ -4827,6 +4843,16 @@ export function clearComposerDraftsEnvironment(environmentId: EnvironmentId): vo
       promotedDraftRedirects: nextPromotedDraftRedirects,
       rewindingThreadKeys: new Set(
         [...state.rewindingThreadKeys].filter(
+          (threadKey) => parseScopedThreadKey(threadKey)?.environmentId !== environmentId,
+        ),
+      ),
+      pendingRewindsByThreadKey: Object.fromEntries(
+        Object.entries(state.pendingRewindsByThreadKey).filter(
+          ([threadKey]) => parseScopedThreadKey(threadKey)?.environmentId !== environmentId,
+        ),
+      ),
+      sendQueuedBehindRewindThreadKeys: new Set(
+        [...state.sendQueuedBehindRewindThreadKeys].filter(
           (threadKey) => parseScopedThreadKey(threadKey)?.environmentId !== environmentId,
         ),
       ),

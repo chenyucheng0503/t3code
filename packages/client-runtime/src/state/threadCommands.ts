@@ -75,6 +75,7 @@ import {
   withCommandDispatch,
   visitThread,
   watchThreadPullRequest,
+  withdrawSteerMessage,
 } from "../operations/commands.ts";
 import { connectionProjectionPhase } from "../connection/model.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
@@ -530,6 +531,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     cancelQueuedRun: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:cancel-queued-run",
       execute: cancelQueuedRun,
+      scheduler,
+      concurrency,
+    }),
+    withdrawSteer: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:withdraw-steer",
+      execute: withdrawSteerMessage,
       scheduler,
       concurrency,
     }),

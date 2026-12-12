@@ -89,6 +89,7 @@ import {
   type ComposerImageAttachment,
   type DraftId,
   type DraftThreadState,
+  type PendingThreadRewind,
 } from "../composerDraftStore";
 import * as Schema from "effect/Schema";
 import { threadHasStarted } from "../lib/chatThreadActions";
@@ -998,6 +999,29 @@ function rewindThreadIsActive(
     hasUnsettledRun(projection) ||
     projection?.providerThreads.some((thread) => thread.status === "active") === true
   );
+}
+
+export function applyPendingThreadRewindToTimeline(
+  entries: ReadonlyArray<TimelineEntry>,
+  pendingRewind: PendingThreadRewind | null | undefined,
+): ReadonlyArray<TimelineEntry> {
+  if (!pendingRewind) return entries;
+  if (pendingRewind.kind === "steer") {
+    if (
+      !entries.some(
+        (entry) => entry.kind === "message" && entry.message.id === pendingRewind.messageId,
+      )
+    ) {
+      return entries;
+    }
+    return entries.filter(
+      (entry) => !(entry.kind === "message" && entry.message.id === pendingRewind.messageId),
+    );
+  }
+  const cutIndex = entries.findIndex(
+    (entry) => entry.kind === "message" && entry.message.id === pendingRewind.messageId,
+  );
+  return cutIndex >= 0 ? entries.slice(0, cutIndex) : entries;
 }
 
 export async function prepareThreadForRewind(

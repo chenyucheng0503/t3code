@@ -519,13 +519,24 @@ export function useComposerSend(input: ComposerSendInput) {
       // Saving a queued edit is fine; steering or restarting with it starts a turn.
       (input.workspaceMissing &&
         (!queuedRunEdit.isEditing || dispatchMode === "steer" || dispatchMode === "restart")) ||
-      isRevertingCheckpoint ||
       !clientSettingsHydrated ||
       threadDetailLoading ||
       readPendingEnvironmentChange() !== null ||
       feedbackUploadsInFlightRef.current.has(routeThreadKey)
     ) {
       notifyDirectAnnotationAttached();
+      return;
+    }
+    if (isRevertingCheckpoint) {
+      if (directAnnotation) {
+        notifyDirectAnnotationAttached();
+        return;
+      }
+      useComposerDraftStore.setState((store) => ({
+        sendQueuedBehindRewindThreadKeys: new Set(store.sendQueuedBehindRewindThreadKeys).add(
+          routeThreadKey,
+        ),
+      }));
       return;
     }
     if ((isSendBusy && !sendQueuesBehindSetup) || sendInFlightRef.current) {

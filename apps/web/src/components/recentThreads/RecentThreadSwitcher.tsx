@@ -168,20 +168,10 @@ function createRecentThreadSwitcher(
       firstRef && activePanel?.kind === "thread"
         ? scopedThreadKey(scopeThreadRef(firstRef.environmentId, activePanel.threadId))
         : null;
-    const openTabs = new Set<string>();
-    for (const [hostKey, panel] of Object.entries(panels)) {
-      const host = parseScopedThreadKey(hostKey);
-      if (!host) continue;
-      for (const tab of panel.surfaces) {
-        if (tab.kind === "thread")
-          openTabs.add(scopedThreadKey(scopeThreadRef(host.environmentId, tab.threadId)));
-      }
-    }
     const sides = Array.from(chats, ([thread, chat]) => ({
       ...chat,
       key: threadKeyOf(thread),
       recentUse: threadRecentUse(threadSearchRecency(thread)),
-      tabOpen: openTabs.has(threadKeyOf(thread)),
     }));
     const { keys, ownCount } = mergeRecentSideChats(base, listedRecency, sides, covered, activeKey);
     return { keys, options: { backwards, covered, ownCount } };
@@ -386,6 +376,7 @@ function RecentThreadRow(props: {
     props.parentThreadTitle,
     project?.title,
     details.environmentLabel,
+    details.snoozeLabel,
     details.topStatus?.label,
     props.current ? gt({ context: "the thread you are on now" })`current` : null,
     gt`${{ position: index + 1 }} of ${{ count: props.count }}`,

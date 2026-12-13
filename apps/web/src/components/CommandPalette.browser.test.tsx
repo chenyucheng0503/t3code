@@ -277,7 +277,13 @@ describe("CommandPalette open intents", () => {
       branch: "review-layout",
       snoozedUntil: "2026-01-02T00:00:00.000Z",
     });
-    setup({ projects: [project], threads: [thread], activeThread: thread });
+    const snoozed = {
+      ...thread,
+      id: ThreadId.make("snoozed-search-result"),
+      title: "Later",
+      snoozedUntil: "2999-01-01T00:00:00.000Z",
+    };
+    setup({ projects: [project], threads: [thread, snoozed], activeThread: thread });
     const visits = useUiStateStore.getState().threadLastVisitedAtById;
     using _restore = {
       [Symbol.dispose]: () => useUiStateStore.setState({ threadLastVisitedAtById: visits }),
@@ -285,6 +291,9 @@ describe("CommandPalette open intents", () => {
     await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
 
     openCommandPalette({ query: "review-layout" });
+    await expect
+      .element(page.getByRole("option", { name: /Later/ }).getByText("Snoozed"))
+      .toBeVisible();
     const row = page.getByRole("option", { name: /Follow up/ });
     await expect.element(row.getByText("Woke", { exact: true })).toBeVisible();
     await expect.element(row.getByText("Branch:", { exact: true })).toBeVisible();

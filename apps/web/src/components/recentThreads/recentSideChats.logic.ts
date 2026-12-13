@@ -66,6 +66,7 @@ export function recentSideChats(
     const { environmentId, lineage } = thread;
     const ref = { environmentId, threadId: thread.id };
     if (
+      thread.delegatedFrom != null ||
       lineage.parentThreadId === null ||
       lineage.relationshipToParent === "subagent" ||
       lineage.workflowStep ||

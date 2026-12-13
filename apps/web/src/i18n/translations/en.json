@@ -9528,6 +9528,8 @@
   "71469d9788f25f92": "Click to keep full history",
   "5ee0a4ddf93a60c6": "Keep",
   "5f99025eb98f010d": "Compact",
+  "7f059f4d160ea3d8": "Waiting in provider queue",
+  "347b190b54e8cfc2": ["Queue position ", ["position"]],
   "1a53816556d413dc": [["speed"], " t/s"],
   "d046792f9e57d5e7": ["Cache ", ["percent"], "%"],
   "f70dcd91536eb023": "Context window",

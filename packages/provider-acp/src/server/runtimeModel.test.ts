@@ -669,6 +669,81 @@ describe("AcpRuntimeModel", () => {
     });
   });
 
+  it("parses TRAE backend queue status from session_info_update _meta", () => {
+    const waiting = parseSessionUpdateEvent({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "session_info_update",
+        _meta: {
+          trae: {
+            queueStatus: {
+              state: "waiting",
+              position: 193,
+              message: "Too many current requests. Your queue position is 193.",
+            },
+          },
+        },
+      },
+    } satisfies EffectAcpSchema.SessionNotification);
+    const queued = parseSessionUpdateEvent({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "session_info_update",
+        _meta: { trae: { queueStatus: { state: "queued", position: null, message: null } } },
+      },
+    } satisfies EffectAcpSchema.SessionNotification);
+    const cleared = parseSessionUpdateEvent({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "session_info_update",
+        _meta: { trae: { queueStatus: null } },
+      },
+    } satisfies EffectAcpSchema.SessionNotification);
+    const malformed = parseSessionUpdateEvent({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "session_info_update",
+        _meta: { trae: { queueStatus: { position: -3 } } },
+      },
+    } satisfies EffectAcpSchema.SessionNotification);
+    const unrelated = parseSessionUpdateEvent({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "session_info_update",
+        _meta: { trae: { queueStatus: { state: "waiting", position: 1.5 } } },
+      },
+    } satisfies EffectAcpSchema.SessionNotification);
+
+    expect(waiting.events[0]).toMatchObject({
+      _tag: "SessionInfoUpdated",
+      metadata: {
+        queueStatus: {
+          state: "waiting",
+          position: 193,
+          message: "Too many current requests. Your queue position is 193.",
+        },
+      },
+    });
+    expect(queued.events[0]).toMatchObject({
+      _tag: "SessionInfoUpdated",
+      metadata: { queueStatus: { state: "queued", position: null } },
+    });
+    expect(cleared.events[0]).toMatchObject({
+      _tag: "SessionInfoUpdated",
+      metadata: { queueStatus: null },
+    });
+    expect(malformed.events[0]).toMatchObject({
+      _tag: "SessionInfoUpdated",
+      metadata: {},
+    });
+    expect(malformed.events[0]).not.toHaveProperty("metadata.queueStatus");
+    // A fractional position is not a valid queue position; the state still surfaces.
+    expect(unrelated.events[0]).toMatchObject({
+      _tag: "SessionInfoUpdated",
+      metadata: { queueStatus: { state: "waiting", position: null } },
+    });
+  });
+
   it("projects ACP v2 plan replacement and removal updates", () => {
     const replaced = parseSessionUpdateEvent({
       sessionId: "session-1",

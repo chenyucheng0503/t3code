@@ -9723,6 +9723,8 @@
   "71469d9788f25f92": "Clique para manter o histórico completo",
   "5ee0a4ddf93a60c6": "Manter",
   "5f99025eb98f010d": "Compactar",
+  "7f059f4d160ea3d8": "Aguardando na fila do provedor",
+  "347b190b54e8cfc2": ["Posição na fila ", ["position"]],
   "1a53816556d413dc": [["speed"], " t/s"],
   "d046792f9e57d5e7": ["Cache ", ["percent"], "%"],
   "f70dcd91536eb023": "Janela de contexto",

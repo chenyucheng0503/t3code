@@ -137,6 +137,36 @@ export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
   });
 }
 
+const TRAE_QUEUE_STATUS_FLAG = "headless_queue_status";
+
+const isTraeLocalExecutable = (command: string): boolean =>
+  /^trae(?:x|-cli)?(?:\.exe|\.cmd)?$/i.test(command.split(/[\\/]/).pop() ?? "");
+
+/**
+ * TRAE only reports backend queue state (`session_info_update._meta.trae.queueStatus`,
+ * e.g. the Astra waiting room) when its ACP server runs with
+ * `--enable headless_queue_status`. Opt local TRAE installs in automatically; an
+ * explicit mention of the flag in the user's args is left untouched.
+ */
+export function withTraeQueueStatusFlag(
+  spawn: AcpSessionRuntime.AcpSpawnInput,
+): AcpSessionRuntime.AcpSpawnInput {
+  if (!isTraeLocalExecutable(spawn.command)) return spawn;
+  const args = spawn.args;
+  if (args.includes(TRAE_QUEUE_STATUS_FLAG)) return spawn;
+  const serveIndex = args.indexOf("serve");
+  if (serveIndex < 0 || !args.slice(0, serveIndex).includes("acp")) return spawn;
+  return {
+    ...spawn,
+    args: [
+      ...args.slice(0, serveIndex + 1),
+      "--enable",
+      TRAE_QUEUE_STATUS_FLAG,
+      ...args.slice(serveIndex + 1),
+    ],
+  };
+}
+
 function makeAcpRegistryRuntime(
   options: AcpRegistryAdapterV2Options,
   catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"],
@@ -164,13 +194,14 @@ function makeAcpRegistryRuntime(
       const context = yield* Layer.build(
         AcpSessionRuntime.layer({
           ...runtimeInput,
-          spawn:
+          spawn: withTraeQueueStatusFlag(
             processEnvironment === undefined
               ? resolved.spawn
               : {
                   ...resolved.spawn,
                   env: { ...resolved.spawn.env, ...processEnvironment },
                 },
+          ),
           ...(options.settings.authMethodId ? { authMethodId: options.settings.authMethodId } : {}),
           customModels: readCustomModelEntries(options.settings.customModels).map(
             (entry) => entry.slug,

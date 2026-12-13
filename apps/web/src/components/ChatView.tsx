@@ -64,6 +64,10 @@ import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import type { UsageLimitSourceSnapshots } from "@t3tools/contracts";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
+import {
+  isActiveProviderQueueStatus,
+  providerQueueStatusBannerItem,
+} from "./chat/ComposerQueueStatus";
 import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
 import { armFreshSession, disarmFreshSession, useFreshSessionArmed } from "./chat/freshSessionArms";
 import {
@@ -3043,6 +3047,14 @@ export default function ChatView(props: ChatViewProps) {
           ),
         ]
       : [];
+    // Backend queue state (e.g. TRAE Astra waiting room) reported while the run is active.
+    const providerQueueStatus =
+      isServerThread && activeRuntime?.status === "running"
+        ? activeProviderThread?.nativeMetadata?.queueStatus
+        : null;
+    const providerQueueStatusItems = isActiveProviderQueueStatus(providerQueueStatus)
+      ? [providerQueueStatusBannerItem(providerQueueStatus, messages)]
+      : [];
     if (!localCheckoutBranchMismatch || !showBranchMismatchBanner || !activeBranchMismatchKey) {
       return [
         ...feedbackBannerItems,
@@ -3053,6 +3065,7 @@ export default function ChatView(props: ChatViewProps) {
         ...projectCloneItems,
         ...freshSessionItems,
         ...heldSendItems,
+        ...providerQueueStatusItems,
         ...systemComposerBannerItems,
         ...handoffItems,
       ];
@@ -3066,6 +3079,7 @@ export default function ChatView(props: ChatViewProps) {
       ...projectCloneItems,
       ...freshSessionItems,
       ...heldSendItems,
+      ...providerQueueStatusItems,
       ...systemComposerBannerItems,
       ...handoffItems,
       branchMismatchBannerItem(

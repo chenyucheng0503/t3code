@@ -1314,11 +1314,20 @@ export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(
 );
 export type OrchestrationV2PendingBackgroundTask = typeof OrchestrationV2PendingBackgroundTask.Type;
 
+export const OrchestrationV2ProviderQueueStatus = Schema.Struct({
+  state: TrimmedNonEmptyString,
+  position: Schema.optional(Schema.NullOr(NonNegativeInt)),
+  message: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+});
+export type OrchestrationV2ProviderQueueStatus = typeof OrchestrationV2ProviderQueueStatus.Type;
+
 export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
   cursorStoreCwd: Schema.optional(TrimmedNonEmptyString),
   modelSelection: Schema.optional(ModelSelection),
   title: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   updatedAt: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  /** Backend queue state reported by the provider (e.g. TRAE Astra waiting room). */
+  queueStatus: Schema.optional(Schema.NullOr(OrchestrationV2ProviderQueueStatus)),
   itemIdentityVersion: Schema.optional(Schema.Literal(2)),
   forkHeadMessageId: Schema.optional(TrimmedNonEmptyString),
   claudeAttachmentBudget: Schema.optional(

@@ -10648,6 +10648,8 @@
   "71469d9788f25f92": "Kliknij, aby zachować pełną historię",
   "5ee0a4ddf93a60c6": "Zachowaj",
   "5f99025eb98f010d": "Skompaktuj",
+  "7f059f4d160ea3d8": "Oczekiwanie w kolejce dostawcy",
+  "347b190b54e8cfc2": ["Pozycja w kolejce ", ["position"]],
   "1a53816556d413dc": [["speed"], " t/s"],
   "d046792f9e57d5e7": ["Cache ", ["percent"], "%"],
   "f70dcd91536eb023": "Okno kontekstu",

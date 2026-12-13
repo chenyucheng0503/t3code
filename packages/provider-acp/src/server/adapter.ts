@@ -10708,6 +10708,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             context.input.providerThread.goal != null ||
             (yield* Ref.get(providerThreadByNativeSessionId)).get(context.nativeThreadId)?.goal !=
               null;
+          // A settled turn is no longer waiting in a provider queue (e.g. TRAE Astra):
+          // drop any stale queue state so the UI stops showing it.
+          if (context.nativeMetadata?.queueStatus !== undefined) {
+            context.nativeMetadata = { ...context.nativeMetadata, queueStatus: null };
+          }
+          yield* Ref.update(nativeMetadataBySessionId, (current) => {
+            const existing = current.get(context.nativeThreadId);
+            if (existing?.queueStatus === undefined) return current;
+            return new Map(current).set(context.nativeThreadId, {
+              ...existing,
+              queueStatus: null,
+            });
+          });
           const updatedProviderThread: OrchestrationV2ProviderThread = {
             ...context.input.providerThread,
             providerSessionId: input.providerSessionId,
@@ -11677,13 +11690,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const rememberedNativeMetadata = (yield* Ref.get(nativeMetadataBySessionId)).get(
               requestedSessionId,
             );
-            const initialNativeMetadata =
+            const rememberedOrPersistedNativeMetadata =
               rememberedNativeMetadata === undefined
                 ? (turnInput.providerThread.nativeMetadata ?? null)
                 : {
                     ...turnInput.providerThread.nativeMetadata,
                     ...rememberedNativeMetadata,
                   };
+            // Queue state belongs to a single turn; a new turn starts from a clean slate and
+            // the provider re-reports queue state if it is still queued.
+            const initialNativeMetadata =
+              rememberedOrPersistedNativeMetadata !== null &&
+              rememberedOrPersistedNativeMetadata.queueStatus !== undefined
+                ? { ...rememberedOrPersistedNativeMetadata, queueStatus: null }
+                : rememberedOrPersistedNativeMetadata;
             if (initialNativeMetadata !== null) {
               yield* Ref.update(nativeMetadataBySessionId, (current) =>
                 new Map(current).set(requestedSessionId, initialNativeMetadata),

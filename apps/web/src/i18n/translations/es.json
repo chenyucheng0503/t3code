@@ -9683,6 +9683,8 @@
   "71469d9788f25f92": "Clic para conservar todo el historial",
   "5ee0a4ddf93a60c6": "Conservar",
   "5f99025eb98f010d": "Compactar",
+  "7f059f4d160ea3d8": "Esperando en la cola del proveedor",
+  "347b190b54e8cfc2": ["Posición en la cola ", ["position"]],
   "1a53816556d413dc": [["speed"], " t/s"],
   "d046792f9e57d5e7": ["Cache ", ["percent"], "%"],
   "f70dcd91536eb023": "Ventana de contexto",

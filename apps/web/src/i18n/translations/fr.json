@@ -9753,6 +9753,8 @@
   "71469d9788f25f92": "Cliquez pour garder tout l’historique",
   "5ee0a4ddf93a60c6": "Garder",
   "5f99025eb98f010d": "Compacter",
+  "7f059f4d160ea3d8": "En attente dans la file du fournisseur",
+  "347b190b54e8cfc2": ["Position dans la file ", ["position"]],
   "1a53816556d413dc": [["speed"], " t/s"],
   "d046792f9e57d5e7": ["Cache ", ["percent"], "%"],
   "f70dcd91536eb023": "Fenêtre de contexte",

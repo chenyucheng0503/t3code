@@ -317,6 +317,38 @@ export type AcpParsedSessionEvent =
 const boundedContentMetadata = (value: string | null | undefined, maximumLength: number): string =>
   value?.trim().slice(0, maximumLength) ?? "";
 
+/**
+ * TRAE reports backend queue state on `session_info_update._meta.trae.queueStatus`
+ * (only when the agent is spawned with `--enable headless_queue_status`).
+ * An explicit `null` clears a previously reported queue status; a missing field
+ * leaves the current one untouched.
+ */
+const parseTraeQueueStatus = (
+  meta: { readonly [x: string]: Schema.Json } | null | undefined,
+): OrchestrationV2ProviderThreadNativeMetadata["queueStatus"] | undefined => {
+  if (!isRecord(meta)) return undefined;
+  const trae = meta.trae;
+  if (!isRecord(trae) || !("queueStatus" in trae)) return undefined;
+  const raw = trae.queueStatus;
+  if (raw === null) return null;
+  if (!isRecord(raw)) return undefined;
+  const state = boundedContentMetadata(typeof raw.state === "string" ? raw.state : undefined, 64);
+  if (state.length === 0) return undefined;
+  const position =
+    typeof raw.position === "number" && Number.isInteger(raw.position) && raw.position >= 0
+      ? raw.position
+      : null;
+  const message = boundedContentMetadata(
+    typeof raw.message === "string" ? raw.message : undefined,
+    2_048,
+  );
+  return {
+    state,
+    position,
+    ...(message.length > 0 ? { message } : {}),
+  };
+};
+
 const MAX_ACP_CONTENT_TEXT_LENGTH = 65_536;
 
 const boundedContentText = (value: string): string => value.slice(0, MAX_ACP_CONTENT_TEXT_LENGTH);
@@ -1837,11 +1869,13 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
     case "session_info_update": {
       const title = upd.title?.trim().slice(0, 1_024);
       const updatedAt = upd.updatedAt?.trim().slice(0, 128);
+      const queueStatus = parseTraeQueueStatus(upd._meta);
       events.push({
         _tag: "SessionInfoUpdated",
         metadata: {
           ...(upd.title === null ? { title: null } : title ? { title } : {}),
           ...(upd.updatedAt === null ? { updatedAt: null } : updatedAt ? { updatedAt } : {}),
+          ...(queueStatus !== undefined ? { queueStatus } : {}),
         },
         rawPayload: params,
       });

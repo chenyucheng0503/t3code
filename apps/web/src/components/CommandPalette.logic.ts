@@ -43,8 +43,8 @@ import { m, type MessageResolver } from "../i18n/messages";
 import type { ProjectFaviconProject } from "./ProjectFavicon";
 import { type Project, type SidebarThreadSummary, type Thread } from "../types";
 import { recentSideChats } from "./recentThreads/recentSideChats.logic";
+import { selectRecentThreads } from "./recentThreads/recentThreadVisits.logic";
 
-const RECENT_THREAD_LIMIT = 20;
 const NO_THREAD_KEYS: ReadonlySet<string> = new Set();
 export const ITEM_ICON_CLASS = "size-4 text-icon-muted";
 export const ADDON_ICON_CLASS = "size-4";
@@ -539,17 +539,11 @@ export function paletteRecentThreadItems(
 ) {
   const recentUse = (item: CommandPaletteActionItem) =>
     item.threadSearch ? threadRecentUse(item.threadSearch) : 0;
-  const byRecentUse = (a: CommandPaletteActionItem, b: CommandPaletteActionItem) =>
-    recentUse(b) - recentUse(a);
-  return items
-    .filter((item) => item.value !== activeValue)
-    .sort(
-      (a, b) =>
-        Number(Boolean(b.threadRow?.attentionActiveSideChat)) -
-          Number(Boolean(a.threadRow?.attentionActiveSideChat)) || byRecentUse(a, b),
-    )
-    .slice(0, RECENT_THREAD_LIMIT)
-    .sort(byRecentUse);
+  return selectRecentThreads(
+    items.filter((item) => item.value !== activeValue),
+    recentUse,
+    (item) => Boolean(item.threadRow?.attentionActiveSideChat),
+  );
 }
 
 type PaletteItem = CommandPaletteActionItem | CommandPaletteSubmenuItem;

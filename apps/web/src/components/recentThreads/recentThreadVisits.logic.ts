@@ -1,4 +1,4 @@
-export const RECENT_THREAD_LIMIT = 16;
+export const RECENT_THREAD_LIMIT = 20;
 
 export interface RecentThreadFillCandidate {
   readonly key: string;
@@ -8,7 +8,18 @@ export interface RecentThreadFillCandidate {
 interface RecentSideChatCandidate extends RecentThreadFillCandidate {
   readonly parentKey: string;
   readonly attentionActive: boolean;
-  readonly tabOpen: boolean;
+}
+
+export function selectRecentThreads<T>(
+  items: readonly T[],
+  recentUse: (item: T) => number,
+  needsAttention: (item: T) => boolean,
+) {
+  const byRecentUse = (a: T, b: T) => recentUse(b) - recentUse(a);
+  return items
+    .toSorted((a, b) => Number(needsAttention(b)) - Number(needsAttention(a)) || byRecentUse(a, b))
+    .slice(0, RECENT_THREAD_LIMIT)
+    .sort(byRecentUse);
 }
 
 export function mergeRecentSideChats(
@@ -19,29 +30,22 @@ export function mergeRecentSideChats(
   activePanelThreadKey: string | null,
 ): ReturnType<typeof recentThreadList> {
   if (!sideChats.length) return base;
-  const mains = new Set(base.keys);
-  const oldest = base.keys.reduce(
-    (min, key) => Math.min(min, listedRecency.get(key) ?? 0),
-    Infinity,
+  const current = covered ? undefined : base.keys[0];
+  const mains = Array.from(listedRecency, ([key, recentUse]) => ({ key, recentUse })).filter(
+    ({ key }) => key !== current,
   );
-  const recent = sideChats.toSorted((a, b) => b.recentUse - a.recentUse);
+  const recent = selectRecentThreads<RecentThreadFillCandidate | RecentSideChatCandidate>(
+    [...mains, ...sideChats],
+    (item) => item.recentUse,
+    (item) => "attentionActive" in item && item.attentionActive,
+  ).filter((item): item is RecentSideChatCandidate => "attentionActive" in item);
   const attention = recent.filter((chat) => chat.attentionActive);
-  // Keep a previous main thread reachable even when its active panel has more work than fits.
+  const read = recent.filter((chat) => !chat.attentionActive);
   const keepMains = Math.min(base.keys.length, covered ? 1 : 2);
-  const read = recent
-    .filter(
-      (chat) =>
-        !chat.attentionActive &&
-        (mains.has(chat.parentKey) ||
-          chat.tabOpen ||
-          base.keys.length < RECENT_THREAD_LIMIT ||
-          chat.recentUse >= oldest),
-    )
-    .slice(0, Math.max(0, RECENT_THREAD_LIMIT - attention.length - keepMains));
   if (!attention.length && !read.length) return base;
   const listed = base.keys.slice(
     0,
-    Math.max(keepMains, RECENT_THREAD_LIMIT - attention.length - read.length),
+    Math.max(keepMains, RECENT_THREAD_LIMIT + Number(!covered) - recent.length),
   );
   const visible =
     !covered && listed.length

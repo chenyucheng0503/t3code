@@ -12,6 +12,27 @@ import { SettingsScopeProvider } from "./SettingsScopeContext";
 
 vi.mock(import("./TypographySettings"), () => ({ TypographySection: () => <div /> }));
 
+it("saves the Codex credit preference and restores its default", async () => {
+  __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+  try {
+    await using screen = await render(
+      <SettingsScopeProvider search={{}} onChange={() => {}} deviceOnly>
+        <AppearanceSettingsPanel />
+      </SettingsScopeProvider>,
+    );
+    const toggle = screen.getByRole("switch", { name: "Show Codex credits" });
+    await expect.element(toggle).not.toBeChecked();
+    await toggle.click();
+    await expect.element(toggle).toBeChecked();
+    expect(getClientSettings().showCodexCredits).toBe(true);
+    await screen.getByRole("button", { name: "Reset Codex credit display to default" }).click();
+    await expect.element(toggle).not.toBeChecked();
+    expect(getClientSettings().showCodexCredits).toBe(false);
+  } finally {
+    __resetClientSettingsPersistenceForTests();
+  }
+});
+
 it("saves the composer prism preference and restores its default", async () => {
   __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
   try {

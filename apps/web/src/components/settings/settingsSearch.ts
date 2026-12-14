@@ -445,6 +445,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("reasoning effort thinking bars graph word label level composer")],
   },
   {
+    id: "codex-credits",
+    title: msg("Show Codex credits"),
+    to: "/settings/appearance",
+    searchTerms: ["credits", "balance", "quota", "5h", "7d", "额度", "余额"],
+  },
+  {
     id: "composer-prism-glow",
     title: msg("Composer prism glow"),
     to: "/settings/appearance",

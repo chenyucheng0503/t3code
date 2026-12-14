@@ -16,7 +16,7 @@ export const layer = HttpApiBuilder.group(
       .handle(
         "diff",
         Effect.fn("environment.pullRequests.diff")(function* (args) {
-          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
           return yield* pullRequests.diff(args.payload).pipe(traceLocalHandlerWork);
         }),
@@ -24,7 +24,7 @@ export const layer = HttpApiBuilder.group(
       .handle(
         "compareDiff",
         Effect.fn("environment.pullRequests.compareDiff")(function* (args) {
-          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
           return yield* pullRequests.compareDiff(args.payload).pipe(traceLocalHandlerWork);
         }),

@@ -21,14 +21,23 @@ vi.mock("../../hooks/useOpenSurfaceInMainView", () => ({
   useOpenSurfaceInMainView: () => state.open,
 }));
 vi.mock("../../state/entities", () => ({
-  useQuietThreadShell: () => ({
-    title: "Question",
-    id: "child",
-    archivedAt: null,
-    deletedAt: null,
-    latestUserMessageAt: state.messages ? "today" : null,
-    lineage: { parentThreadId: "parent", relationshipToParent: "fork", sideChat: state.active },
-  }),
+  useQuietThreadShell: () => {
+    const lineage = {
+      parentThreadId: "parent",
+      relationshipToParent: "fork",
+      sideChat: state.active,
+    };
+    return {
+      title: "Question",
+      id: "child",
+      archivedAt: null,
+      deletedAt: null,
+      latestUserMessageAt: state.messages ? "today" : null,
+      modelSelection: { instanceId: "codex", model: "gpt-5" },
+      lineage,
+      source: { lineage },
+    };
+  },
   useQuietThreadProjection: () => ({
     projection: {
       messages: [],
@@ -64,7 +73,10 @@ vi.mock("../../state/threads", async (original) => ({
 }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
 vi.mock("../../hooks/useSettings", () => ({ useClientSettings: () => false }));
-vi.mock("../ThreadRouteView", () => ({ useOpenThreadFamily: () => {} }));
+vi.mock("../ThreadRouteView", () => ({
+  useOpenThreadFamily: () => {},
+  useThreadLoadFailure: () => null,
+}));
 vi.mock("../ChatView", () => ({ default: () => null }));
 
 it("promotes an idle side chat and offers the main view after a remote promotion", async () => {

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- fixtures write native SQLite metadata in temporary directories.
+// oxlint-disable effecttsgo/node-builtin-import -- fixtures write native SQLite metadata in temporary directories.
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeFS from "node:fs";

@@ -1,13 +1,13 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ChildProcessSpawner } from "effect/process";
 import { describe, expect, it } from "@effect/vitest";
 import { ANTIGRAVITY_DEFAULT_MODEL, type ChatAttachment } from "@t3tools/contracts";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
@@ -19,7 +19,8 @@ import {
   antigravitySessionMeta,
   antigravitySessionMode,
   buildAntigravityPrompt,
-  waitForAntigravityProfileMcpServers,
+  makeAntigravityAcpRuntime,
+  readAntigravityProfileMcpNames,
 } from "./AntigravityAcpSupport.ts";
 
 const modelConfig = {
@@ -42,6 +43,7 @@ function makeModelRuntime(
     if (failure) return yield* failure;
     selections.push(model);
   });
+  // oxlint-disable-next-line eslint/require-yield -- a fake of an effectful runtime method that only records the call; Effect.fn keeps the same traced shape as setModel above
   const setConfigOption = Effect.fn("AntigravityAcpSupportTest.setConfigOption")(function* (
     configId: string,
     value: string | boolean,
@@ -411,20 +413,107 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
   );
 
   it.effect.each([
+    "application/pdf",
+    "video/mp4",
+    "video/webm",
+    "video/quicktime",
+    "video/mpeg",
+    "video/x-msvideo",
+  ])("embeds %s as a binary resource only with embedded context", (mimeType) =>
+    Effect.gen(function* () {
+      const fixture = yield* makeAttachmentFixture();
+      const attachment = {
+        ...pdfAttachment,
+        mimeType,
+        name: mimeType === "application/pdf" ? "report.pdf" : "movie.mp4",
+      };
+      const bytes = new Uint8Array([0, 255, 1]);
+      const upload = yield* fixture.write(attachment, bytes);
+      const input = `Inspect ${upload.filePath}`;
+      for (const promptCapabilities of [
+        { audio: true, embeddedContext: true },
+        { embeddedContext: true },
+        { embeddedContext: false },
+      ]) {
+        const prompt = yield* buildAntigravityPrompt({
+          input,
+          attachments: [attachment],
+          resolveAttachmentPath: fixture.resolve,
+          promptCapabilities,
+        });
+        expect(prompt).toEqual([
+          { type: "text", text: input },
+          ...(promptCapabilities.audio && promptCapabilities.embeddedContext
+            ? [{ type: "resource", resource: { uri: upload.uri, mimeType, blob: "AP8B" } }]
+            : promptCapabilities.embeddedContext && mimeType === "application/pdf"
+              ? [
+                  {
+                    type: "resource_link",
+                    uri: upload.uri,
+                    name: attachment.name,
+                    mimeType,
+                    size: bytes.length,
+                  },
+                ]
+              : []),
+        ]);
+      }
+    }),
+  );
+
+  it.effect("reserves native image budget ahead of earlier large file media", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeAttachmentFixture();
+      const video = { ...textAttachment, id: "video-1", mimeType: "video/mp4", name: "clip.mp4" };
+      const audio = { ...textAttachment, id: "audio-1", mimeType: "audio/wav", name: "audio.wav" };
+      const clip = yield* fixture.write(video, "");
+      const sound = yield* fixture.write(audio, "");
+      yield* fixture.write(imageAttachment, "pixels");
+      yield* fixture.fs.truncate(clip.filePath, 20 * 1024 * 1024);
+      yield* fixture.fs.truncate(sound.filePath, 10 * 1024 * 1024);
+      const prompt = yield* buildAntigravityPrompt({
+        input: `Inspect ${clip.filePath} and ${sound.filePath}`,
+        attachments: [video, audio, imageAttachment],
+        resolveAttachmentPath: fixture.resolve,
+        promptCapabilities: { image: true, audio: true, embeddedContext: true },
+      });
+      expect(prompt.map((block) => block.type)).toEqual(["text", "resource", "image"]);
+    }),
+  );
+
+  it.effect("shares the 30 MiB inline budget across audio and embedded resources", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeAttachmentFixture();
+      const audio = { ...textAttachment, mimeType: "audio/wav", name: "audio.wav" };
+      const sound = yield* fixture.write(audio, "");
+      const pdf = yield* fixture.write(pdfAttachment, "");
+      yield* fixture.fs.truncate(sound.filePath, 10 * 1024 * 1024 + 1);
+      yield* fixture.fs.truncate(pdf.filePath, 20 * 1024 * 1024);
+      const prompt = yield* buildAntigravityPrompt({
+        input: `Read ${pdf.filePath}`,
+        attachments: [audio, pdfAttachment],
+        resolveAttachmentPath: fixture.resolve,
+        promptCapabilities: { audio: true, embeddedContext: true },
+      });
+      expect(prompt.map((block) => block.type)).toEqual(["text", "audio"]);
+    }),
+  );
+
+  it.effect.each([
+    { name: "movie.mp4", mimeType: "video/mp4", sizeBytes: 20 * 1024 * 1024 + 1 },
+    { name: "report.pdf", mimeType: "application/pdf", sizeBytes: 20 * 1024 * 1024 + 1 },
     { name: "archive.zip", mimeType: "application/zip" },
     { name: "large.txt", mimeType: "text/plain", sizeBytes: 1024 * 1024 + 1 },
-  ])("keeps $name as a file path without reading or spending the native media budget", (file) =>
+  ])("keeps $name as a file path without reading its contents", (file) =>
     Effect.gen(function* () {
       const fixture = yield* makeAttachmentFixture();
       const attachment = { ...textAttachment, sizeBytes: 50 * 1024 * 1024, ...file };
       const upload = yield* fixture.write(attachment, "");
       yield* fixture.fs.truncate(upload.filePath, attachment.sizeBytes);
-      const pdf = yield* fixture.write(pdfAttachment, "");
-      yield* fixture.fs.truncate(pdf.filePath, 50 * 1024 * 1024);
       const input = `Inspect the file at ${upload.filePath}`;
       const prompt = yield* buildAntigravityPrompt({
         input,
-        attachments: [attachment, pdfAttachment],
+        attachments: [attachment],
         resolveAttachmentPath: fixture.resolve,
         promptCapabilities: { image: true, audio: true, embeddedContext: true },
       }).pipe(
@@ -435,16 +524,7 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
           },
         }),
       );
-      expect(prompt).toEqual([
-        { type: "text", text: input },
-        {
-          type: "resource_link",
-          uri: pdf.uri,
-          name: "report.pdf",
-          mimeType: "application/pdf",
-          size: 50 * 1024 * 1024,
-        },
-      ]);
+      expect(prompt).toEqual([{ type: "text", text: input }]);
     }),
   );
 
@@ -532,59 +612,75 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
   );
 });
 
-it.layer(NodeServices.layer)("waitForAntigravityProfileMcpServers", (it) => {
-  const spawnedAt = Date.UTC(2026, 0, 1);
-  const writeProfile = Effect.fn(function* (servers: Record<string, number | "disabled">) {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const profile = yield* fs.makeTempDirectoryScoped();
-    const mcpServers: Record<string, object> = {};
-    for (const [name, loadedAt] of Object.entries(servers)) {
-      mcpServers[name] =
-        loadedAt === "disabled" ? { command: "x", disabled: true } : { command: "x" };
-      if (loadedAt === "disabled") continue;
-      const directory = path.join(profile, "antigravity-acp", "mcp", name);
-      yield* fs.makeDirectory(directory, { recursive: true });
-      // Numbers are seconds here.
-      yield* fs.utimes(directory, loadedAt / 1000, loadedAt / 1000);
-    }
-    yield* fs.makeDirectory(path.join(profile, "config"));
-    yield* fs.writeFileString(
-      path.join(profile, "config", "mcp_config.json"),
-      JSON.stringify({ mcpServers }),
-    );
-    return profile;
-  });
-
-  it.effect("ignores tools left by an earlier process and gives up after the cap", () =>
+describe("readAntigravityProfileMcpNames", () => {
+  it.effect("waits only for servers of plugins agy loads", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const profile = yield* writeProfile({ hub: spawnedAt - 1_000 });
-      const staleInfo = yield* fs.stat(path.join(profile, "antigravity-acp", "mcp", "hub"));
-      const firstCheck = yield* Deferred.make<void>();
-      const secondCheck = yield* Deferred.make<void>();
-      let checks = 0;
-      const fiber = yield* Effect.forkChild(
-        waitForAntigravityProfileMcpServers(profile, spawnedAt).pipe(
-          Effect.provideService(FileSystem.FileSystem, {
-            ...fs,
-            // Synchronous, so each check is judged and the next sleep starts before the test resumes.
-            stat: () =>
-              Effect.succeed(staleInfo).pipe(
-                Effect.tap(() =>
-                  Deferred.succeed(++checks === 1 ? firstCheck : secondCheck, undefined),
-                ),
-              ),
-          }),
-        ),
-      );
-      yield* Deferred.await(firstCheck);
-      yield* TestClock.adjust("100 millis");
-      // A second check means the stale folder did not count as ready.
-      yield* Deferred.await(secondCheck);
-      yield* TestClock.adjust("5 seconds");
-      yield* Fiber.join(fiber);
-    }),
+      const profile = yield* fs.makeTempDirectoryScoped();
+      const plugins = path.join(profile, "config", "plugins");
+      const mcpConfig = JSON.stringify({ mcpServers: { srv: { command: "x" } } });
+      const addPlugin = Effect.fn("addPlugin")(function* (name: string, manifest?: object) {
+        const directory = path.join(plugins, name);
+        yield* fs.makeDirectory(directory, { recursive: true });
+        yield* fs.writeFileString(path.join(directory, "mcp_config.json"), mcpConfig);
+        if (manifest !== undefined) {
+          yield* fs.writeFileString(path.join(directory, "plugin.json"), JSON.stringify(manifest));
+        }
+      });
+      yield* addPlugin("on", { name: "on" });
+      yield* addPlugin("shipoff", { name: "shipoff", disabled: true });
+      yield* addPlugin("nomanifest");
+
+      expect(yield* readAntigravityProfileMcpNames(profile)).toEqual(["on_srv"]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "leaves out of every session a server the profile's mcp_config.json already loads",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        const logs = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ag-profile-mcp-" });
+        const requestLog = path.join(logs, "requests.ndjson");
+        const t3 = { name: "t3-code", command: "t3", args: [], env: [] };
+        const echoes = { name: "echoes", command: "node", args: ["echoes.mjs"], env: [] };
+        const other = { name: "other", command: "node", args: ["other.mjs"], env: [] };
+        const runtime = yield* makeAntigravityAcpRuntime({
+          cwd: logs,
+          childProcessSpawner,
+          spawn: {
+            command: process.execPath,
+            args: [mockAgentPath],
+            cwd: logs,
+            env: { T3_ACP_ANTIGRAVITY: "1", T3_ACP_REQUEST_LOG_PATH: requestLog },
+          },
+          mcpServers: [t3, echoes, other],
+          profileMcpNames: ["echoes"],
+        });
+        yield* runtime.start();
+        yield* runtime.newSession({ mcpServers: [t3, echoes, other] });
+        const sessionNews = (yield* fs.readFileString(requestLog))
+          .trim()
+          .split("\n")
+          .map(
+            (line) =>
+              JSON.parse(line) as {
+                method?: string;
+                params?: { mcpServers?: ReadonlyArray<{ name: string }> };
+              },
+          )
+          .filter((request) => request.method === "session/new")
+          .map((request) => request.params?.mcpServers?.map((server) => server.name));
+        expect(sessionNews).toEqual([
+          ["t3-code", "other"],
+          ["t3-code", "other"],
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

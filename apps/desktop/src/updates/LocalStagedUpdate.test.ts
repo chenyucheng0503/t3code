@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Exercise the system helper in a private temporary home.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercise the system helper in a private temporary home.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

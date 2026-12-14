@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Native macOS boundary for Finder's custom file icon API.
+// oxlint-disable effecttsgo/node-builtin-import -- Native macOS boundary for Finder's custom file icon API.
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";

@@ -37,7 +37,7 @@ vi.mock(import("./settingsLayout"), async (original) => ({
 
 import { SettingsScopeProvider } from "./SettingsScopeContext";
 
-import { PromptSuggestionInstructionsRow } from "./LabsSettingsPanel";
+import { PromptSuggestionInstructionsRow } from "./SettingsPanels";
 
 it("edits the built-in suggestion prompt and restores it by clearing or resetting", async () => {
   state.promptSuggestionInstructions = "";

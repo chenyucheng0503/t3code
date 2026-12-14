@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- rollouts are streamed and cache invalidation requires filesystem ctime.
+// oxlint-disable effecttsgo/node-builtin-import -- rollouts are streamed and cache invalidation requires filesystem ctime.
 import * as NodeReadline from "node:readline";
 import * as NodePath from "node:path";
 import * as NodeFSP from "node:fs/promises";

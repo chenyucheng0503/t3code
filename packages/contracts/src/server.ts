@@ -99,6 +99,9 @@ export const ServerProviderModel = Schema.Struct({
   // False when the provider can run this model in sessions but not for
   // application text generation. Absent means supported.
   supportsTextGeneration: Schema.optional(Schema.Boolean),
+  // The model's current backend load in percent, when the provider reports it;
+  // values above 100 mean the model runs over capacity and requests queue.
+  loadPercent: Schema.optional(Schema.Number),
   capabilities: Schema.NullOr(ModelCapabilities),
 });
 export type ServerProviderModel = typeof ServerProviderModel.Type;

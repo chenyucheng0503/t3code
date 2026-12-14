@@ -141,7 +141,7 @@ export function useCommandPaletteThreadItems(input: {
     await navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(
-        resolveThreadOpenRoute(scopeThreadRef(thread.environmentId, thread.id), thread),
+        resolveThreadOpenRoute(scopeThreadRef(thread.environmentId, thread.id), thread, false),
       ),
     });
   });

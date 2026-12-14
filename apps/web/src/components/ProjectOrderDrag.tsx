@@ -10,14 +10,19 @@ import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 export function ProjectOrderDragContext(props: {
   ids: string[];
   onMove: (from: string, to: string) => void;
+  restrictToParent?: boolean;
   children: ReactNode;
 }) {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
+  const modifiers =
+    props.restrictToParent === false
+      ? [restrictToVerticalAxis]
+      : [restrictToVerticalAxis, restrictToParentElement];
   return (
     <DndContext
       sensors={sensors}
       collisionDetection={closestCenter}
-      modifiers={[restrictToVerticalAxis, restrictToParentElement]}
+      modifiers={modifiers}
       onDragEnd={({ active, over }) => {
         if (over && over.id !== active.id) props.onMove(String(active.id), String(over.id));
       }}

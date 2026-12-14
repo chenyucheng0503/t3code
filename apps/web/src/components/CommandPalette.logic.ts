@@ -240,6 +240,8 @@ export interface CommandPaletteItem {
   /** The title as plain text, for searching, when `title` is styled. */
   readonly searchTitle?: string;
   readonly description?: ReactNode;
+  /** Keeps project paths and thread details on their own line. */
+  readonly descriptionBelow?: boolean;
   readonly threadContentMatch?: CommandPaletteThreadContentMatch;
   readonly threadRow?: {
     readonly thread: SidebarThreadSummary;
@@ -453,6 +455,7 @@ export function buildProjectActionItems(input: {
       ],
       title: project.displayName,
       description: input.renderDescription?.(project) ?? project.workspaceRoot,
+      descriptionBelow: true,
       icon: input.icon(project),
       ...(input.shortcutCommand !== undefined ? { shortcutCommand: input.shortcutCommand } : {}),
       ...(pin ? { pin } : {}),
@@ -712,7 +715,7 @@ export function filterCommandPaletteGroups(
       (left, right) => Number(left.item.secondary ?? false) - Number(right.item.secondary ?? false),
     )) {
       if (exactItems.length + items.length >= limit) break;
-      const wholeName = phraseValues.size > 0 && isWholeNameMatch(match.quality);
+      const wholeName = !item.secondary && phraseValues.size > 0 && isWholeNameMatch(match.quality);
       if (!wholeName && phraseValues.has(item.value)) continue;
       const matchHint = match.ranges.length === 0 ? match.explain?.() : undefined;
       const result = matchHint ? { ...item, matchHint } : item;

@@ -117,7 +117,7 @@ function createRecentThreadSwitcher(
       ? eligibleSideChats(threads).has(thread)
       : listedThreads().some((candidate) => threadKeyOf(candidate) === threadKey);
     if (!eligible) return;
-    const route = resolveThreadOpenRoute(ref, thread);
+    const route = resolveThreadOpenRoute(ref, thread, false);
     void router.navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(route),

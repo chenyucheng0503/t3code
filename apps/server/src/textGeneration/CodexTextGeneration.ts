@@ -31,7 +31,7 @@ import {
   codexSuggestionLaunchArgs,
   resolveCodexLaunchArgs,
 } from "../provider/codexLaunchArgs.ts";
-import { codexAppServerEnvironment } from "../provider/CodexProvider.ts";
+import { codexAppServerEnvironment, probeCodexCliVersion } from "../provider/CodexProvider.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import {
   normalizeCliError,
@@ -198,6 +198,11 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         prefix: `t3code-${prefix}-${process.pid}-`,
       })
       .pipe(
+        // Codex cannot open a path that runs through a symlinked temp directory (Arch's /tmp),
+        // so hand it the resolved path.
+        Effect.flatMap((filePath) =>
+          fileSystem.realPath(filePath).pipe(Effect.orElseSucceed(() => filePath)),
+        ),
         Effect.tap((filePath) =>
           fileSystem
             .writeFileString(filePath, content)
@@ -476,11 +481,24 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         env,
         launchArgs: codexMcpListLaunchArgs(launchArgs),
       });
+      const execLaunchArgs = codexExecLaunchArgs(launchArgs);
+      // A user's daybreak=true fails models without Daybreak. Strict config rejects the key
+      // before Codex 0.161. Probe the executable because discovery may predate a CLI replacement.
+      // Unknown versions leave the key unset.
+      const strictConfig = execLaunchArgs.includes("--strict-config");
+      const strictConfigVersion = strictConfig
+        ? yield* probeCodexCliVersion({ binaryPath: binary, cwd, environment: env })
+        : null;
+      const disableDaybreak =
+        !strictConfig ||
+        (strictConfigVersion != null &&
+          parseSemver(strictConfigVersion) !== null &&
+          compareSemverVersions(strictConfigVersion, "0.161.0") >= 0);
       const spawnCommand = yield* resolveSpawnCommand(
         binary,
         [
           "exec",
-          ...isolatedLaunchArgs(codexExecLaunchArgs(launchArgs), enabledMcpServers),
+          ...isolatedLaunchArgs(execLaunchArgs, enabledMcpServers),
           "--ephemeral",
           ...codexThreadSourceArgs(snapshot, operation),
           "--skip-git-repo-check",
@@ -491,6 +509,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           "--config",
           `model_reasoning_effort="${reasoningEffort}"`,
           ...CODEX_NO_HOOK_ARGS,
+          ...(disableDaybreak ? ["--config", "daybreak=false"] : []),
           ...(serviceTier ? ["--config", `service_tier="${serviceTier}"`] : []),
           "--output-schema",
           schemaPath,
@@ -592,7 +611,9 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
   });
 
   return {
-    ...TextGenerationOperations.fromRunner("CodexTextGeneration", runCodexJson),
+    ...TextGenerationOperations.fromRunner("CodexTextGeneration", runCodexJson, {
+      enforcesOutputSchema: true,
+    }),
     generateNextTurnSuggestion: Effect.fn("CodexTextGeneration.generateNextTurnSuggestion")(
       function* (input) {
         const { binary, env, launchArgs, revision, model, reasoningEffort, serviceTier, snapshot } =

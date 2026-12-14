@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- node:sqlite opens native databases read-only and the cache includes WAL ctime.
+// oxlint-disable effecttsgo/node-builtin-import -- node:sqlite opens native databases read-only and the cache includes WAL ctime.
 import * as NodeSqlite from "node:sqlite";
 import * as NodeFSP from "node:fs/promises";
 

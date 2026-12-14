@@ -33,6 +33,11 @@ describe("sanitizeThreadTitle", () => {
       expect(sanitizeThreadTitle(raw)).toBe(expected);
     },
   );
+
+  it("does not split a flag at the truncation point", () => {
+    const prefix = "a".repeat(115);
+    expect(sanitizeThreadTitle(`${prefix}🇺🇸 and more words`)).toBe(`${prefix}...`);
+  });
 });
 
 it("discards standalone acknowledgments and placeholders while preserving actionable text", () => {

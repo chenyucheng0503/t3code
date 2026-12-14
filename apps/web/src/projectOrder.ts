@@ -18,11 +18,12 @@ export function moveProjectGroup(
   from: string,
   to: string,
 ) {
-  const source = groups.find((group) => group.projectKey === from);
-  const target = groups.find((group) => group.projectKey === to);
+  const fromIndex = groups.findIndex((group) => group.projectKey === from);
+  const toIndex = groups.findIndex((group) => group.projectKey === to);
+  const source = groups[fromIndex];
+  const target = groups[toIndex];
   if (!source || !target || source === target || source.isScratch || target.isScratch) return;
-  const state = useUiStateStore.getState();
-  state.reorderProjects(groups.flatMap(memberKeys), memberKeys(source), memberKeys(target));
+  useUiStateStore.getState().reorderProjects(groups, fromIndex, toIndex);
   if (getClientSettings().sidebarProjectSortOrder !== "manual") {
     void updateClientSettings({ sidebarProjectSortOrder: "manual" });
   }

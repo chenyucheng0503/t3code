@@ -36,11 +36,6 @@ vi.mock(
   },
 );
 
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
-
 // The defaults are desktop-only; the browser test binds the same keys everywhere.
 vi.mock(import("~/state/server"), async (original) => {
   const actual = await original();

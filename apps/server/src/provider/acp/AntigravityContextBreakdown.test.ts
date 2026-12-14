@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- fixtures isolate native session files.
+// oxlint-disable effecttsgo/node-builtin-import -- fixtures isolate native session files.
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeOS from "node:os";

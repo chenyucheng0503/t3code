@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- fixtures isolate native rollout files.
+// oxlint-disable effecttsgo/node-builtin-import -- fixtures isolate native rollout files.
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import * as NodeFS from "node:fs";

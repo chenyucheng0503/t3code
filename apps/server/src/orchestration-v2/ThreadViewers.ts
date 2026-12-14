@@ -11,6 +11,7 @@ export class ThreadViewers extends Context.Service<
   {
     /** Counts a client viewing `threadId` until the enclosing scope closes. */
     readonly view: (threadId: string) => Effect.Effect<void, never, Scope.Scope>;
+    readonly whenViewed: (threadId: string) => Effect.Effect<void>;
     readonly isViewed: (threadId: string) => boolean;
     /** Emits `threadId` when active viewer count transitions from 0 to 1. */
     readonly viewerOpened: Stream.Stream<string>;
@@ -23,6 +24,7 @@ export const layer = Layer.effect(
   ThreadViewers,
   Effect.gen(function* () {
     const viewers = new Map<string, number>();
+    const waiting = new Map<string, Set<() => void>>();
     const previewThemes = new Map<string, Set<HtmlPreviewTheme>>();
     const viewerOpened = yield* PubSub.unbounded<string>();
     return ThreadViewers.of({
@@ -33,6 +35,11 @@ export const layer = Layer.effect(
             const previous = viewers.get(threadId) ?? 0;
             viewers.set(threadId, previous + 1);
             becameViewed = previous === 0;
+            const listeners = waiting.get(threadId);
+            if (listeners) {
+              waiting.delete(threadId);
+              for (const wake of listeners) wake();
+            }
           }),
           () =>
             Effect.sync(() => {
@@ -45,6 +52,20 @@ export const layer = Layer.effect(
           yield* PubSub.publish(viewerOpened, threadId);
         }
       }),
+      whenViewed: Effect.fn("ThreadViewers.whenViewed")((threadId) =>
+        Effect.callback<void>((resume) => {
+          if (viewers.has(threadId)) return resume(Effect.void);
+          const listeners = waiting.get(threadId) ?? new Set<() => void>();
+          waiting.set(threadId, listeners);
+          const wake = () => resume(Effect.void);
+          listeners.add(wake);
+          return Effect.sync(() => {
+            listeners.delete(wake);
+            if (listeners.size === 0 && waiting.get(threadId) === listeners)
+              waiting.delete(threadId);
+          });
+        }),
+      ),
       isViewed: (threadId) => viewers.has(threadId),
       viewerOpened: Stream.fromPubSub(viewerOpened),
       previewTheme: (threadId) => [...(previewThemes.get(threadId) ?? [])].at(-1),

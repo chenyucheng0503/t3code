@@ -34,6 +34,15 @@ export interface CodexRateLimitSnapshot {
   } | null;
 }
 
+function codexCreditBalance(snapshot: CodexRateLimitSnapshot) {
+  if (snapshot.limitId && snapshot.limitId !== "codex") return undefined;
+  const credits = snapshot.credits;
+  if (credits === undefined) return undefined;
+  if (credits?.unlimited) return "unlimited" as const;
+  const raw = credits?.balance?.trim();
+  return raw && Number.isFinite(Number(raw)) ? Number(raw) : null;
+}
+
 function codexSnapshotHasSpendableCredits(snapshot: CodexRateLimitSnapshot): boolean | undefined {
   if (snapshot.limitId && snapshot.limitId !== "codex") return undefined;
   if (snapshot.spendControlReached === true) return false;
@@ -153,6 +162,7 @@ export function codexRateLimitsToLimits(input: {
       windows,
       hasCredits,
     }),
+    creditBalance: codexCreditBalance(effective),
     ...(resetCredits ? { resetCredits } : {}),
   };
 }
@@ -176,9 +186,13 @@ export function codexRateLimitsToUpdate(
   const nextCredits = codexSnapshotHasSpendableCredits(snapshot);
   const previousCredits = previous ? codexSnapshotHasSpendableCredits(previous) : undefined;
   const creditsChanged = nextCredits !== undefined && nextCredits !== previousCredits;
-  if (windows.length === 0 && !creditsChanged) return undefined;
+  const creditBalance = codexCreditBalance(snapshot);
+  const balanceChanged =
+    creditBalance !== undefined && creditBalance !== (previous && codexCreditBalance(previous));
+  if (windows.length === 0 && !creditsChanged && !balanceChanged) return undefined;
   return {
     windows,
+    ...(balanceChanged ? { creditBalance } : {}),
     ...(creditsChanged || nextCredits === true ? { hasCredits: nextCredits } : {}),
   };
 }

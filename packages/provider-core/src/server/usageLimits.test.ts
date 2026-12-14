@@ -132,6 +132,7 @@ describe("applyUsageLimitsUpdate", () => {
 describe("resolveUsageLimitsAfterProbe", () => {
   it("uses read order for windows while taking metadata from the successful probe", () => {
     const live = {
+      creditBalance: 19,
       checkedAt: "2026-09-03T12:00:05.000Z",
       windows: [
         { ...session, usedPercent: 95 },
@@ -142,6 +143,7 @@ describe("resolveUsageLimitsAfterProbe", () => {
     };
     const probed = {
       ...published,
+      creditBalance: 20,
       windows: [{ ...session, usedPercent: 0 }],
       resetCredits: { availableCount: 1 },
       externalUsage: { label: "Usage dashboard", url: "https://example.com/usage" },
@@ -151,6 +153,7 @@ describe("resolveUsageLimitsAfterProbe", () => {
       ...probed,
       checkedAt: live.checkedAt,
       windows: live.windows,
+      creditBalance: 19,
     });
 
     const sameTime = { ...probed, checkedAt: live.checkedAt };
@@ -195,4 +198,25 @@ describe("resolveUsageLimitsAfterProbe", () => {
     expect(resolveUsageLimitsAfterProbe({ published, probed: unsupported })).toBe(unsupported);
     expect(resolveUsageLimitsAfterProbe({ published: undefined, probed: failed })).toBe(failed);
   });
+});
+
+it("merges balance changes independently of window updates", () => {
+  const previous = { checkedAt, windows: [weekly], creditBalance: 123, hasCredits: true };
+  const next = applyUsageLimitsUpdate({
+    previous,
+    checkedAt,
+    update: { windows: [], creditBalance: 99 },
+  });
+  expect(next?.creditBalance).toBe(99);
+  expect(
+    applyUsageLimitsUpdate({ previous: next, checkedAt, update: { windows: [session] } })
+      ?.creditBalance,
+  ).toBe(99);
+  expect(
+    applyUsageLimitsUpdate({
+      previous: next,
+      checkedAt,
+      update: { windows: [], creditBalance: null },
+    })?.creditBalance,
+  ).toBeNull();
 });

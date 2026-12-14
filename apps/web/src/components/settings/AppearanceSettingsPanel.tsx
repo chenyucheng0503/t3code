@@ -404,6 +404,29 @@ export function AppearanceSettingsPanel() {
           }
         />
         <SettingsRow
+          {...searchableSetting("codex-credits")}
+          description={gt`Show the credit balance in the composer instead of the 5-hour and weekly limits. Hover to see both.`}
+          resetAction={
+            settings.showCodexCredits !== DEFAULT_UNIFIED_SETTINGS.showCodexCredits ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset Codex credit display to default`}
+                onClick={() =>
+                  updateSettings({
+                    showCodexCredits: DEFAULT_UNIFIED_SETTINGS.showCodexCredits,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.showCodexCredits}
+              onCheckedChange={(checked) => updateSettings({ showCodexCredits: Boolean(checked) })}
+              aria-label={gt`Show Codex credits`}
+            />
+          }
+        />
+        <SettingsRow
           {...searchableSetting("composer-prism-glow")}
           description={gt`Highlight the composer border with a soft breathing prismatic glow while a task is running.`}
           resetAction={

@@ -51,6 +51,10 @@ export const ServerProviderUsageLimits = Schema.Struct({
   zeroSpendCap: Schema.optional(Schema.Boolean),
   /** Account has spendable credit balance past exhausted plan windows. */
   hasCredits: Schema.optional(Schema.Boolean),
+  /** Omission preserves a previous balance on sparse updates. Null explicitly clears it. */
+  creditBalance: Schema.optional(
+    Schema.NullOr(Schema.Union([Schema.Finite, Schema.Literal("unlimited")])),
+  ),
   credentialFingerprint: Schema.optional(TrimmedNonEmptyString),
   resetCredits: Schema.optional(ServerProviderResetCredits),
   externalUsage: Schema.optional(
@@ -81,6 +85,10 @@ export type ServerProviderUsageLimits = typeof ServerProviderUsageLimits.Type;
 export const ProviderUsageLimitsUpdate = Schema.Struct({
   windows: Schema.Array(ServerProviderUsageWindow),
   hasCredits: Schema.optional(Schema.Boolean),
+  /** Omission preserves a previous balance on sparse updates. Null explicitly clears it. */
+  creditBalance: Schema.optional(
+    Schema.NullOr(Schema.Union([Schema.Finite, Schema.Literal("unlimited")])),
+  ),
 });
 export type ProviderUsageLimitsUpdate = typeof ProviderUsageLimitsUpdate.Type;
 

@@ -96,7 +96,11 @@ export function applyUsageLimitsUpdate(input: {
 }): ServerProviderUsageLimits | undefined {
   const { previous, update } = input;
   const nextHasCredits = update.hasCredits === undefined ? previous?.hasCredits : update.hasCredits;
-  const hasCreditsChanged = Boolean(nextHasCredits) !== Boolean(previous?.hasCredits);
+  const creditBalance =
+    update.creditBalance === undefined ? previous?.creditBalance : update.creditBalance;
+  const hasCreditsChanged =
+    Boolean(nextHasCredits) !== Boolean(previous?.hasCredits) ||
+    creditBalance !== previous?.creditBalance;
   if (
     (update.windows.length === 0 && !hasCreditsChanged) ||
     previous?.unavailable?.reason === "unsupported"
@@ -104,7 +108,7 @@ export function applyUsageLimitsUpdate(input: {
     return previous;
   }
   if (previous?.refreshFailure && update.windows.length === 0) {
-    return { ...previous, hasCredits: nextHasCredits };
+    return { ...previous, creditBalance, hasCredits: nextHasCredits };
   }
   const merged = new Map(previous?.windows.map((window) => [window.id, window] as const));
   // Codex repeats unchanged limits on token ticks; avoid allocating snapshots for no-ops.
@@ -138,6 +142,7 @@ export function applyUsageLimitsUpdate(input: {
       windows: merged.values(),
       hasCredits: nextHasCredits,
     }),
+    creditBalance,
     ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
     ...(unavailable !== undefined ? { unavailable } : {}),
@@ -194,7 +199,12 @@ export function resolveUsageLimitsAfterProbe(input: {
     !probed.needsUsageAccess &&
     Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
   ) {
-    return { ...limits, checkedAt: published.checkedAt, windows: published.windows };
+    return {
+      ...limits,
+      checkedAt: published.checkedAt,
+      windows: published.windows,
+      ...(published.creditBalance !== undefined ? { creditBalance: published.creditBalance } : {}),
+    };
   }
   return limits;
 }

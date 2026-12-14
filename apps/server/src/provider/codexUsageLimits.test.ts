@@ -76,6 +76,7 @@ describe("codexRateLimitsToLimits", () => {
       },
     });
     expect(withCredits.hasCredits).toBe(true);
+    expect(withCredits.creditBalance).toBe(58878.602318);
     expect(
       exhaustedUsageWindow(providerWithLimits(withCredits), Date.parse(checkedAt), "gpt-6-luna"),
     ).toBeUndefined();
@@ -329,5 +330,16 @@ describe("codexMessageResetAt", () => {
         "2026-11-01T06:31:00.000Z",
       );
     }
+  });
+});
+
+it("publishes balance-only changes and distinguishes missing credits from clearing them", () => {
+  const previous = { credits: { hasCredits: true, unlimited: false, balance: "100" } };
+  expect(
+    codexRateLimitsToUpdate({ credits: { ...previous.credits, balance: "90.25" } }, previous),
+  ).toMatchObject({ windows: [], creditBalance: 90.25 });
+  expect(codexRateLimitsToUpdate({}, previous)).toBeUndefined();
+  expect(codexRateLimitsToUpdate({ credits: null }, previous)).toMatchObject({
+    creditBalance: null,
   });
 });

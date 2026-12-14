@@ -3197,6 +3197,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         compatibleRuntimeModeOptions={compatibleRuntimeModeOptions}
         handleRuntimeModeChange={handleRuntimeModeChange}
         composerControlsCollapsed={composerControlsCollapsed}
+        showCodexCredits={settings.showCodexCredits}
         effortDisplay={settings.effortDisplay}
         permissionsShownInStrip={props.permissionsShownInStrip}
         composerControlsHidden={composerMenusClosed}

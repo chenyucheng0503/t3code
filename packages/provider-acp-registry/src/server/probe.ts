@@ -103,6 +103,28 @@ function advertisedReasoningEffort(
   );
 }
 
+function boundedLoadPercent(value: number | undefined): number | undefined {
+  return value !== undefined && Number.isFinite(value) && value >= 0 && value <= 100_000
+    ? Math.round(value)
+    : undefined;
+}
+
+/**
+ * The model's current load in percent, in the shape TRAE advertises on
+ * `_meta.trae.load.percent`. Undefined when the agent says nothing.
+ */
+function advertisedLoadPercent(
+  meta: Readonly<Record<string, unknown>> | null | undefined,
+): number | undefined {
+  if (meta == null) return undefined;
+  const trae = meta.trae;
+  if (typeof trae !== "object" || trae === null) return undefined;
+  const load = (trae as Readonly<Record<string, unknown>>).load;
+  if (typeof load !== "object" || load === null) return undefined;
+  const percent = (load as Readonly<Record<string, unknown>>).percent;
+  return boundedLoadPercent(typeof percent === "number" ? percent : undefined);
+}
+
 export function normalizeAcpRegistryWebUrl(value: string): string | undefined {
   if (value.length > 2_048 || !URL.canParse(value)) return undefined;
   const url = new URL(value);
@@ -110,6 +132,7 @@ export function normalizeAcpRegistryWebUrl(value: string): string | undefined {
 }
 
 function normalizedModel(id: string, candidate: AcpRegistryProbeModel): AcpRegistryProbeModel {
+  const loadPercent = boundedLoadPercent(candidate.loadPercent);
   return {
     id,
     name: boundedText(candidate.name, MAX_NAME_LENGTH) || id,
@@ -117,6 +140,7 @@ function normalizedModel(id: string, candidate: AcpRegistryProbeModel): AcpRegis
       candidate.description === null
         ? null
         : boundedText(candidate.description, MAX_DESCRIPTION_LENGTH) || null,
+    ...(loadPercent === undefined ? {} : { loadPercent }),
   };
 }
 
@@ -228,8 +252,10 @@ export function acpRegistryLiveCatalogKey(
   configuration: Pick<AcpRegistryLiveConfiguration, "models" | "modelsFromModelSelect">,
 ): string {
   if (configuration.models.length === 0) return "";
+  // Load belongs in the key so a session update that only moves load still republishes
+  // the catalog and refreshes the picker's load badges.
   return `${configuration.modelsFromModelSelect ? "select" : "list"}:${configuration.models
-    .map((model) => `${model.id}\0${model.name}`)
+    .map((model) => `${model.id}\0${model.name}\0${model.loadPercent ?? ""}`)
     .join("\u001f")}`;
 }
 
@@ -244,16 +270,24 @@ export function normalizeAcpRegistryLiveConfiguration(
     modelOption?.type === "select" ? modelOption.currentValue : modelState?.currentModelId;
   const candidates =
     modelOption === undefined
-      ? (modelState?.availableModels ?? []).map((model) => ({
-          id: model.modelId,
-          name: model.name,
-          description: model.description ?? null,
-        }))
-      : flattenSelectChoices(modelOption.options).map((model) => ({
-          id: model.value,
-          name: model.name,
-          description: model.description ?? null,
-        }));
+      ? (modelState?.availableModels ?? []).map((model) => {
+          const loadPercent = advertisedLoadPercent(model._meta);
+          return {
+            id: model.modelId,
+            name: model.name,
+            description: model.description ?? null,
+            ...(loadPercent === undefined ? {} : { loadPercent }),
+          };
+        })
+      : flattenSelectChoices(modelOption.options).map((model) => {
+          const loadPercent = advertisedLoadPercent(model._meta);
+          return {
+            id: model.value,
+            name: model.name,
+            description: model.description ?? null,
+            ...(loadPercent === undefined ? {} : { loadPercent }),
+          };
+        });
   const boundedCurrentModelId =
     currentModelId === undefined
       ? null

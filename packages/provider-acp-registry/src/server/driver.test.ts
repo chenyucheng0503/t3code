@@ -31,7 +31,7 @@ import {
   isAcpRegistryCacheValid,
   updateAcpRegistryEnrichmentCache,
 } from "./driver.ts";
-import { normalizeAcpRegistryLiveConfiguration } from "./probe.ts";
+import { acpRegistryLiveCatalogKey, normalizeAcpRegistryLiveConfiguration } from "./probe.ts";
 
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
 const identity = {
@@ -68,6 +68,7 @@ function providerWithModels(
     readonly id: string;
     readonly name: string;
     readonly description: string | null;
+    readonly loadPercent?: number;
   }>,
   currentModelId: string | null,
 ): ReturnType<typeof buildCheckedAcpRegistrySnapshot> {
@@ -547,6 +548,97 @@ describe("acpRegistryEnrichmentCache", () => {
     expect(updated.entry?.provider.models.map((m) => m.slug)).toEqual(["auto", "qmodel", "kmodel"]);
     expect((updated.entry?.expiresAt ?? 0) - 5_000).toBe(15 * 60 * 1_000);
     expect(updated.generation).toBe(2);
+  });
+});
+
+describe("acpRegistryModelLoad", () => {
+  it("carries TRAE model load from select option metadata", () => {
+    const configuration = normalizeAcpRegistryLiveConfiguration([
+      {
+        id: "model",
+        name: "Model",
+        category: "model",
+        type: "select",
+        currentValue: "astra",
+        options: [
+          {
+            value: "astra",
+            name: "GPT-6.2-Astra",
+            _meta: { trae: { load: { percent: 326 } } },
+          },
+          {
+            value: "flash",
+            name: "DeepSeek-V4.1-Flash",
+            _meta: { trae: { load: { percent: 58.4 } } },
+          },
+          { value: "plain", name: "Plain" },
+          { value: "invalid", name: "Invalid", _meta: { trae: { load: { percent: -3 } } } },
+          { value: "missing", name: "Missing", _meta: { trae: {} } },
+        ],
+      },
+    ]);
+
+    expect(configuration.models.map((model) => [model.id, model.loadPercent])).toEqual([
+      ["astra", 326],
+      ["flash", 58],
+      ["plain", undefined],
+      ["invalid", undefined],
+      ["missing", undefined],
+    ]);
+  });
+
+  it("carries TRAE model load from model state metadata", () => {
+    const configuration = normalizeAcpRegistryLiveConfiguration([], undefined, {
+      currentModelId: "astra",
+      availableModels: [
+        { modelId: "astra", name: "Astra", _meta: { trae: { load: { percent: 326 } } } },
+        { modelId: "flash", name: "Flash" },
+      ],
+    });
+
+    expect(configuration.models.map((model) => [model.id, model.loadPercent])).toEqual([
+      ["astra", 326],
+      ["flash", undefined],
+    ]);
+  });
+
+  it("maps load onto provider models and keeps it through options-only updates", () => {
+    const provider = providerWithModels(
+      [{ id: "astra", name: "Astra", description: null, loadPercent: 326 }],
+      "astra",
+    );
+    expect(provider.models.find((model) => model.slug === "astra")?.loadPercent).toBe(326);
+
+    // A session update that only reports options maps the probed models back through
+    // discovery, which must not drop the load the probe observed.
+    const updated = applyAcpRegistryLiveConfiguration(
+      provider,
+      {
+        models: [],
+        currentModelId: "astra",
+        configOptions: [
+          {
+            id: "effort",
+            label: "Effort",
+            type: "select",
+            options: [{ id: "high", label: "High" }],
+            currentValue: "high",
+          },
+        ],
+        modelsFromModelSelect: false,
+      },
+      [],
+    );
+    expect(updated.models.find((model) => model.slug === "astra")?.loadPercent).toBe(326);
+  });
+
+  it("changes the live catalog key when only load moves", () => {
+    const key = (loadPercent: number) =>
+      acpRegistryLiveCatalogKey({
+        models: [{ id: "astra", name: "Astra", description: null, loadPercent }],
+        modelsFromModelSelect: true,
+      });
+    expect(key(326)).not.toBe(key(300));
   });
 });
 

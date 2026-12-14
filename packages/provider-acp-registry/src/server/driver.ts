@@ -219,6 +219,7 @@ function modelsFromDiscovery(
           name: model.name,
           isCustom: false,
           ...(model.id === discovery?.currentModelId ? { isDefault: true } : {}),
+          ...(model.loadPercent === undefined ? {} : { loadPercent: model.loadPercent }),
           capabilities: capabilitiesFor(model),
         }));
   return providerModelsFromSettings(builtInModels, customModels, capabilities);
@@ -393,6 +394,7 @@ export function applyAcpRegistryLiveConfiguration(
           id: model.slug,
           name: model.name,
           description: null,
+          ...(model.loadPercent === undefined ? {} : { loadPercent: model.loadPercent }),
         })),
         currentModelId: selectedProbedModelId,
       };

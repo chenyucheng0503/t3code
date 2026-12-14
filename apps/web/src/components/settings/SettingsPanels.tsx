@@ -557,6 +557,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.effortDisplay !== DEFAULT_UNIFIED_SETTINGS.effortDisplay
       ? [gt`Effort display`]
       : []),
+    ...(settings.showCodexCredits !== DEFAULT_UNIFIED_SETTINGS.showCodexCredits
+      ? [gt`Show Codex credits`]
+      : []),
     ...(settings.composerPrismGlowEnabled !== DEFAULT_UNIFIED_SETTINGS.composerPrismGlowEnabled
       ? [gt`Composer prism glow`]
       : []),
@@ -776,6 +779,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       chatWidth: DEFAULT_UNIFIED_SETTINGS.chatWidth,
       htmlPreviewWidth: DEFAULT_UNIFIED_SETTINGS.htmlPreviewWidth,
       effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay,
+      showCodexCredits: DEFAULT_UNIFIED_SETTINGS.showCodexCredits,
       composerPrismGlowEnabled: DEFAULT_UNIFIED_SETTINGS.composerPrismGlowEnabled,
       mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,
       language: DEFAULT_UNIFIED_SETTINGS.language,

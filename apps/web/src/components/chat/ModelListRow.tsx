@@ -30,6 +30,8 @@ export const ModelListRow = memo(function ModelListRow(props: {
   /** Marks this instance apart from another of the same provider. */
   showInstanceBadge: boolean;
   showNewBadge?: boolean;
+  /** The provider's reported load for this model, in percent; above 100 means over capacity. */
+  loadPercent?: number | undefined;
   unavailable?: boolean;
   jumpLabel?: string | null;
   disabledReason?: string | null;
@@ -93,6 +95,22 @@ export const ModelListRow = memo(function ModelListRow(props: {
             aria-label={gt`New model`}
           >
             {gt({ context: "badge on a newly added model" })`New`}
+          </span>
+        ) : null}
+        {props.loadPercent !== undefined ? (
+          <span
+            className={cn(
+              "shrink-0 rounded border px-1 py-px text-3xs font-semibold leading-none tabular-nums",
+              props.loadPercent >= 100
+                ? "border-destructive/35 bg-destructive/15 text-destructive"
+                : props.loadPercent >= 70
+                  ? "border-warning/35 bg-warning/15 text-warning"
+                  : "border-border bg-muted/60 text-muted-foreground",
+            )}
+          >
+            {gt({
+              context: "badge showing a model's provider-reported load",
+            })`Load ${{ percent: String(props.loadPercent) }}%`}
           </span>
         ) : null}
         {props.unavailable ? (

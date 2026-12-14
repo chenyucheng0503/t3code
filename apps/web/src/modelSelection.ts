@@ -72,6 +72,7 @@ export interface AppModelOption {
   isDefault?: boolean;
   isLegacy?: boolean;
   isUnavailable?: boolean;
+  loadPercent?: number;
 }
 
 function appendUnavailableDynamicModelSelection(
@@ -109,6 +110,7 @@ function toAppModelOption(
   if (model.badge) option.badge = model.badge;
   if (model.isDefault) option.isDefault = true;
   if (model.isLegacy) option.isLegacy = true;
+  if (model.loadPercent !== undefined) option.loadPercent = model.loadPercent;
   return option;
 }
 

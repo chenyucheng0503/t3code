@@ -39,12 +39,19 @@ const limits: ServerProviderUsageLimits = {
     },
   ],
 };
-function quota(model = "gemini-x", driver = "antigravity", multiple = false, usageLimits = limits) {
+function quota(
+  model = "gemini-x",
+  driver = "antigravity",
+  multiple = false,
+  usageLimits = limits,
+  showCredits = false,
+) {
   return (
     <ComposerWeeklyQuota
       provider={{ driver: ProviderDriverKind.make(driver), usageLimits }}
       model={model}
       multiple={multiple}
+      showCredits={showCredits}
       size="sm"
     />
   );
@@ -93,7 +100,7 @@ it("shows the Chinese quota label and opens the details on hover", async () => {
   await expect.element(page.getByText("剩余 99%", { exact: true })).toBeVisible();
 });
 
-it("shows the Codex account weekly allowance across models and hides it without a weekly window", async () => {
+it("shows Codex windows and switches to credits without losing the details", async () => {
   const session = { id: "primary", kind: "session", label: "Session", usedPercent: 12 } as const;
   const weekly = {
     id: "secondary",
@@ -102,16 +109,34 @@ it("shows the Codex account weekly allowance across models and hides it without 
     usedPercent: 100,
     resetsAt: "2026-12-10T00:00:00Z",
   } as const;
-  const account = { checkedAt: limits.checkedAt, windows: [session, weekly] };
+  const account = {
+    checkedAt: limits.checkedAt,
+    windows: [session, weekly],
+    creditBalance: 57961.278426,
+  };
   await using screen = await render(quota("gpt-x", "codex", false, account));
-  const button = screen.getByRole("button", { name: "Weekly limit: 0% left" });
+  const button = screen.getByRole("button", { name: "5h 88% · 7d 0%" });
   await userEvent.hover(button);
   await expect.element(page.getByText("Codex", { exact: true })).toBeVisible();
   await expect.element(page.getByText("Resets in 4d 21h")).toBeVisible();
   await screen.rerender(quota("gpt-y", "codex", false, account));
-  expect(button.element().textContent).toBe("0%");
+  expect(button.element().textContent).toBe("5h 88% · 7d 0%");
+  await expect.element(page.getByText("57,961.28")).toBeVisible();
+  await screen.rerender(quota("gpt-y", "codex", false, account, true));
+  await expect.element(screen.getByRole("button", { name: "Credits 57,961.28" })).toBeVisible();
+  await expect.element(page.getByText("88% left")).toBeVisible();
   await screen.rerender(quota("gpt-y", "codex", false, { ...account, windows: [session] }));
-  await expect.element(button).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "5h 88%" })).toBeVisible();
+  for (const [creditBalance, label] of [
+    [0, "0.00"],
+    [null, "–"],
+    ["unlimited", "∞"],
+  ] as const) {
+    await screen.rerender(
+      quota("gpt-y", "codex", false, { ...account, windows: [], creditBalance }, true),
+    );
+    await expect.element(screen.getByRole("button", { name: "Credits " + label })).toBeVisible();
+  }
 });
 
 it.each([

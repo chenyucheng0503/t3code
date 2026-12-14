@@ -19,9 +19,11 @@ function QuotaDetails({
   limits,
   now,
   groups,
+  balance,
 }: {
   limits: ServerProviderUsageLimits;
   now: number;
+  balance: string | undefined;
   groups: ReadonlyArray<{ title: string; windows: ServerProviderUsageLimits["windows"] }>;
 }) {
   const gt = useGT();
@@ -73,6 +75,12 @@ function QuotaDetails({
           </section>
         );
       })}
+      {balance !== undefined && (
+        <div className="flex justify-between">
+          <span>{gt`Credits`}</span>
+          <span>{balance}</span>
+        </div>
+      )}
       <UsageRefreshWarning limits={limits} now={now} />
       <footer className="border-t border-border/60 pt-2 text-2xs text-muted-foreground">{gt`Last checked ${{ time: checked }}`}</footer>
     </div>
@@ -80,17 +88,20 @@ function QuotaDetails({
 }
 
 export function ComposerWeeklyQuota({
+  showCredits = false,
   provider,
   model,
   multiple,
   size,
 }: {
+  showCredits?: boolean;
   provider: Pick<ServerProvider, "driver" | "usageLimits"> | undefined;
   model: string;
   multiple: boolean;
   size: "sm" | "xs";
 }) {
   const gt = useGT();
+  const locale = useLocale();
   const now = Date.parse(`${useNowMinute()}:00Z`);
   const limits = provider?.usageLimits;
   const driver = provider?.driver;
@@ -100,39 +111,68 @@ export function ComposerWeeklyQuota({
     (window) =>
       window.kind === "weekly" && (driver === "codex" || window.modelIds?.includes(model)),
   );
-  if (!weekly) return null;
-  const groups =
-    driver === "codex"
-      ? [{ title: "Codex", windows: [weekly] }]
-      : [true, false].map((gemini) => ({
-          title: gemini ? gt`Gemini Models` : gt`Claude and GPT models`,
-          windows: limits.windows
-            .filter((window) => window.id.startsWith("gemini-") === gemini)
-            .sort((a, b) => Number(b.kind === "weekly") - Number(a.kind === "weekly")),
-        }));
-  const percent = remainingPercent(weekly);
+  const codex = driver === "codex";
+  const session = codex
+    ? limits.windows.find(
+        (window) => window.kind === "session" && (window.windowDurationMins ?? 300) === 300,
+      )
+    : undefined;
+  const balance = !codex
+    ? undefined
+    : limits.creditBalance === "unlimited"
+      ? "∞"
+      : (limits.creditBalance?.toLocaleString(locale, {
+          maximumFractionDigits: 2,
+          minimumFractionDigits: 2,
+        }) ?? "–");
+  const creditMode = codex && (showCredits || (!weekly && !session));
+  if (!weekly && !session && !(codex && (showCredits || limits.creditBalance != null))) return null;
+  const groups = codex
+    ? [{ title: "Codex", windows: limits.windows }]
+    : [true, false].map((gemini) => ({
+        title: gemini ? gt`Gemini Models` : gt`Claude and GPT models`,
+        windows: limits.windows
+          .filter((window) => window.id.startsWith("gemini-") === gemini)
+          .sort((a, b) => Number(b.kind === "weekly") - Number(a.kind === "weekly")),
+      }));
+  const percent = weekly ? remainingPercent(weekly) : 0;
+  const summary = creditMode
+    ? `${gt`Credits`} ${balance}`
+    : codex
+      ? [session && `5h ${remainingPercent(session)}%`, weekly && `7d ${percent}%`]
+          .filter(Boolean)
+          .join(" · ")
+      : `${percent}%`;
   const outdated = isUsageOutdated(limits, now);
   return (
     <ComposerMetricPreview
-      details={<QuotaDetails limits={limits} now={now} groups={groups} />}
+      details={<QuotaDetails limits={limits} now={now} groups={groups} balance={balance} />}
       trigger={
         <button
           type="button"
           aria-label={
-            outdated
-              ? gt`Weekly limit: ${{ percent }}% left (outdated)`
-              : gt`Weekly limit: ${{ percent }}% left`
+            codex
+              ? summary
+              : outdated
+                ? gt`Weekly limit: ${{ percent }}% left (outdated)`
+                : gt`Weekly limit: ${{ percent }}% left`
           }
           className={cn(
             "inline-flex shrink-0 items-center rounded-(--control-radius) px-1.5 text-xs font-medium whitespace-nowrap tabular-nums hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
             size === "sm" ? "h-7" : "h-6",
-            outdated ? "text-warning-foreground" : quotaText(percent),
+            outdated
+              ? "text-warning-foreground"
+              : creditMode
+                ? "text-muted-foreground"
+                : quotaText(
+                    Math.min(session ? remainingPercent(session) : 100, weekly ? percent : 100),
+                  ),
           )}
         />
       }
     >
       {outdated && <span aria-hidden="true" className="me-1 size-1.5 rounded-full bg-warning" />}
-      {percent}%
+      {summary}
     </ComposerMetricPreview>
   );
 }

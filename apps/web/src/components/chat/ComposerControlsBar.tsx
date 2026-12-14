@@ -60,6 +60,7 @@ export function ComposerControlsBar(props: {
   reportedModelSelection: ChatComposerProps["reportedModelSelection"];
   promptUltrathink: PromptUltrathink;
   onPromptEdit: (edit: (prompt: string) => string) => void;
+  showCodexCredits?: boolean;
   effortDisplay: EffortDisplay;
   /** The strip under a new thread names the permissions, so the row does not repeat them. */
   permissionsShownInStrip: boolean;
@@ -284,6 +285,7 @@ export function ComposerControlsBar(props: {
         />
       )}
       <ComposerWeeklyQuota
+        showCredits={props.showCodexCredits ?? false}
         provider={
           providerInstanceEntries.find((entry) => entry.instanceId === selectedInstanceId)?.snapshot
         }

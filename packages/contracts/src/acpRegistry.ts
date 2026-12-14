@@ -287,6 +287,9 @@ export const AcpRegistryProbeModel = Schema.Struct({
   description: AcpRegistryProbeDescription,
   // The reasoning control the agent advertises for this model; null when it has none.
   reasoningEffort: Schema.optionalKey(Schema.NullOr(ProviderOptionDescriptor)),
+  // The model's current backend load in percent (TRAE advertises it on
+  // `_meta.trae.load.percent`); values above 100 mean the model runs over capacity.
+  loadPercent: Schema.optionalKey(Schema.Number),
 });
 export type AcpRegistryProbeModel = typeof AcpRegistryProbeModel.Type;
 

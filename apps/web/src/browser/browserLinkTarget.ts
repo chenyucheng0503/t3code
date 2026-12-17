@@ -1,3 +1,4 @@
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   AuthPreviewOperateScope,
   type BrowserLinkTarget,
@@ -24,6 +25,10 @@ export interface ResolveLinkTargetInput {
   readonly canOpenInApp: boolean;
 }
 
+export function isCodebasePullRequest(url: string): boolean {
+  return sourceControlClients.parseChangeRequestUrl(url)?.definition.kind === "codebase";
+}
+
 export function resolveLinkTarget(input: ResolveLinkTargetInput): BrowserLinkTarget {
   if (
     input.event.metaKey ||
@@ -35,7 +40,7 @@ export function resolveLinkTarget(input: ResolveLinkTargetInput): BrowserLinkTar
     return "system";
   if (input.preference !== "app") return "system";
   if (!input.canOpenInApp) return "system";
-  if (!isWebUrl(input.url)) return "system";
+  if (!isWebUrl(input.url) || isCodebasePullRequest(input.url)) return "system";
   return "app";
 }
 

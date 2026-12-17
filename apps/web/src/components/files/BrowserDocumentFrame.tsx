@@ -388,24 +388,24 @@ export function HtmlRenderDocument(props: {
   const openIssueLink = useOpenIssueLink(props.threadRef);
   const openLink = useOpenLink(props.threadRef);
   const open = useEffectEvent((url: string, modifiers: { metaKey: boolean; ctrlKey: boolean }) => {
+    const event = {
+      ...modifiers,
+      button: 0,
+      preventDefault: () => undefined,
+      stopPropagation: () => undefined,
+    };
+    if (
+      props.threadRef &&
+      openChangeRequestLink(event, url, undefined, props.threadRef.environmentId)
+    )
+      return;
     if (modifiers.metaKey || modifiers.ctrlKey) {
       void readLocalApi()
         ?.shell.openExternal(url)
         .catch((cause: unknown) => console.error(cause));
       return;
     }
-    const event = {
-      ...modifiers,
-      preventDefault: () => undefined,
-      stopPropagation: () => undefined,
-    };
-    if (
-      props.threadRef !== undefined &&
-      (openChangeRequestLink(event, url, undefined, props.threadRef.environmentId) ||
-        openIssueLink(event, url, props.threadRef.environmentId))
-    ) {
-      return;
-    }
+    if (props.threadRef && openIssueLink(event, url, props.threadRef.environmentId)) return;
     void openLink(url, { event: modifiers }).catch((cause: unknown) => console.error(cause));
   });
   const { onFullscreenChange } = props;

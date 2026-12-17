@@ -14,12 +14,13 @@ import {
   resolveThreadListStatus,
   type ThreadListStatus as SidebarThreadStatus,
   type ThreadListStatusInput,
+  waitsOnlyOnUserAction,
 } from "@t3tools/client-runtime/state/thread-status";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests";
 import * as React from "react";
-import { msg } from "gt-react";
-import { m, type MessageResolver } from "../i18n/messages";
+import { type M, mSource, msg } from "gt-react";
+import type { MessageResolver } from "../i18n/messages";
 import {
   isAtomCommandInterrupted,
   type AtomCommandResult,
@@ -788,7 +789,7 @@ export function applySidebarThreadDrop<
       activeOrderKey: null,
       settledOverride: "settled",
       settledAt: wasSettled ? (thread.settledAt ?? now) : now,
-      unsettledAt: null,
+      unsettledAt: thread.activeOrderKey == null ? thread.unsettledAt : null,
     };
   }
   const resumed = wasSettled
@@ -801,6 +802,14 @@ export function applySidebarThreadDrop<
     ...(section === "active" && orderKey !== undefined ? { activeOrderKey: orderKey } : {}),
   };
 }
+
+type LogicalSidebarProject = SidebarProject & {
+  projectKey: string;
+  memberProjectRefs: readonly {
+    environmentId: string;
+    projectId: string;
+  }[];
+};
 
 type SidebarProject = {
   id: string;
@@ -817,14 +826,6 @@ type ScopedSidebarThread = ThreadSortInput & {
   environmentId: string;
   projectId: string;
   archivedAt: string | null;
-};
-
-type LogicalSidebarProject = SidebarProject & {
-  projectKey: string;
-  memberProjectRefs: readonly {
-    environmentId: string;
-    projectId: string;
-  }[];
 };
 
 type ThreadTraversalDirection = "previous" | "next";
@@ -856,10 +857,13 @@ export async function deleteSelectedThreadEntries<
   return { deletedThreadKeys, firstFailure };
 }
 
-export function buildBulkTitleRegenerationContextMenuItem(input: {
-  supportedCount: number;
-  actionableCount: number;
-}): ContextMenuItem<"regenerate-title"> | null {
+export function buildBulkTitleRegenerationContextMenuItem(
+  input: {
+    supportedCount: number;
+    actionableCount: number;
+  },
+  m: M,
+): ContextMenuItem<"regenerate-title"> | null {
   if (input.supportedCount === 0) return null;
   if (input.actionableCount === 0) {
     return {
@@ -874,9 +878,12 @@ export function buildBulkTitleRegenerationContextMenuItem(input: {
   };
 }
 
-export function buildBulkUnpinContextMenuItem(input: {
-  pinnedCount: number;
-}): ContextMenuItem<"unpin"> | null {
+export function buildBulkUnpinContextMenuItem(
+  input: {
+    pinnedCount: number;
+  },
+  m: M,
+): ContextMenuItem<"unpin"> | null {
   if (input.pinnedCount === 0) return null;
   return { id: "unpin", label: m(msg`Unpin (${{ count: input.pinnedCount }})`) };
 }
@@ -904,6 +911,9 @@ type ThreadStatusInput = Pick<
 > & {
   lastVisitedAt?: string | null | undefined;
   pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
+  source?:
+    | Pick<SidebarThreadSummary["source"], "pendingRuntimeRequest" | "latestRunQuiet">
+    | undefined;
   blockedOnThreadWait?: boolean | undefined;
 };
 
@@ -1182,7 +1192,7 @@ export function resolveSidebarTopStatus(
     readonly isWoke: boolean;
     readonly isUnread: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): SidebarTopStatus | null {
   switch (input.status) {
     case "connecting":
@@ -1227,6 +1237,17 @@ export function resolveSidebarTopStatus(
     case "input":
       return {
         label: resolve(msg({ context: "thread status: needs user input" })`Input`),
+        icon: "input",
+        className: "text-indigo-600 dark:text-indigo-300",
+      };
+    case "action":
+      return {
+        label: resolve(
+          msg({
+            context:
+              "thread status: the agent waits until the user does something outside the thread",
+          })`Needs you`,
+        ),
         icon: "input",
         className: "text-indigo-600 dark:text-indigo-300",
       };
@@ -1284,7 +1305,7 @@ export function isSidebarThreadWoke(input: {
 /** What the window title says the open thread is doing, in the words its announcer uses. */
 export function resolveWindowTitleThreadStatus(
   thread: ThreadListStatusInput,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   // A guest waiting doesn't hide that the agent is still working.
   switch (resolveThreadListStatus({ ...thread, pendingGuestMessageCount: 0 })) {
@@ -1355,7 +1376,7 @@ export function groupSidebarThreadsByProject<
   return folders.filter((folder) => folder.threads.length > 0 || keepEmpty(folder.group));
 }
 
-export type SidebarV2TopStatusKind =
+export type SidebarTopStatusKind =
   | "approval"
   | "done"
   | "failed"
@@ -1427,7 +1448,7 @@ export function resolveThreadStatusPill(input: {
 
   if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
     return {
-      label: msg("Awaiting Input"),
+      label: waitsOnlyOnUserAction(thread) ? msg("Needs you") : msg("Awaiting Input"),
       colorClass: "text-indigo-600 dark:text-indigo-300/90",
       dotClass: "bg-indigo-500 dark:bg-indigo-300/90",
       pulse: false,
@@ -1610,7 +1631,7 @@ function sortProjectsByActivity<TProject extends SidebarProject>(
     .map(({ project }) => project);
 }
 
-export function sortLogicalProjectsForSidebar<
+function sortLogicalProjectsForSidebar<
   TProject extends LogicalSidebarProject,
   TThread extends ScopedSidebarThread,
 >(

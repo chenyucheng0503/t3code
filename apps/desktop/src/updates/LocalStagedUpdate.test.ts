@@ -100,6 +100,8 @@ describe("local staged update", () => {
         appPath,
         policy: { mode: "off", feedUrl: undefined, message: "Managed", allowNightly: false },
       });
+      const quit = vi.fn();
+      const hooks = { quit, onFocus: () => () => {}, onQuit: () => {} };
       using monitor = vi.spyOn(Local, "monitorLocalUpdates").mockImplementation(() => {
         throw new Error("Unexpected local update monitor");
       });
@@ -107,14 +109,11 @@ describe("local staged update", () => {
         Effect.gen(function* () {
           const updates = yield* DesktopUpdates.DesktopUpdates;
           yield* updates.configure.pipe(
-            Effect.provideService(DesktopUpdates.LocalUpdatePlatform, {
-              quit: () => {},
-              onFocus: () => () => {},
-              onQuit: () => {},
-            }),
+            Effect.provideService(DesktopUpdates.LocalUpdatePlatform, hooks),
           );
           assert.equal((yield* updates.getState).status, "disabled");
           assert.equal(monitor.mock.calls.length, 0);
+          assert.equal(quit.mock.calls.length, 0);
         }),
       ).pipe(Effect.provide(harness.layer));
     }),

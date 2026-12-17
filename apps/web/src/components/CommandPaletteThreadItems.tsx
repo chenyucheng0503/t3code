@@ -17,11 +17,13 @@ import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { resolveThreadOpenRoute } from "../lib/sideChatPane";
+import { useThreadVisits } from "./recentThreads/recentThreadVisitsStore";
 import { useUiStateStore } from "../uiStateStore";
 import {
   useDelegatedUnderParent,
-  useThreadShells,
-  useVisibleThreadShells,
+  readThreadShell,
+  readThreadShells,
+  usePaletteThreadShells,
 } from "../state/entities";
 import { useEnvironments } from "../state/environments";
 import { useThreadSearch } from "../state/queries";
@@ -71,8 +73,10 @@ function useThreadActionItems(input: {
   readonly runThread: (thread: SidebarThreadSummary) => Promise<void>;
 }) {
   const { activeThread, runThread } = input;
-  const threads = useVisibleThreadShells();
-  const shells = useThreadShells();
+  const threads = usePaletteThreadShells();
+  const shells = readThreadShells();
+  const visits = useThreadVisits();
+  const visitOrder = new Map(visits.map((key, index) => [key, index]));
   const localVisits = useUiStateStore((state) => state.threadLastVisitedAtById);
   const delegatedUnderParent = useDelegatedUnderParent();
   const { environments } = useEnvironments();
@@ -81,6 +85,7 @@ function useThreadActionItems(input: {
   return buildThreadActionItems({
     threads,
     shells,
+    visitOrder,
     localVisits,
     delegatedUnderParent,
     ...(environments.length > 1
@@ -132,7 +137,10 @@ export function useCommandPaletteThreadItems(input: {
         environmentId: thread.environmentId,
         input: {
           threadId: thread.id,
-          visitedAt: thread.updatedAt,
+          // The palette's rows hold `updatedAt` through streaming ticks.
+          visitedAt:
+            readThreadShell(scopeThreadRef(thread.environmentId, thread.id))?.updatedAt ??
+            thread.updatedAt,
           opened: true,
           searchQuery: pickedQuery(threadSearchQuery),
         },

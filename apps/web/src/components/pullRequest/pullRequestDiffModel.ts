@@ -1,4 +1,4 @@
-import { mFallback } from "gt-react";
+import { mSource } from "gt-react";
 import type { PullRequestDiffResult, PullRequestOmittedFileStat } from "@t3tools/contracts";
 import { orderDiffFilesForReview } from "@t3tools/client-runtime/diff-file-order";
 import {
@@ -42,7 +42,7 @@ export function parseSlice(slice: DiffSlice, cacheKey: string, ignoreWhitespace:
     cacheKey,
     { compactPartialHunkOffsets: true, ignoreWhitespace },
     // Cached parses keep a raw patch's reason in English; the view resolves it in the UI language.
-    mFallback,
+    mSource,
   );
   parses.set(cacheKey, parsed);
   return parsed;

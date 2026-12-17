@@ -11,6 +11,7 @@ it("ranks visible states before recency, including overlapping snooze labels", (
   expect([
     rank("approval"),
     rank("input"),
+    rank("action"),
     rank("request"),
     rank("ready", true),
     rank("failed"),
@@ -24,7 +25,7 @@ it("ranks visible states before recency, including overlapping snooze labels", (
     rank("reconnecting"),
     rank("offline"),
     rank("ready"),
-  ]).toEqual([0, 0, 0, 1, 2, 2, 3, 3, 3, 4, 5, 6, 6, 6, 7]);
+  ]).toEqual([0, 0, 0, 0, 1, 2, 2, 3, 3, 3, 4, 5, 6, 6, 6, 7]);
   expect(rank("working", false, false, true)).toBe(3);
   expect(rank("offline", false, false, true)).toBe(5);
 });

@@ -40,6 +40,7 @@ export function recentThreadPriority({
   switch (status) {
     case "approval":
     case "input":
+    case "action":
     case "request":
       return 0;
     case "failed":

@@ -10,7 +10,7 @@ import { stripAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerCont
 import { resolvePromptSuggestionModelSelection } from "@t3tools/shared/serverSettings";
 import { WorkingDirectory } from "@t3tools/shared/HostProcess";
 import * as FileSystem from "effect/FileSystem";
-import { repeatsAttachmentPrompt } from "./Adapters/promptSuggestion.ts";
+import { repeatsAttachmentPrompt } from "@t3tools/provider-core/server/promptSuggestion";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";

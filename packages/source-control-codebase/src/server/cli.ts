@@ -43,8 +43,7 @@ export const failure = (
 
 const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 
-export const makeCli = Effect.gen(function* () {
-  const { process } = yield* SourceControlHost;
+export function makeCliFromProcess(process: SourceControlHost["Service"]["process"]) {
   return function read<A>(
     cwd: string,
     args: readonly string[],
@@ -118,5 +117,7 @@ export const makeCli = Effect.gen(function* () {
       );
     });
   };
-});
-export type Cli = Effect.Success<typeof makeCli>;
+}
+
+export const makeCli = Effect.map(SourceControlHost, ({ process }) => makeCliFromProcess(process));
+export type Cli = ReturnType<typeof makeCliFromProcess>;

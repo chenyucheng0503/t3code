@@ -20,6 +20,7 @@ import * as AcpErrors from "effect-acp/errors";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
+  antigravityGlobalSkillEntries,
   antigravityUserSkillDirectories,
   resolveAntigravityUserHome,
 } from "./Drivers/AntigravitySkills.ts";
@@ -286,9 +287,10 @@ export function antigravityUsageEnvironment(
     baseEnv.SSL_CERT_DIR === undefined
       ? { SSL_CERT_FILE: caBundlePath }
       : {}),
-    ...(home === undefined ? {} : { HOME: home, USERPROFILE: home }),
-    // The session's storage hint, so the read uses the same store: a token file where the CLI
-    // honors the hint, else the keyring entry every profile shares.
+    ...(home === undefined
+      ? {}
+      : { HOME: home, USERPROFILE: home, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" }),
+    // Keep the older storage hint for runtimes that predate AGY_CLI_FORCE_FILE_TOKEN_STORAGE.
     SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
     AGY_ACP_FORCE_FILE_STORAGE: "1",
     AGY_CLI_DISABLE_AUTO_UPDATE: "true",
@@ -307,7 +309,6 @@ class AntigravitySkillLinkError extends Schema.TaggedError<AntigravitySkillLinkE
 const antigravityUserConfigFiles = [
   ["AGENTS.md"],
   ["GEMINI.md"],
-  ["config", "skills.json"],
   ["config", "mcp_config.json"],
 ] as const;
 
@@ -326,6 +327,11 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
   for (const [link, target, type] of [
     [links[0], targets[0], directoryType],
     [links[1], targets[1], directoryType],
+    [
+      path.join(input.profileDirectory, "config", "rules"),
+      path.join(userGemini, "config", "rules"),
+      directoryType,
+    ],
     // File symlinks need elevation or Developer Mode on Windows, so config files are copied there.
     ...(input.platform === "win32"
       ? []
@@ -446,7 +452,47 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
   },
 );
 
+const encodeSkillsEntriesJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
+// Materialize absolute paths in the private profile. Only refresh our own unchanged copy.
+const syncProfileSkills = Effect.fn("syncProfileSkills")(function* (
+  profile: string,
+  home: string,
+  expandsHome: boolean,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const file = path.join(profile, "config", "skills.json");
+  const source = path.join(home, ".gemini", "config", "skills.json");
+  const record = path.join(profile, ".t3-skills-copy.json");
+  const optional = (name: string) =>
+    fs
+      .readFileString(name)
+      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
+  const info = yield* fs
+    .lstat(file)
+    .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
+  if (info?.type === "SymbolicLink") {
+    if (path.resolve(path.dirname(file), yield* fs.readLink(file)) !== source) return;
+  } else if (info) {
+    const current = yield* optional(file);
+    if (current && current !== (yield* optional(record))) return;
+  }
+  const entries = yield* antigravityGlobalSkillEntries(home, profile, expandsHome);
+  if (info?.type === "SymbolicLink") yield* fs.remove(file);
+  if (!entries) {
+    if (info?.type === "File") yield* fs.remove(file);
+    yield* fs.remove(record, { force: true });
+    return;
+  }
+  const contents = encodeSkillsEntriesJson({ entries });
+  yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+  yield* fs.writeFileString(file, contents);
+  yield* fs.writeFileString(record, contents);
+});
+
 export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(function* (input: {
+  readonly expandsHome?: boolean;
   readonly profileDirectory: string;
   readonly baseEnv?: NodeJS.ProcessEnv;
   readonly runtimeExecutablePath?: string;
@@ -569,6 +615,11 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         authSupportError("The Antigravity profile settings could not be written."),
       ),
     );
+  yield* syncProfileSkills(geminiHome, userHome, input.expandsHome ?? false).pipe(
+    Effect.catch((error) =>
+      Effect.logWarning("Could not refresh Antigravity profile skills.", { error }),
+    ),
+  );
   yield* linkAntigravityUserConfig({ profileDirectory: geminiHome, userHome, platform });
   if (platform === "win32") {
     yield* copyAntigravityUserConfigFiles({ profileDirectory: geminiHome, userHome });

@@ -1,4 +1,5 @@
 import {
+  AuthOrchestrationOperateScope,
   CommandId,
   sideChatPromotionBlocker,
   type EnvironmentId,
@@ -13,8 +14,8 @@ import { useGT } from "gt-react";
 import { toastManager } from "../components/ui/toast";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readThreadShell, useServerConfigs } from "../state/entities";
-import { useAtomValue } from "@effect/atom-react";
 import { randomUUID } from "../lib/utils";
+import { useEnvironmentScope } from "../state/session";
 import {
   environmentThreadDetails,
   environmentThreadShells,
@@ -34,11 +35,7 @@ export function readPromotionBlocker(ref: ScopedThreadRef) {
 export function usePromoteSideChat(environmentId: EnvironmentId | null) {
   const gt = useGT();
   const configs = useServerConfigs();
-  const canOperate = useAtomValue(
-    threadEnvironment.promoteSideChat.permissionAtom(environmentId, {
-      type: "thread.side-chat.promote",
-    }),
-  );
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const supported =
     environmentId !== null &&
     configs.get(environmentId)?.environment.capabilities.sideChatPromotion === true &&

@@ -61,22 +61,19 @@ describe("switcherKeyEvent", () => {
     ...extra,
   });
 
-  const next = (code: string) => ({ code, backwards: false });
-  const previous = (code: string) => ({ code, backwards: true });
-
   it.each([
-    [press("Tab"), next("Tab"), { type: "tab", backwards: false }],
-    [press("Tab", { shiftKey: true }), previous("Tab"), { type: "tab", backwards: true }],
-    [press("Tab", { shiftKey: true }), next("KeyJ"), { type: "tab", backwards: true }],
-    [press("ArrowDown"), next("Tab"), { type: "tab", backwards: false }],
-    [press("ArrowUp"), next("Tab"), { type: "tab", backwards: true }],
-    [press("KeyJ"), previous("KeyJ"), { type: "tab", backwards: true }],
-    [press("Enter"), next("Enter"), { type: "tab", backwards: false }],
-    [press("Enter"), next("Tab"), { type: "commit" }],
-    [press("Tab", { ctrlKey: false }), next("Tab"), { type: "commit" }],
-    [press("Escape"), next("Tab"), { type: "cancel" }],
-    [press("s"), next("Tab"), null],
-  ] as const)("%o opened by %o is %o", (event, opener, expected) => {
-    assert.deepEqual(switcherKeyEvent(event, opener), expected);
+    [press("Tab"), null, { type: "tab", backwards: false }],
+    [press("Tab", { shiftKey: true }), null, { type: "tab", backwards: true }],
+    [press("Tab", { shiftKey: true }), null, { type: "tab", backwards: true }],
+    [press("ArrowDown"), null, { type: "tab", backwards: false }],
+    [press("ArrowUp"), null, { type: "tab", backwards: true }],
+    [press("KeyJ"), "thread.recent.previous", { type: "tab", backwards: true }],
+    [press("Enter"), "thread.recent.next", { type: "tab", backwards: false }],
+    [press("Enter"), null, { type: "commit" }],
+    [press("Tab", { ctrlKey: false }), null, { type: "commit" }],
+    [press("Escape"), null, { type: "cancel" }],
+    [press("s"), null, null],
+  ] as const)("%o with %o is %o", (event, command, expected) => {
+    assert.deepEqual(switcherKeyEvent(event, command), expected);
   });
 });

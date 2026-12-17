@@ -10,8 +10,11 @@ import * as EffectWorker from "./EffectWorker.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
-import { type CapturedTurn, makeCapturingCodexAdapter } from "./testkit/CapturingCodexAdapter.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import {
+  type CapturedTurn,
+  makeCapturingCodexAdapter,
+} from "../../testkit/CapturingCodexAdapter.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 it.effect.each(["accepted", "completed", "unaccepted", "snoozed", "stopped"] as const)(
   "recovers a %s user turn across clean shutdown and startup",

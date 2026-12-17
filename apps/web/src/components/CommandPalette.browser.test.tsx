@@ -55,9 +55,10 @@ vi.mock("../hooks/useHandleNewThread", async (original) => {
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   useProjects: () => entities.projects,
-  useVisibleThreadShells: () => entities.threads,
-  useThreadShells: () => entities.threads,
   useDelegatedUnderParent: () => entities.delegatedUnderParent,
+  readThreadShells: () => entities.threads,
+  usePaletteThreadShells: () => entities.threads,
+  readVisibleThreadShells: () => entities.threads,
 }));
 
 vi.mock("../state/environments", async (original) => {

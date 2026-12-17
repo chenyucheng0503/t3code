@@ -20,8 +20,8 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
-import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
+import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
 import { shellStreamItemFromThreadShell } from "./ShellStream.ts";
 import { applyToProjection } from "./ProjectionStore.ts";
 import { projectDomainEventForWire, projectThreadProjectionForWire } from "./WireProjection.ts";
@@ -29,17 +29,17 @@ import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 const promotionLayer = (() => {
   const driver = ProviderDriverKind.make("codex");
   const instanceId = ProviderInstanceId.make(driver);
   const modelSelection = { instanceId, model: "test-model" };
-  const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+  const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
     instanceId,
     driver,
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: () => Effect.die("Execution is paused after dispatch for handoff inspection"),
   };
@@ -403,16 +403,16 @@ const runHeadFork = (
   const driver = ProviderDriverKind.make("claudeAgent");
   const instanceId = ProviderInstanceId.make("claudeAgent");
   const modelSelection = { instanceId, model: "test-model" };
-  const started = Deferred.makeUnsafe<ProviderAdapter.ProviderAdapterV2TurnInput>();
+  const started = Deferred.makeUnsafe<ProviderAdapter.ProviderAdapterTurnInput>();
   const forkEntered = Deferred.makeUnsafe<void>();
   const releaseFork = Deferred.makeUnsafe<void>();
   const forkCapabilities = (canForkThread: boolean) => ({
-    ...ClaudeProviderCapabilitiesV2,
-    threads: { ...ClaudeProviderCapabilitiesV2.threads, canForkThread, canForkFromTurn: false },
+    ...ClaudeProviderCapabilities,
+    threads: { ...ClaudeProviderCapabilities.threads, canForkThread, canForkFromTurn: false },
   });
   const sourceSessionId = ProviderSessionId.make("fork-head-source-session");
   let forkCalls = 0;
-  const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+  const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
     instanceId,
     driver,
     getCapabilities: () => Effect.succeed(forkCapabilities(false)),
@@ -471,7 +471,7 @@ const runHeadFork = (
               }),
             );
           },
-        } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
+        } satisfies ProviderAdapter.ProviderAdapterSessionRuntime;
       }),
   };
   return Effect.gen(function* () {

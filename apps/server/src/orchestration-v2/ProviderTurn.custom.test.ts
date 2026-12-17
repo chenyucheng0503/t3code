@@ -1,11 +1,11 @@
 import { assert, it } from "@effect/vitest";
 import type { OrchestrationV2ProviderThread } from "@t3tools/contracts";
-import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
+import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Exit from "effect/Exit";
 import * as Effect from "effect/Effect";
 import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
-import { Provider, Story, Thread } from "./story/Story.ts";
+import { Provider, Story, Thread } from "../../testkit/story/Story.ts";
 
 it.effect.each([undefined, "broken"] as const)(
   "persists provider thread disposition %s after input rejection",
@@ -52,7 +52,7 @@ it.effect("restores only the promoted side chat's kept history after an ACP roll
   const side = Thread.ref("rollback-side");
   const story = Story.make({
     name: "promoted-rollback",
-    providers: { acp: { driver: "acp", capabilities: AcpProviderCapabilitiesV2 } },
+    providers: { acp: { driver: "acp", capabilities: AcpProviderCapabilities } },
   });
   let original: OrchestrationV2ProviderThread;
   return story(

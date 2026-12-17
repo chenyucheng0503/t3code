@@ -44,6 +44,9 @@ vi.mock(import("~/state/server"), async (original) => {
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "ctrl+tab", command: "thread.recent.next" },
     { key: "ctrl+shift+tab", command: "thread.recent.previous" },
+    { key: "ctrl+j", command: "thread.recent.next" },
+    { key: "ctrl+shift+j", command: "thread.recent.previous" },
+    { key: "ctrl+k", command: "thread.recent.previous" },
     { key: "ctrl+s", command: "composer.stash" },
   ]);
   return { ...actual, primaryServerKeybindingsAtom: Atom.make(keybindings) };
@@ -111,6 +114,10 @@ it("taps back to the previous thread without drawing the list", async () => {
 });
 
 it("opens a background side chat with a tap, then taps back to the previous main thread", async () => {
+  const previousPanelState = useRightPanelStore.getState();
+  using _restorePanel = {
+    [Symbol.dispose]: () => useRightPanelStore.setState(previousPanelState, true),
+  };
   const running = threadWithHistory("side-running", 1);
   const chat = {
     ...running,
@@ -256,4 +263,18 @@ it("returns to the starting thread on two taps before the first switch resolves"
 
   await vi.waitFor(() => expect(paths).toEqual([pathOf(threadB), pathOf(threadC)]));
   await vi.waitFor(() => expect(router.state.location.pathname).toBe(pathOf(threadC)));
+});
+
+it("follows both configured reverse shortcuts while Ctrl stays held", async () => {
+  using _environment = installFakeEnvironment([threadA, threadB, threadC]);
+  const { router, app } = await renderAfterVisitingThreeThreads();
+  await using _app = app;
+
+  await userEvent.keyboard("{Control>}j{Shift>}j{/Shift}");
+  const selected = recentThreads().getByRole("option", { selected: true });
+  await expect.element(selected).toHaveAccessibleName(/Thread thread-c/);
+  await userEvent.keyboard("k");
+  await expect.element(selected).toHaveAccessibleName(/Thread thread-a/);
+  await userEvent.keyboard("{/Control}");
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(pathOf(threadA)));
 });

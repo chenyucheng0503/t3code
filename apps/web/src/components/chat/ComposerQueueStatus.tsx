@@ -1,8 +1,8 @@
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 import { HourglassIcon } from "lucide-react";
 
 import type { OrchestrationV2ProviderQueueStatus } from "@t3tools/contracts";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 
@@ -26,7 +26,7 @@ export function isActiveProviderQueueStatus(
 /** Shown while the provider (e.g. TRAE Astra) holds the run in a backend queue. */
 export function providerQueueStatusBannerItem(
   queueStatus: OrchestrationV2ProviderQueueStatus,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ComposerBannerStackItem {
   const position = queueStatus.position ?? null;
   return {

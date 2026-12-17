@@ -7,23 +7,13 @@ import { expect, it } from "@effect/vitest";
 import { makePulls } from "./pulls.ts";
 import { filePatch, summary, MR, checkStatus } from "./model.ts";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
-import { makeCli, type Cli } from "./cli.ts";
+import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
+import { makeCliFromProcess, type Cli } from "./cli.ts";
 
 const decodeMR = S.decodeSync(MR);
 
 const cliWithProcess = (run: SourceControlHost.SourceControlHost["Service"]["process"]["run"]) =>
-  makeCli.pipe(
-    Effect.provideService(SourceControlHost.SourceControlHost, {
-      get settings(): never {
-        throw new Error("Unexpected settings read");
-      },
-      get git(): never {
-        throw new Error("Unexpected checkout access");
-      },
-      process: { run },
-    }),
-  );
+  Effect.succeed(makeCliFromProcess({ run }));
 
 const repository = "example/project";
 const ref = { repository, host: "code.byted.org", cwd: "." };

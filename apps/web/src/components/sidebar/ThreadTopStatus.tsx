@@ -36,7 +36,7 @@ const TOP_STATUS_ICONS = {
   woke: AlarmClockIcon,
 } as const satisfies Record<SidebarTopStatusIcon, unknown>;
 
-export function TopStatusIcon(props: { icon: SidebarTopStatusIcon; className: string }) {
+function TopStatusIcon(props: { icon: SidebarTopStatusIcon; className: string }) {
   const Icon = TOP_STATUS_ICONS[props.icon];
   return <Icon aria-hidden className={cn("shrink-0", props.className)} />;
 }

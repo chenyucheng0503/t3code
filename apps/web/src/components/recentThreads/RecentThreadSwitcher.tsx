@@ -1,3 +1,4 @@
+import { RegistryContext } from "@effect/atom-react";
 import {
   parseScopedThreadKey,
   scopedThreadKey,
@@ -12,13 +13,16 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { useRouter, type AnyRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { useEffect, useId, useState } from "react";
+import { type AtomRegistry } from "effect/reactivity";
+import { use, useId, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 
+import { resolveShortcutCommand } from "../../keybindings";
+import { isEditableFocused } from "../../lib/editableFocus";
+import { primaryServerKeybindingsAtom } from "../../state/server";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { registerCommands } from "../../shortcuts/dispatcher";
-import { useVisibleThreadShells } from "../../state/entities";
+import { useQuietThreadShell } from "../../state/entities";
 import { environmentThreadShells } from "../../state/threads";
 import {
   buildThreadRouteParams,
@@ -45,7 +49,6 @@ import {
   type SwitcherEvent,
   type SwitcherOpen,
   type SwitcherResult,
-  type SwitcherState,
 } from "./recentThreadSwitcher.logic";
 import { resolveThreadOpenRoute } from "../../lib/sideChatPane";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
@@ -75,21 +78,9 @@ type Dispatch = (event: SwitcherEvent) => void;
 const threadKeyOf = (thread: Pick<EnvironmentThreadShell, "environmentId" | "id">) =>
   scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
 
-const listedThreads = () => appAtomRegistry.get(environmentThreadShells.navigationThreadShellsAtom);
-
-const visibleThreads = () => appAtomRegistry.get(environmentThreadShells.visibleThreadShellsAtom);
-const eligibleSideChats = (threads: readonly EnvironmentThreadShell[]) =>
-  recentSideChats(
-    threads,
-    appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
-    appAtomRegistry.get(environmentThreadShells.delegatedUnderParentAtom),
-    useUiStateStore.getState().threadLastVisitedAtById,
-  );
-
 // Closed popups can stay mounted, so only open ones count.
-const MODAL_SELECTOR = ["dialog-popup", "alert-dialog-popup", "sheet-popup"]
-  .map((slot) => `[data-slot="${slot}"][data-open]`)
-  .join(",");
+const MODAL_SELECTOR =
+  '[data-slot="dialog-popup"][data-open],[data-slot="alert-dialog-popup"][data-open],[data-slot="sheet-popup"][data-open]';
 
 // Window listeners added after the dispatcher's, such as the chat's while the terminal is
 // focused, act on handled keys too.
@@ -98,15 +89,23 @@ function takeEvent(event: KeyboardEvent) {
   event.stopImmediatePropagation();
 }
 
-function createRecentThreadSwitcher(
-  router: AnyRouter,
-  render: (view: SwitcherView | null) => void,
-) {
-  let state: SwitcherState = null;
-  let now = "";
-  let opener = { code: "", backwards: false };
+function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.AtomRegistry) {
+  let view: SwitcherView | null = null;
   let showTimer: ReturnType<typeof setTimeout> | null = null;
   let releaseKeys: (() => void) | null = null;
+  let stop: (() => void) | null = null;
+  const listeners = new Set<() => void>();
+
+  const listedThreads = () => registry.get(environmentThreadShells.liveNavigationThreadShellsAtom);
+
+  const visibleThreads = () => registry.get(environmentThreadShells.visibleThreadShellsAtom);
+  const eligibleSideChats = (threads: readonly EnvironmentThreadShell[]) =>
+    recentSideChats(
+      threads,
+      registry.get(environmentThreadShells.threadShellsAtom),
+      registry.get(environmentThreadShells.delegatedUnderParentAtom),
+      useUiStateStore.getState().threadLastVisitedAtById,
+    );
 
   const routeThreadRef = () => resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
 
@@ -127,28 +126,25 @@ function createRecentThreadSwitcher(
     });
   };
 
-  const apply = (result: SwitcherResult) => {
-    state = result.state;
-    setRecentThreadSwitcherOpen(state !== null);
-    render(state === null ? null : { open: state, now });
-    if (state === null) {
-      if (showTimer !== null) clearTimeout(showTimer);
+  const apply = (result: SwitcherResult, now = view?.now ?? "") => {
+    view = result.state === null ? null : { open: result.state, now };
+    setRecentThreadSwitcherOpen(view !== null);
+    for (const listener of listeners) listener();
+    if (view === null) {
+      clearTimeout(showTimer ?? undefined);
       showTimer = null;
       releaseKeys?.();
       releaseKeys = null;
     }
     // A thread archived or deleted while the list was open is not opened.
-    const switchTo = result.switchTo;
-    if (switchTo !== null) {
-      navigateTo(switchTo);
-    }
+    if (result.switchTo !== null) navigateTo(result.switchTo);
   };
 
   const dispatch: Dispatch = (event) => {
-    if (state !== null) apply(updateSwitcher(state, event));
+    if (view !== null) apply(updateSwitcher(view.open, event));
   };
 
-  const readList = (backwards: boolean) => {
+  const readList = (backwards: boolean, now: string) => {
     const visits = readThreadVisits();
     // latestLocation includes a pending navigation on a rapid second tap.
     const firstRef = visits[0] ? parseScopedThreadKey(visits[0]) : null;
@@ -184,7 +180,15 @@ function createRecentThreadSwitcher(
 
   const onKeyDown = (event: KeyboardEvent) => {
     takeEvent(event);
-    const switcherEvent = switcherKeyEvent(event, opener);
+    const command = resolveShortcutCommand(event, registry.get(primaryServerKeybindingsAtom), {
+      matchCommand: (candidate) =>
+        candidate === "thread.recent.next" || candidate === "thread.recent.previous",
+      readContext: () => ({
+        ...threadShortcutContext(routeThreadRef()),
+        editableFocus: isEditableFocused(event.target),
+      }),
+    });
+    const switcherEvent = switcherKeyEvent(event, command);
     if (switcherEvent !== null) dispatch(switcherEvent);
     return true;
   };
@@ -192,17 +196,16 @@ function createRecentThreadSwitcher(
   const open = (event: KeyboardEvent, backwards: boolean) => {
     if (isCommandPaletteOpen() || document.querySelector(MODAL_SELECTOR) !== null) return false;
     takeEvent(event);
-    now = new Date().toISOString();
-    const list = readList(backwards);
+    const now = new Date().toISOString();
+    const list = readList(backwards, now);
     // Only Ctrl is held for the list; any other binding switches at once.
     if (!event.ctrlKey) {
       const target = tapTarget(list.keys, list.options);
       if (target !== null) navigateTo(target);
       return;
     }
-    opener = { code: event.code, backwards };
-    apply(openSwitcher(list.keys, list.options));
-    if (state === null) return;
+    apply(openSwitcher(list.keys, list.options), now);
+    if (view === null) return;
     // Capture scopes run newest first, so this one beats any a component (the composer's stash)
     // registered since mount.
     releaseKeys = registerCommands({}, { capture: true, onKeyDown });
@@ -212,14 +215,11 @@ function createRecentThreadSwitcher(
   const onKeyUp = (event: KeyboardEvent) => {
     if (event.key === "Control") dispatch({ type: "commit" });
   };
-
   const onBlur = () => dispatch({ type: "cancel" });
-
   // Once shown, the list's own backdrop takes outside presses.
   const onPointerDown = () => {
-    if (state !== null && !state.shown) dispatch({ type: "cancel" });
+    if (view !== null && !view.open.shown) dispatch({ type: "cancel" });
   };
-
   const recordVisit = (ref: ScopedThreadRef | null) => {
     if (ref !== null) recordThreadVisit(scopedThreadKey(ref));
   };
@@ -227,8 +227,8 @@ function createRecentThreadSwitcher(
   const start = () => {
     recordVisit(routeThreadRef());
     const disposers = [
-      // A first visit can take a while to resolve; a quick tap must already count it.
-      router.subscribe("onBeforeNavigate", ({ toLocation }) =>
+      // onBeforeLoad counts a visit before its route resolves and still fires after redirects like /settings.
+      router.subscribe("onBeforeLoad", ({ toLocation }) =>
         recordVisit(resolveThreadRouteRef(router.matchRoutes(toLocation).at(-1)?.params ?? {})),
       ),
       registerCommands(
@@ -236,7 +236,11 @@ function createRecentThreadSwitcher(
           "thread.recent.next": (event) => open(event, false),
           "thread.recent.previous": (event) => open(event, true),
         },
-        { capture: true, context: () => threadShortcutContext(routeThreadRef()) },
+        {
+          capture: true,
+          context: () => threadShortcutContext(routeThreadRef()),
+          keybindings: () => registry.get(primaryServerKeybindingsAtom),
+        },
       ),
     ];
     window.addEventListener("keyup", onKeyUp, true);
@@ -251,18 +255,27 @@ function createRecentThreadSwitcher(
     };
   };
 
-  return { start, dispatch };
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener);
+    if (listeners.size === 1) stop = start();
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size > 0) return;
+      stop?.();
+      stop = null;
+    };
+  };
+
+  return { subscribe, getSnapshot: () => view, dispatch };
 }
 
 /** Ctrl+Tab's recent threads: a tap flips back, a hold shows the list. */
 export function RecentThreadSwitcher() {
   const router = useRouter();
-  const [view, setView] = useState<SwitcherView | null>(null);
+  const registry = use(RegistryContext);
   const [liveRegion, setLiveRegion] = useState<HTMLElement | null>(null);
-  const [switcher] = useState(() => createRecentThreadSwitcher(router, setView));
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the switcher's key scope, window key-up and blur listeners, and the route visit recorder
-  useEffect(() => switcher.start(), [switcher]);
+  const [switcher] = useState(() => createRecentThreadSwitcher(router, registry));
+  const view = useSyncExternalStore(switcher.subscribe, switcher.getSnapshot, switcher.getSnapshot);
 
   return (
     <>
@@ -285,10 +298,7 @@ function RecentThreadList(props: {
 }) {
   const { open, now } = props.view;
   const headingId = useId();
-  const threads = useVisibleThreadShells();
   const { projectByKey } = useProjectLookups();
-  const threadByKey = new Map(threads.map((thread) => [threadKeyOf(thread), thread]));
-
   return (
     <div
       className="fixed inset-0 z-[130] [-webkit-app-region:no-drag]"
@@ -313,30 +323,20 @@ function RecentThreadList(props: {
             aria-labelledby={headingId}
             className="min-h-0 overflow-y-auto overscroll-contain"
           >
-            {open.order.map((key, index) => {
-              const thread = threadByKey.get(key);
-              if (thread === undefined) return null;
-              return (
-                <RecentThreadRow
-                  key={key}
-                  thread={thread}
-                  project={projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null}
-                  parentThreadTitle={
-                    thread.lineage.sideChat
-                      ? (threadByKey.get(`${thread.environmentId}:${thread.lineage.parentThreadId}`)
-                          ?.title ?? null)
-                      : null
-                  }
-                  now={now}
-                  current={index === open.currentIndex}
-                  index={index}
-                  count={open.order.length}
-                  selected={index === open.highlight}
-                  liveRegion={props.liveRegion}
-                  dispatch={props.dispatch}
-                />
-              );
-            })}
+            {open.order.map((key, index) => (
+              <RecentThreadRow
+                key={key}
+                threadKey={key}
+                projectByKey={projectByKey}
+                now={now}
+                current={index === open.currentIndex}
+                index={index}
+                count={open.order.length}
+                selected={index === open.highlight}
+                liveRegion={props.liveRegion}
+                dispatch={props.dispatch}
+              />
+            ))}
           </div>
         </div>
         <CommandFooter>
@@ -361,6 +361,34 @@ function RecentThreadList(props: {
 }
 
 function RecentThreadRow(props: {
+  readonly threadKey: string;
+  readonly projectByKey: ReadonlyMap<string, EnvironmentProject>;
+  readonly now: string;
+  readonly current: boolean;
+  readonly index: number;
+  readonly count: number;
+  readonly selected: boolean;
+  readonly liveRegion: HTMLElement | null;
+  readonly dispatch: Dispatch;
+}) {
+  const thread = useQuietThreadShell(parseScopedThreadKey(props.threadKey));
+  const parent = useQuietThreadShell(
+    thread?.lineage.sideChat && thread.lineage.parentThreadId
+      ? scopeThreadRef(thread.environmentId, thread.lineage.parentThreadId)
+      : null,
+  );
+  if (!thread || thread.archivedAt !== null) return null;
+  return (
+    <RecentThreadRowContent
+      {...props}
+      thread={thread}
+      project={props.projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null}
+      parentThreadTitle={parent?.title ?? null}
+    />
+  );
+}
+
+function RecentThreadRowContent(props: {
   readonly thread: EnvironmentThreadShell;
   readonly project: EnvironmentProject | null;
   readonly parentThreadTitle: string | null;

@@ -83,6 +83,7 @@ The last matching rule in `keybindings.json` wins, even across different command
 ## Commands with special behavior
 
 - `thread.stop` (`Escape`): Interrupts the running turn when no dialog, menu, Find bar, or text input (except an empty composer) has focus.
+- `thread.markUnread` (`mod+shift+u`): Marks the current thread unread when its latest run has finished and the thread is idle.
 - `thread.rename` (`mod+shift+r`): Selects the current thread title for editing. Press Enter to save or Escape to cancel.
 - `thread.popout` (desktop only) opens the thread in its own window or returns it to the main window. Enable **Settings → Labs → Thread pop-out windows** and assign a shortcut to use it.
 - `thread.regenerateTitle`: Regenerates the focused thread's title (unbound by default).

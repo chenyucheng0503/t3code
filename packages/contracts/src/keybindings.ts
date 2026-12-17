@@ -46,6 +46,7 @@ const THREAD_KEYBINDING_COMMANDS = [
   "thread.settle",
   "thread.pin",
   "thread.rename",
+  "thread.markUnread",
   "thread.popout",
   "thread.regenerateTitle",
   "thread.undo",

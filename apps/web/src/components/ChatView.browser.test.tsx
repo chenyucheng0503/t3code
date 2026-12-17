@@ -1021,7 +1021,11 @@ it("a delegated thread names its source by the environment's current name in bot
 it("opens the thread actions menu for an older settled thread the shell leaves out", async () => {
   const thread = { ...threadWithHistory("older-settled", 1), olderSettled: true as const };
   using _environment = installFakeEnvironment([thread], {
-    keybindings: compileResolvedKeybindingsConfig([{ command: "thread.rename", key: "f2" }]),
+    acceptCommands: true,
+    keybindings: compileResolvedKeybindingsConfig([
+      { command: "thread.rename", key: "f2" },
+      { command: "thread.markUnread", key: "f4" },
+    ]),
   });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
@@ -1043,6 +1047,12 @@ it("opens the thread actions menu for an older settled thread the shell leaves o
   await expect.element(rename.getByText("F2", { exact: true })).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await page.getByTestId("composer-editor").click();
+  await userEvent.keyboard("{F4}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "thread.mark-unread", threadId: thread.id }),
+    ),
+  );
   await userEvent.keyboard("{F2}");
   const editor = page.getByRole("textbox", { name: "Thread title" });
   await expect.element(editor).toHaveFocus();

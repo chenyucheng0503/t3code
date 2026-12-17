@@ -45,7 +45,7 @@ import { ToastProvider } from "../components/ui/toast";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useDiffPanelStore } from "../diffPanelStore";
-import { useOpenChangeRequestLink } from "./openPullRequestLink";
+import { useOpenChangeRequestLink, useOpenPrLink } from "./openPullRequestLink";
 
 const environmentId = EnvironmentId.make("local");
 const threadRef = scopeThreadRef(environmentId, ThreadId.make("thread"));
@@ -230,6 +230,52 @@ it.each(["app", "system"] as const)(
     }
   },
 );
+
+it("opens Codebase MR links in the browser and reserves Cmd-click for the thread panel", async () => {
+  setup();
+  state.projects = [{ ...project, repositoryIdentity: null }];
+  const url = "https://code.byted.org/team/web/merge_requests/42/files?view=all#diff";
+  function PrButton() {
+    const open = useOpenPrLink(threadRef);
+    return <button onClick={(event) => open(event, url)}>MR</button>;
+  }
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <ChatMarkdown cwd="/repo" threadRef={threadRef} text={`[Review](${url})`} />
+      <PrButton />
+    </AppAtomRegistryProvider>,
+  );
+  const link = screen.getByRole("link", { name: "Review" }).element();
+  const button = screen.getByRole("button", { name: "MR" }).element();
+  const defaults: boolean[] = [];
+  screen.container.addEventListener(
+    "click",
+    (event) => {
+      defaults.push(event.defaultPrevented);
+      event.preventDefault();
+    },
+    { once: true },
+  );
+  await act(() => link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })));
+  expect(defaults).toEqual([false]);
+  expect(link.getAttribute("target")).toBe("_blank");
+  await act(() =>
+    button.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })),
+  );
+  expect(state.openLink).toHaveBeenCalledExactlyOnceWith(url, expect.anything());
+  expect(useRightPanelStore.getState().byThreadKey).toEqual({});
+  for (const element of [link, button]) {
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true });
+    await act(() => element.dispatchEvent(click));
+    expect(click.defaultPrevented).toBe(true);
+    expect(useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)]).toMatchObject({
+      isOpen: true,
+      surfaces: [{ kind: "pull-request", repository: "team/web", number: 42, url }],
+    });
+    useRightPanelStore.setState({ byThreadKey: {} });
+  }
+  expect(state.openLink).toHaveBeenCalledOnce();
+});
 
 it("opens an available commit in the closed Diff pane without the pane resetting it", async () => {
   setup();

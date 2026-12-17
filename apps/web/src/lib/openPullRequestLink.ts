@@ -15,7 +15,7 @@ import {
 
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 
-import { canOpenLinksInApp } from "../browser/browserLinkTarget";
+import { canOpenLinksInApp, isCodebasePullRequest } from "../browser/browserLinkTarget";
 import { useOpenLink } from "../browser/useOpenLink";
 import { useClientSettings } from "../hooks/useSettings";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
@@ -73,13 +73,6 @@ export function pullRequestLinkPanelTarget(input: {
   });
 }
 
-function shouldOpenPullRequestExternally(
-  event: Pick<MouseEvent<HTMLElement>, "metaKey" | "ctrlKey"> &
-    Partial<Pick<MouseEvent<HTMLElement>, "button" | "shiftKey" | "altKey">>,
-): boolean {
-  return event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button === 1;
-}
-
 export function useOpenChangeRequestLink(
   threadRef?: ScopedThreadRef,
   panelRef?: ScopedThreadRef,
@@ -106,7 +99,11 @@ export function useOpenChangeRequestLink(
   });
   const openLink = useOpenLink(threadRef);
   return (event, targetUrl, targetThreadRef, targetEnvironmentId, onCommitUnavailable) => {
-    if (!openInApp || shouldOpenPullRequestExternally(event)) return false;
+    if (!openInApp || event.ctrlKey || event.shiftKey || event.altKey || event.button === 1)
+      return false;
+    // Only invert primary clicks. Links handed to T3 by the OS have no mouse button.
+    const requiresCommand = event.button === 0 && isCodebasePullRequest(targetUrl);
+    if (event.metaKey !== requiresCommand) return false;
     const clickedThreadRef = targetThreadRef ?? threadRef;
     const resolvedThreadRef = clickedThreadRef ? rightPanelHostRef(clickedThreadRef) : undefined;
     const resolvedPanelRef = panelRef ?? resolvedThreadRef;
@@ -338,14 +335,15 @@ export function useOpenPrLink(threadRef?: ScopedThreadRef) {
   return (event: MouseEvent<HTMLElement>, prUrl: string, targetThreadRef?: ScopedThreadRef) => {
     if (event.button > 1) return false;
     event.stopPropagation();
-    const openInBrowser = shouldOpenPullRequestExternally(event);
+    if (openChangeRequest(event, prUrl, targetThreadRef)) return true;
+    const modified =
+      event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button === 1;
     const isAnchor =
       event.currentTarget instanceof HTMLAnchorElement && event.currentTarget.href.length > 0;
     // Native links handle modified clicks; buttons still need openExternal.
-    if (openInBrowser && isAnchor) return false;
+    if (modified && isAnchor) return false;
 
     event.preventDefault();
-    if (!openInBrowser && openChangeRequest(event, prUrl, targetThreadRef)) return true;
 
     void openLink(prUrl, { event, threadRef: targetThreadRef }).catch((error: unknown) => {
       console.error(error);

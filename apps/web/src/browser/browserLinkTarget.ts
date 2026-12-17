@@ -25,8 +25,12 @@ export interface ResolveLinkTargetInput {
   readonly canOpenInApp: boolean;
 }
 
-export function isCodebasePullRequest(url: string): boolean {
-  return sourceControlClients.parseChangeRequestUrl(url)?.definition.kind === "codebase";
+export function isCodebaseReviewLink(url: string): boolean {
+  return (
+    sourceControlClients.parseChangeRequestUrl(url)?.definition.kind === "codebase" ||
+    sourceControlClients.parseCompareUrl(url)?.definition.kind === "codebase" ||
+    sourceControlClients.parseCommitUrl(url)?.definition.kind === "codebase"
+  );
 }
 
 export function resolveLinkTarget(input: ResolveLinkTargetInput): BrowserLinkTarget {
@@ -40,7 +44,7 @@ export function resolveLinkTarget(input: ResolveLinkTargetInput): BrowserLinkTar
     return "system";
   if (input.preference !== "app") return "system";
   if (!input.canOpenInApp) return "system";
-  if (!isWebUrl(input.url) || isCodebasePullRequest(input.url)) return "system";
+  if (!isWebUrl(input.url) || isCodebaseReviewLink(input.url)) return "system";
   return "app";
 }
 

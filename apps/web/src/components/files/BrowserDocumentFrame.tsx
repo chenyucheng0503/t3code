@@ -122,6 +122,7 @@ function PdfDocumentRevision(props: {
   actions?: ReactNode;
 }) {
   const [src] = useState(props.src);
+  const openChangeRequest = useOpenChangeRequestLink(props.threadRef);
   const openLink = useOpenLink(props.threadRef);
   // The Electron shell does not enable PDF plugins. WebKit embeds on iOS
   // expose only the first page, even when pdfViewerEnabled reports support.
@@ -148,6 +149,7 @@ function PdfDocumentRevision(props: {
         initialView={props.initialView}
         onViewChange={props.onViewChange}
         onOpenLink={(url, event) => {
+          if (event.metaKey && openChangeRequest(event, url)) return;
           void openLink(url, { event }).catch((cause: unknown) => console.error(cause));
         }}
         actions={props.actions}

@@ -3,6 +3,7 @@ import {
   defineSourceControl,
   isChangeRequestInProjectRepository,
   isChangeRequestOnProjectHost,
+  parseCommitPath,
   type ParsedChangeRequestUrl,
   type ParsedCompareUrl,
   projectChangeRequestHost,
@@ -10,7 +11,8 @@ import {
 export const HOST = "code.byted.org";
 const BASE = `https://${HOST}`;
 const KIND = SourceControlProviderKind.make("codebase");
-const MR_PATH = /^\/([\w.-]+(?:\/[\w.-]+)+)\/merge_requests\/(\d+)(?:\/|$)/u;
+const MR_PATH = /^\/([\w.-]+(?:\/[\w.-]+)+?)\/(?:-\/)?merge_requests\/(\d+)(?:\/|$)/u;
+const COMMIT_PATH = /^\/([\w.-]+(?:\/[\w.-]+)+?)\/(?:-\/)?commit\/([0-9a-f]+)\/?$/iu;
 
 export function parseChangeRequestUrl(url: URL): ParsedChangeRequestUrl | null {
   if (url.origin !== BASE) return null;
@@ -95,6 +97,7 @@ export const definition = defineSourceControl({
   changeRequestUrl: ({ repository, number }) => `${BASE}/${repository}/merge_requests/${number}`,
   parseChangeRequestUrl,
   parseCompareUrl,
+  parseCommitUrl: (url) => (url.origin === BASE ? parseCommitPath(url, COMMIT_PATH) : null),
   repositoryUrlFromPage: (url) =>
     parseCompareUrl(url)?.repositoryUrl ?? parseChangeRequestUrl(url)?.repositoryUrl ?? null,
   changeRequestUrlFromReferenceAutolink: () => null,

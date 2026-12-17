@@ -24,7 +24,7 @@ vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   readProjects: () => state.projects ?? [project],
   useProjects: () => [project],
-  readProject: () => project,
+  readProject: () => state.projects?.[0] ?? project,
   readThreadShell: (ref: ScopedThreadRef) =>
     state.threadShells?.[scopedThreadKey(ref)] ?? { projectId: "project", worktreePath: null },
 }));
@@ -40,6 +40,7 @@ vi.mock("../state/server", async (original) => {
 
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { __setClientSettingsForTests } from "../hooks/useSettings";
+import { resolveLinkTarget } from "../browser/browserLinkTarget";
 import ChatMarkdown from "../components/ChatMarkdown";
 import { ToastProvider } from "../components/ui/toast";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
@@ -110,7 +111,23 @@ function setup() {
 }
 
 it.each([
-  ["metaKey", "https://code.byted.org/ad/nora/compare/main...feature"],
+  "https://code.byted.org/team/web/merge_requests/42",
+  "https://code.byted.org/team/web/compare?from=main&to=dev",
+  `https://code.byted.org/team/web/commit/${"a".repeat(40)}`,
+])("keeps %s out of the embedded browser even with preview access", (url) => {
+  expect(
+    resolveLinkTarget({
+      url,
+      preference: "app",
+      canOpenInApp: true,
+      event: { metaKey: false, ctrlKey: false },
+    }),
+  ).toBe("system");
+});
+
+it.each([
+  ["metaKey", pullRequestUrl],
+  ["shiftKey", "https://code.byted.org/ad/nora/compare/main...feature"],
   ["shiftKey", commitUrl],
   ["altKey", commitUrl],
   ["shiftKey", pullRequestCommitUrl],
@@ -172,7 +189,7 @@ it.each(["system", "app"] as const)(
 );
 
 it.each(["app", "system"] as const)(
-  "opens bare and Markdown compare links maximized and leaves Cmd+click native (%s)",
+  "opens bare and Markdown Codebase comparisons externally and maximizes on Cmd-click (%s)",
   async (browserLinkTarget) => {
     setup();
     __setClientSettingsForTests({
@@ -203,15 +220,13 @@ it.each(["app", "system"] as const)(
         { once: true },
       );
       await act(() =>
-        anchor.dispatchEvent(
-          new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true }),
-        ),
+        anchor.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })),
       );
       expect(defaults).toEqual([false]);
       expect(useRightPanelStore.getState().byThreadKey).toEqual({});
-      await act(() =>
-        anchor.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })),
-      );
+      const click = new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true });
+      await act(() => anchor.dispatchEvent(click));
+      expect(click.defaultPrevented).toBe(true);
       expect(useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)]).toMatchObject({
         maximized: true,
         isOpen: true,
@@ -275,6 +290,53 @@ it("opens Codebase MR links in the browser and reserves Cmd-click for the thread
     useRightPanelStore.setState({ byThreadKey: {} });
   }
   expect(state.openLink).toHaveBeenCalledOnce();
+});
+
+it("opens Codebase commits externally and selects the local diff only on Cmd-click", async () => {
+  setup();
+  state.projects = [
+    {
+      ...project,
+      repositoryIdentity: {
+        provider: "codebase",
+        canonicalKey: "code.byted.org/team/web",
+        displayName: "team/web",
+        locator: {
+          source: "git-remote",
+          remoteName: "origin",
+          remoteUrl: "https://code.byted.org/team/web.git",
+        },
+      },
+    },
+  ];
+  const sha = "a".repeat(40);
+  const url = `https://code.byted.org/team/web/commit/${sha}?view=all#diff`;
+  state.preview.mockResolvedValue(
+    AsyncResult.success({ sources: [{ kind: "commit", headRef: sha }] }),
+  );
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <ChatMarkdown cwd="/repo" threadRef={threadRef} text={url} />
+    </AppAtomRegistryProvider>,
+  );
+  const link = screen.getByRole("link").element();
+  const defaults: boolean[] = [];
+  screen.container.addEventListener("click", (event) => {
+    defaults.push(event.defaultPrevented);
+    event.preventDefault();
+  });
+  await act(() => link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })));
+  expect(defaults).toEqual([false]);
+  expect(state.preview).not.toHaveBeenCalled();
+  await act(() =>
+    link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true })),
+  );
+  expect(defaults).toEqual([false, true]);
+  expect(useDiffPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)]).toMatchObject({
+    kind: "commit",
+    sha,
+  });
+  expect(state.openLink).not.toHaveBeenCalled();
 });
 
 it("opens an available commit in the closed Diff pane without the pane resetting it", async () => {

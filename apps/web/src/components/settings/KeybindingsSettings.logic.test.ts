@@ -39,20 +39,18 @@ describe("KeybindingsSettings.logic", () => {
     ).toEqual(["chat.new"]);
   });
 
-  it("offers one default rename shortcut and keeps its reset target after rebinding", () => {
+  it.each([
+    ["thread.rename", "mod+shift+r"],
+    ["thread.markUnread", "mod+shift+u"],
+  ] as const)("keeps the default for %s after rebinding", (command, defaultKey) => {
     const defaults = buildKeybindingRows(mergeWithDefaultKeybindings([]));
-    expect(defaults.filter((row) => row.key === "mod+shift+r").map((row) => row.command)).toEqual([
-      "thread.rename",
+    expect(defaults.filter((row) => row.key === defaultKey).map((row) => row.command)).toEqual([
+      command,
     ]);
     const custom = buildKeybindingRows(
-      mergeWithDefaultKeybindings(
-        compileResolvedKeybindingsConfig([{ command: "thread.rename", key: "f2" }]),
-      ),
+      mergeWithDefaultKeybindings(compileResolvedKeybindingsConfig([{ command, key: "f2" }])),
     );
-    expect(custom.find((row) => row.command === "thread.rename")).toMatchObject({
-      key: "f2",
-      defaultKey: "mod+shift+r",
-    });
+    expect(custom.find((row) => row.command === command)).toMatchObject({ key: "f2", defaultKey });
   });
 
   it("finds an accented label from an unaccented or decomposed query", () => {

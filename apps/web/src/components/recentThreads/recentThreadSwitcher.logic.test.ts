@@ -9,7 +9,7 @@ import {
 } from "./recentThreadSwitcher.logic";
 
 const keys = (n: number) => Array.from({ length: n }, (_, i) => `t${i}`);
-const cold = { backwards: false, covered: false, ownCount: 0 };
+const cold = { backwards: false, currentIndex: 0 };
 
 function opened(order: readonly string[], options = cold): SwitcherOpen {
   const { state } = openSwitcher(order, options);
@@ -20,15 +20,16 @@ function opened(order: readonly string[], options = cold): SwitcherOpen {
 describe("openSwitcher", () => {
   it("taps to the previous thread, or to the covered one", () => {
     assert.strictEqual(tapTarget(keys(4), cold), "t1");
-    assert.strictEqual(tapTarget(keys(3), { ...cold, backwards: true, covered: true }), "t0");
-    assert.strictEqual(tapTarget(["a"], { ...cold, covered: true }), "a");
+    assert.strictEqual(tapTarget(keys(3), { ...cold, currentIndex: -1 }), "t0");
+    assert.strictEqual(tapTarget(["a"], { ...cold, currentIndex: -1 }), "a");
     assert.isNull(tapTarget(["a"], cold));
     assert.isNull(tapTarget([], cold));
   });
 
-  it("goes back to the oldest of this window's visits, else to the last row", () => {
-    assert.equal(opened(keys(10), { ...cold, backwards: true, ownCount: 3 }).highlight, 2);
-    assert.equal(opened(keys(10), { ...cold, backwards: true, ownCount: 1 }).highlight, 9);
+  it("skips the current thread and visible side chat in either direction", () => {
+    assert.equal(tapTarget(keys(4), { currentIndex: 1, activeKey: "t0", backwards: false }), "t2");
+    assert.equal(tapTarget(keys(4), { currentIndex: 2, activeKey: "t3", backwards: true }), "t1");
+    assert.equal(tapTarget(keys(4), { ...cold, backwards: true }), "t3");
   });
 });
 

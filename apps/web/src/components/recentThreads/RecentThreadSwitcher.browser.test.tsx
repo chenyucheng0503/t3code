@@ -131,11 +131,11 @@ it("opens a background side chat with a tap, then taps back to the previous main
   ).toMatchObject({ kind: "thread", threadId: chat.id });
   await userEvent.keyboard("{Control>}{Tab}");
   const options = recentThreads().getByRole("option");
-  await expect.element(options.nth(1)).toHaveAccessibleName(/Thread thread-c/);
-  await expect.element(options.nth(1)).toHaveAttribute("aria-selected", "true");
-  await expect.element(options.nth(2)).toHaveAccessibleName(/Side chat, Thread thread-b/);
-  await expect.element(options.nth(2).getByText("btw")).toBeVisible();
-  await expect.element(options.nth(2).getByText(/^Working/)).toBeVisible();
+  await expect.element(options.nth(2)).toHaveAccessibleName(/Thread thread-c/);
+  await expect.element(options.nth(2)).toHaveAttribute("aria-selected", "true");
+  await expect.element(options.nth(0)).toHaveAccessibleName(/Side chat, Thread thread-b/);
+  await expect.element(options.nth(0).getByText("btw")).toBeVisible();
+  await expect.element(options.nth(0).getByText(/^Working/)).toBeVisible();
   await userEvent.keyboard("{/Control}");
   await vi.waitFor(() => expect(router.state.location.pathname).toBe(pathOf(threadC)));
 });
@@ -160,7 +160,7 @@ it("shows unread and read completions while leaving unused chats and subagents o
   await userEvent.keyboard("{Control>}{Tab}");
   const list = recentThreads();
   await expect
-    .element(list.getByRole("option").nth(1))
+    .element(list.getByRole("option").nth(0))
     .toHaveAccessibleName(/(?:unread|never-visited).*Done/);
   for (const id of ["unread", "never-visited"]) {
     await expect

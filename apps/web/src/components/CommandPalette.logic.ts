@@ -9,7 +9,6 @@ import {
   rankSearchGroups,
   scoreSearchTerms,
   scoreThreadSearch,
-  threadRecentUse,
   type SearchMatchHint,
   type SearchRange,
   type ThreadSearchSubject,
@@ -43,7 +42,11 @@ import { m, type MessageResolver } from "../i18n/messages";
 import type { ProjectFaviconProject } from "./ProjectFavicon";
 import { type Project, type SidebarThreadSummary, type Thread } from "../types";
 import { recentSideChats } from "./recentThreads/recentSideChats.logic";
-import { selectRecentThreads } from "./recentThreads/recentThreadVisits.logic";
+import {
+  recentThreadPriority,
+  recentThreadStatus,
+  selectRecentThreads,
+} from "./recentThreads/recentThreadVisits.logic";
 
 const NO_THREAD_KEYS: ReadonlySet<string> = new Set();
 export const ITEM_ICON_CLASS = "size-4 text-icon-muted";
@@ -248,7 +251,7 @@ export interface CommandPaletteItem {
     readonly project: ProjectFaviconProject | null;
     readonly current: boolean;
     readonly parentThreadTitle?: string | null;
-    readonly attentionActiveSideChat?: boolean;
+    readonly localVisit: string | undefined;
     readonly openedAt: string;
   };
   /** Thread rows rank by this, with use history, instead of by `searchTerms`. */
@@ -486,7 +489,7 @@ export function buildThreadActionItems(input: {
     delegatedUnderParent,
     input.localVisits,
   );
-  // Callers order these: recents by last use, search results by rank.
+  // Callers order these: recents by status and last use, search results by rank.
   const visibleThreads = input.threads.filter(
     (thread) =>
       thread.handoff?.state !== "departed" &&
@@ -515,9 +518,9 @@ export function buildThreadActionItems(input: {
         project,
         current,
         openedAt: input.openedAt,
+        localVisit: input.localVisits?.[`${thread.environmentId}:${thread.id}`],
         ...(sideChat && {
           parentThreadTitle: sideChat.parentThreadTitle,
-          attentionActiveSideChat: sideChat.attentionActive,
         }),
       },
       searchTerms: sideChat
@@ -540,12 +543,17 @@ export function paletteRecentThreadItems(
   items: readonly CommandPaletteActionItem[],
   activeValue: string | null,
 ) {
-  const recentUse = (item: CommandPaletteActionItem) =>
-    item.threadSearch ? threadRecentUse(item.threadSearch) : 0;
   return selectRecentThreads(
     items.filter((item) => item.value !== activeValue),
-    recentUse,
-    (item) => Boolean(item.threadRow?.attentionActiveSideChat),
+    (item) => {
+      const row = item.threadRow;
+      return {
+        priority: row
+          ? recentThreadPriority(recentThreadStatus(row.thread, row.localVisit, row.openedAt))
+          : 7,
+        recentUse: item.threadSearch?.opens?.openedAt ?? item.threadSearch?.activityAt ?? 0,
+      };
+    },
   );
 }
 

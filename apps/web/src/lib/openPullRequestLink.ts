@@ -15,7 +15,7 @@ import {
 
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 
-import { canOpenLinksInApp, isCodebasePullRequest } from "../browser/browserLinkTarget";
+import { canOpenLinksInApp, isCodebaseReviewLink } from "../browser/browserLinkTarget";
 import { useOpenLink } from "../browser/useOpenLink";
 import { useClientSettings } from "../hooks/useSettings";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
@@ -103,7 +103,7 @@ export function useOpenChangeRequestLink(
     if (!openInApp || event.ctrlKey || event.shiftKey || event.altKey || event.button === 1)
       return false;
     // Only invert primary clicks. Links handed to T3 by the OS have no mouse button.
-    const requiresCommand = event.button === 0 && isCodebasePullRequest(targetUrl);
+    const requiresCommand = event.button === 0 && isCodebaseReviewLink(targetUrl);
     if (event.metaKey !== requiresCommand) return false;
     const clickedThreadRef = targetThreadRef ?? threadRef;
     const resolvedThreadRef = clickedThreadRef ? rightPanelHostRef(clickedThreadRef) : undefined;
@@ -268,7 +268,9 @@ export function useOpenChangeRequestLink(
           // A popup opened after the lookup has lost the click's activation, so browsers block it.
           if (
             window.desktopBridge === undefined &&
-            (browserLinkTarget !== "app" || !canOpenLinksInApp(resolvedThreadRef))
+            (requiresCommand ||
+              browserLinkTarget !== "app" ||
+              !canOpenLinksInApp(resolvedThreadRef))
           ) {
             const toastId = toastManager.add(
               stackedThreadToast({

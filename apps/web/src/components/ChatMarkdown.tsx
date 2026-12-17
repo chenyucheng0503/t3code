@@ -214,7 +214,7 @@ import {
   BrowserPreviewUnavailableError,
   isBrowserSettingsReadError,
 } from "../browser/openFileInPreview";
-import { resolveLinkTarget } from "../browser/browserLinkTarget";
+import { isCodebaseReviewLink, resolveLinkTarget } from "../browser/browserLinkTarget";
 import { PullRequestLinkPreview } from "./pullRequest/PullRequestLinkPreview";
 import { IssueLinkPreview, IssueLinkPreviewFallback } from "./issue/IssueLinkPreview";
 import { MarkdownCodeBlock, SuspenseShikiCodeBlock } from "./chat/MarkdownCodeBlock";
@@ -1785,27 +1785,12 @@ const CHAT_MARKDOWN_COMPONENTS = {
               handleMarkdownFragmentClick(event, href);
               return;
             }
-            const compare = href && sourceControlClients.parseCompareUrl(href);
             if (
-              compare &&
-              (event.metaKey ||
-                event.ctrlKey ||
-                event.shiftKey ||
-                event.altKey ||
-                event.button === 1)
-            ) {
-              if (isElectron && event.altKey) {
-                event.preventDefault();
-                void openExternalLink(href);
-              }
-              return;
-            }
-            if (
-              !compare &&
               href &&
               faviconHost !== null &&
               mediaKindFromPath(href) !== null &&
               mediaKindFromPath(href) !== "audio" &&
+              !isCodebaseReviewLink(href) &&
               !event.defaultPrevented &&
               !event.metaKey &&
               !event.ctrlKey &&

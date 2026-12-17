@@ -26,6 +26,7 @@ import { useOpenLink } from "../../browser/useOpenLink";
 import { isElectron } from "../../env";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useRenderedAppearance } from "../../hooks/useTheme";
+import { useOpenChangeRequestLink } from "../../lib/openPullRequestLink";
 import { cn } from "../../lib/utils";
 import { useDiffThemeName } from "../../lib/diffRendering";
 import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
@@ -298,6 +299,7 @@ function WebSearchResultLink(props: {
   readonly children: ReactNode;
 }) {
   const openLink = useOpenLink(props.threadRef);
+  const openChangeRequest = useOpenChangeRequestLink(props.threadRef);
   // Subscribe so the synchronous _blank decision sees hydrated settings, as ChatMarkdown does.
   const linkTargetPreference = useClientSettings((settings) => settings.browserLinkTarget);
   return (
@@ -307,6 +309,7 @@ function WebSearchResultLink(props: {
       rel="noreferrer"
       className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
       onClick={(event) => {
+        if (event.metaKey && openChangeRequest(event, props.href)) return;
         if (
           resolveLinkTarget({
             url: props.href,

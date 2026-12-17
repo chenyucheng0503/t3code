@@ -2,7 +2,7 @@ export interface SwitcherOpen {
   readonly order: readonly string[];
   readonly highlight: number;
   readonly shown: boolean;
-  readonly covered: boolean;
+  readonly currentIndex: number;
 }
 
 export type SwitcherState = SwitcherOpen | null;
@@ -21,22 +21,24 @@ export interface SwitcherResult {
 
 interface OpenOptions {
   readonly backwards: boolean;
-  readonly covered: boolean;
-  readonly ownCount: number;
+  readonly currentIndex: number;
+  readonly activeKey?: string | null;
 }
 
 const closed: SwitcherResult = { state: null, switchTo: null };
 
 export function openSwitcher(order: readonly string[], options: OpenOptions): SwitcherResult {
-  if (order.length === 0 || (order.length === 1 && !options.covered)) return closed;
-  const highlight = options.covered
-    ? 0
-    : options.backwards
-      ? options.ownCount >= 2
-        ? options.ownCount - 1
-        : order.length - 1
-      : 1;
-  return { state: { order, highlight, shown: false, covered: options.covered }, switchTo: null };
+  const { currentIndex, backwards, activeKey } = options;
+  const step = backwards ? -1 : 1;
+  let highlight = backwards ? order.length - 1 : 0;
+  while (
+    highlight >= 0 &&
+    highlight < order.length &&
+    (highlight === currentIndex || order[highlight] === activeKey)
+  )
+    highlight += step;
+  if (highlight < 0 || highlight >= order.length) return closed;
+  return { state: { order, highlight, shown: false, currentIndex }, switchTo: null };
 }
 
 export function tapTarget(order: readonly string[], options: OpenOptions): string | null {
@@ -67,7 +69,7 @@ export function updateSwitcher(state: SwitcherOpen, event: SwitcherEvent): Switc
 
 function choose(state: SwitcherOpen, index: number): SwitcherResult {
   const key = state.order[index];
-  if (key === undefined || (index === 0 && !state.covered)) return closed;
+  if (key === undefined || index === state.currentIndex) return closed;
   return { state: null, switchTo: key };
 }
 

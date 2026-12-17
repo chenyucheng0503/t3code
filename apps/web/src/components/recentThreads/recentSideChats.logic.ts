@@ -39,24 +39,13 @@ function isRecentSideChatEligible(thread: SidebarThreadSummary, status: SidebarT
   return activeStatuses.has(status) || thread.latestRun?.status === "completed";
 }
 
-function isRecentSideChatAttentionActive(
-  thread: SidebarThreadSummary,
-  status: SidebarThreadStatus,
-  localLastVisitedAt?: string,
-) {
-  return activeStatuses.has(status) || hasSideChatUnseenCompletion(thread, localLastVisitedAt);
-}
-
 export function recentSideChats(
   visible: readonly SidebarThreadSummary[],
   shells: readonly SidebarThreadSummary[],
   delegatedUnderParent: ReadonlySet<string>,
   localVisits: Readonly<Record<string, string>> | undefined,
 ) {
-  const chats = new Map<
-    SidebarThreadSummary,
-    { parentKey: string; parentThreadTitle: string | null; attentionActive: boolean }
-  >();
+  const chats = new Map<SidebarThreadSummary, { parentThreadTitle: string | null }>();
   const sideChats = visible.filter(({ lineage }) => lineage.sideChat === true);
   if (sideChats.length === 0) return chats;
   const shellByKey = new Map(
@@ -83,9 +72,7 @@ export function recentSideChats(
     const status = resolveSidebarRowStatus({ ...thread, lastVisitedAt });
     if (isRecentSideChatEligible(thread, status)) {
       chats.set(thread, {
-        parentKey,
         parentThreadTitle: parent?.title ?? null,
-        attentionActive: isRecentSideChatAttentionActive(thread, status, localVisit),
       });
     }
   }

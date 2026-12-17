@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { effectiveSnoozed, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
+import { recentThreadStatus } from "./recentThreadVisits.logic";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { useGT, useMessages } from "gt-react";
 import { AlarmClockIcon, CornerDownRightIcon } from "lucide-react";
@@ -18,19 +18,12 @@ import type { SidebarThreadSummary } from "../../types";
 import { useUiStateStore } from "../../uiStateStore";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
-import {
-  hasUnseenCompletion,
-  isSidebarThreadWoke,
-  resolveSidebarRowStatus,
-  resolveSidebarTopStatus,
-  resolveThreadLastVisitedAt,
-} from "../Sidebar.logic";
+import { resolveSidebarTopStatus } from "../Sidebar.logic";
 import { RelativeTimeLabel, SidebarProviderStack } from "../sidebar/SidebarThreadRow";
 import {
   EMPTY_PROVIDER_ENTRIES,
   sidebarProviderEntriesAtom,
 } from "../sidebar/sidebarProviderEntries";
-import { hasSideChatUnseenCompletion } from "./recentSideChats.logic";
 import { ThreadTopStatusLabel } from "../sidebar/ThreadTopStatus";
 
 export function useRecentThreadRowDetails(thread: SidebarThreadSummary, now: string) {
@@ -39,25 +32,15 @@ export function useRecentThreadRowDetails(thread: SidebarThreadSummary, now: str
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
   const localLastVisitedAt = useUiStateStore((state) => state.threadLastVisitedAtById[threadKey]);
-  const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt);
-  const status = resolveSidebarRowStatus({ ...thread, lastVisitedAt });
   const deadline = Date.parse(thread.snoozedUntil ?? "");
   const passed = useDeadlinePassed(Number.isFinite(deadline) ? deadline : null);
-  const clock = { now: passed && thread.snoozedUntil ? thread.snoozedUntil : now };
-  const isWoke = isSidebarThreadWoke({
-    wokeAt: threadWokeAt(thread, clock),
-    lastVisitedAt,
-    settledOverride: thread.settledOverride,
-  });
+  const { status, isWoke, isUnread, snoozed } = recentThreadStatus(
+    thread,
+    localLastVisitedAt,
+    passed && thread.snoozedUntil ? thread.snoozedUntil : now,
+  );
   const topStatus = resolveSidebarTopStatus(
-    {
-      status,
-      goalActive: thread.goal?.status === "active",
-      isWoke,
-      isUnread: thread.lineage.sideChat
-        ? hasSideChatUnseenCompletion(thread, localLastVisitedAt)
-        : hasUnseenCompletion({ ...thread, lastVisitedAt }),
-    },
+    { status, goalActive: thread.goal?.status === "active", isWoke, isUnread },
     m,
   );
   const environmentLabel =
@@ -67,7 +50,7 @@ export function useRecentThreadRowDetails(thread: SidebarThreadSummary, now: str
     (thread.environmentId !== primaryEnvironmentId
       ? gt({ context: "machine location" })`Remote`
       : null);
-  const snoozeLabel = effectiveSnoozed(thread, clock)
+  const snoozeLabel = snoozed
     ? gt({ context: "thread status" })`Snoozed`
     : isWoke && topStatus?.icon !== "woke"
       ? gt({ context: "thread status: woke from snooze" })`Woke`

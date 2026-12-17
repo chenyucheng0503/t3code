@@ -244,7 +244,7 @@ describe("buildThreadActionItems", () => {
     const sideValue = `thread:${chat.environmentId}:${chat.id}`;
     const recent = paletteRecentThreadItems(items, parentValue);
     expect(recent).toHaveLength(20);
-    expect(recent.at(-1)?.value).toBe(sideValue);
+    expect(recent[0]?.value).toBe(sideValue);
     expect(recent.map((item) => item.value)).not.toContain(parentValue);
     for (const query of ["checksums", "rollout", "btw"]) {
       const groups = filterCommandPaletteGroups({
@@ -260,9 +260,6 @@ describe("buildThreadActionItems", () => {
       ...input,
       localVisits: { [`${chat.environmentId}:${chat.id}`]: parent.updatedAt },
     });
-    expect(
-      visited.find((item) => item.value === sideValue)?.threadRow?.attentionActiveSideChat,
-    ).toBe(false);
     expect(
       paletteRecentThreadItems(visited, parentValue).some((item) => item.value === sideValue),
     ).toBe(false);

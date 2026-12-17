@@ -215,7 +215,7 @@ describe("CommandPalette open intents", () => {
     const workingRow = page.getByRole("option", { name: /Deploy pipeline/ });
     const doneRow = page.getByRole("option", { name: /Completed task/ });
     const rtlRow = page.getByRole("option", { name: /مرحبا/ });
-    await expect.element(workingRow).toHaveAttribute("data-active", "true");
+    await expect.element(doneRow).toHaveAttribute("data-active", "true");
     await expect.element(workingRow.getByText(/^Working/)).toBeVisible();
     await expect.element(workingRow.getByText("Palette project", { exact: true })).toBeVisible();
     await expect.element(workingRow.getByText("Local", { exact: true })).toBeVisible();
@@ -237,10 +237,10 @@ describe("CommandPalette open intents", () => {
     const mutedColor = getComputedStyle(page.getByTestId("probe-muted").element()).color;
     const iconMutedColor = getComputedStyle(page.getByTestId("probe-icon-muted").element()).color;
 
-    const statusMeta = workingRow.element().querySelector('[data-slot="recent-thread-meta"]');
+    const statusMeta = doneRow.element().querySelector('[data-slot="recent-thread-meta"]');
     const statusLabel = statusMeta?.querySelector("span");
     const statusSvg = statusMeta?.querySelector("svg");
-    const machineSvg = workingRow.element().querySelector("svg.text-icon-muted");
+    const machineSvg = doneRow.element().querySelector("svg.text-icon-muted");
     expect(statusLabel).not.toBeNull();
     expect(statusSvg).not.toBeNull();
     expect(machineSvg).not.toBeNull();

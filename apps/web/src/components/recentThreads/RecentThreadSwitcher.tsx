@@ -10,7 +10,6 @@ import type {
 import { threadSearchRecency } from "@t3tools/client-runtime/state/thread-search";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
-import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { useRouter, type AnyRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useId, useState } from "react";
@@ -52,7 +51,11 @@ import { resolveThreadOpenRoute } from "../../lib/sideChatPane";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import { useUiStateStore } from "../../uiStateStore";
 import { recentSideChats } from "./recentSideChats.logic";
-import { mergeRecentSideChats, recentThreadList } from "./recentThreadVisits.logic";
+import {
+  recentThreadStatus,
+  recentThreadPriority,
+  selectRecentThreads,
+} from "./recentThreadVisits.logic";
 import {
   readThreadVisits,
   recordThreadVisit,
@@ -146,35 +149,37 @@ function createRecentThreadSwitcher(
   };
 
   const readList = (backwards: boolean) => {
-    const fill = listedThreads().map((thread) => ({
-      key: threadKeyOf(thread),
-      // Not `threadSearchSubject`: its cache holds one subject per shell, the palette's.
-      recentUse: threadRecentUse(threadSearchRecency(thread)),
-    }));
-    const listedRecency = new Map(fill.map(({ key, recentUse }) => [key, recentUse]));
-    const visibleKeys = new Set(listedRecency.keys());
-    const base = recentThreadList(readThreadVisits(), visibleKeys, fill);
-    // The first row is covered unless the window is on its thread. The latest location already
-    // names a switch that has not resolved yet, so a quick second tap sees where the first went.
-    const firstRef = base.keys[0] === undefined ? null : parseScopedThreadKey(base.keys[0]);
-    const covered =
-      firstRef === null || !isThreadRoutePathname(router.latestLocation.pathname, firstRef);
+    const visits = readThreadVisits();
+    // latestLocation includes a pending navigation on a rapid second tap.
+    const firstRef = visits[0] ? parseScopedThreadKey(visits[0]) : null;
+    const current =
+      firstRef && isThreadRoutePathname(router.latestLocation.pathname, firstRef)
+        ? visits[0]
+        : null;
+    const localVisits = useUiStateStore.getState().threadLastVisitedAtById;
     const chats = eligibleSideChats(visibleThreads());
-    if (chats.size === 0)
-      return { keys: base.keys, options: { backwards, covered, ownCount: base.ownCount } };
     const panels = useRightPanelStore.getState().byThreadKey;
-    const activePanel = selectActiveRightPanelSurface(panels, covered ? null : firstRef);
+    const activePanel = selectActiveRightPanelSurface(panels, current ? firstRef : null);
     const activeKey =
       firstRef && activePanel?.kind === "thread"
         ? scopedThreadKey(scopeThreadRef(firstRef.environmentId, activePanel.threadId))
         : null;
-    const sides = Array.from(chats, ([thread, chat]) => ({
-      ...chat,
-      key: threadKeyOf(thread),
-      recentUse: threadRecentUse(threadSearchRecency(thread)),
-    }));
-    const { keys, ownCount } = mergeRecentSideChats(base, listedRecency, sides, covered, activeKey);
-    return { keys, options: { backwards, covered, ownCount } };
+    const visitOrder = new Map(visits.map((key, index) => [key, index]));
+    const threads = [...listedThreads(), ...chats.keys()];
+    const keys = selectRecentThreads(threads, (thread) => {
+      const key = threadKeyOf(thread);
+      const { opens, activityAt } = threadSearchRecency(thread);
+      return {
+        current: key === current,
+        priority: recentThreadPriority(recentThreadStatus(thread, localVisits[key], now)),
+        recentUse: opens?.openedAt ?? activityAt ?? 0,
+        visitIndex: visitOrder.get(key),
+      };
+    }).map(threadKeyOf);
+    return {
+      keys,
+      options: { backwards, currentIndex: current ? keys.indexOf(current) : -1, activeKey },
+    };
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -187,6 +192,7 @@ function createRecentThreadSwitcher(
   const open = (event: KeyboardEvent, backwards: boolean) => {
     if (isCommandPaletteOpen() || document.querySelector(MODAL_SELECTOR) !== null) return false;
     takeEvent(event);
+    now = new Date().toISOString();
     const list = readList(backwards);
     // Only Ctrl is held for the list; any other binding switches at once.
     if (!event.ctrlKey) {
@@ -195,7 +201,6 @@ function createRecentThreadSwitcher(
       return;
     }
     opener = { code: event.code, backwards };
-    now = new Date().toISOString();
     apply(openSwitcher(list.keys, list.options));
     if (state === null) return;
     // Capture scopes run newest first, so this one beats any a component (the composer's stash)
@@ -323,7 +328,7 @@ function RecentThreadList(props: {
                       : null
                   }
                   now={now}
-                  current={index === 0 && !open.covered}
+                  current={index === open.currentIndex}
                   index={index}
                   count={open.order.length}
                   selected={index === open.highlight}

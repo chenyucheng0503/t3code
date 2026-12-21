@@ -212,11 +212,7 @@ describe("searchSettings", () => {
       )
       .map((item) => item.id);
 
-    expect(blockedInAllScope).toEqual([
-      "prompt-suggestion-model",
-      "prompt-suggestion-instructions",
-      "worktree-fast-checkout",
-    ]);
+    expect(blockedInAllScope).toEqual(["worktree-fast-checkout"]);
   });
 
   it("opens commit and pull request writing targets from project and checkout scopes", () => {

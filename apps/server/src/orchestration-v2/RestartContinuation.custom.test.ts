@@ -114,11 +114,14 @@ it.effect.each(["accepted", "completed", "unaccepted", "snoozed", "stopped"] as 
         const resends = outbox.listByCommandId(
           CommandId.make(`command:restart-resend:${source.id}`),
         );
-        assert.isEmpty(yield* resends);
+        assert.deepEqual(
+          (yield* resends).map((row) => row.status),
+          state === "unaccepted" ? ["pending"] : [],
+        );
         yield* TestClock.adjust("1 second");
         yield* recovery.reconcile("startup");
         assert.deepEqual(
-          (yield* resends).map((row) => row.request),
+          (yield* resends).filter((row) => row.status === "pending").map((row) => row.request),
           state === "unaccepted" ? [{ type: "provider-turn.start", runId: source.id }] : [],
         );
         yield* Deferred.succeed(finish, undefined);

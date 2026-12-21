@@ -33,6 +33,7 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
@@ -223,7 +224,8 @@ function ThreadFilesBrowser(props: {
 }) {
   const theme = useTheme();
   const inspectorPane = useInspectorPane();
-  const insets = useSafeArea("left", "right", "bottom");
+  const insets = useSafeArea("left", "right");
+  const listBottomPadding = useListBottomPadding(16);
   const [threadRef] = useState<ScopedThreadRef>(() => ({
     environmentId: props.environmentId,
     threadId: props.threadId,
@@ -341,7 +343,13 @@ function ThreadFilesBrowser(props: {
       input: { cwd: readable, directoryPath },
     });
     // A recreated folder can still have a query in flight for its old contents.
-    if (force || loadedDirsRef.current.delete(directoryPath)) appAtomRegistry.refresh(atom);
+    if (force || loadedDirsRef.current.delete(directoryPath)) {
+      appAtomRegistry.refresh(atom);
+    } else if (appAtomRegistry.getNodes().has(atom.initialValueTarget ?? atom)) {
+      // Reading a cold atom starts the request, so only inspect an existing listing.
+      const cached = appAtomRegistry.get(atom);
+      if (cached._tag === "Failure" && !cached.waiting) appAtomRegistry.refresh(atom);
+    }
 
     void executeAtomQuery(appAtomRegistry, atom, {
       signal: controller.signal,
@@ -357,7 +365,11 @@ function ThreadFilesBrowser(props: {
         const loading = new Set(current.loadingDirectories);
         if (!loading.delete(directoryPath)) return current;
         if (res._tag !== "Success") {
-          return { ...current, loadingDirectories: loading };
+          const next = { ...current, loadingDirectories: loading };
+          if (current.directoryEntries.has(directoryPath)) return next;
+          const expandedPaths = new Set(current.expandedPaths);
+          expandedPaths.delete(directoryPath);
+          return { ...next, expandedPaths };
         }
         const entries = new Map(current.directoryEntries);
         entries.set(directoryPath, res.value.entries);
@@ -555,7 +567,7 @@ function ThreadFilesBrowser(props: {
             right: insets.right,
             top: 8,
             // Android screens draw under the navigation bar; iOS lists inset themselves.
-            bottom: Platform.OS === "android" ? insets.bottom + 16 : 16,
+            bottom: listBottomPadding,
           }}
           refreshControl={{ refreshing: false, onRefresh: refresh }}
           layout={{ flex: 1 }}

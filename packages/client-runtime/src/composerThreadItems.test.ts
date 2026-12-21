@@ -8,6 +8,7 @@ import {
   type ComposerProjectCandidate,
   type ComposerThreadCandidate,
 } from "./composerThreadItems.ts";
+import { makeThreadOpenLedger } from "./state/threadSearch.ts";
 
 const environmentId = EnvironmentId.make("env-composer");
 
@@ -39,6 +40,22 @@ it("references projects by their host folder, leaving out other machines, archiv
   expect(matchComposerProjectItems({ projects, environmentId, query: "shared" })).toEqual(expected);
   expect(matchComposerProjectItems({ projects, environmentId, query: "" })).toEqual([]);
   expect(matchComposerProjectItems({ projects, environmentId, query: "missing" })).toEqual([]);
+
+  const crowded = [
+    ...["web-a", "web-b", "web-c", "web-d", "web-e"].map((name) => ({
+      ...project,
+      id: ProjectId.make(name),
+      title: name,
+      workspaceRoot: `/work/${name}`,
+    })),
+    { ...project, id: ProjectId.make("web"), title: "Web", workspaceRoot: "/work/site" },
+    { ...project, id: ProjectId.make("folder"), title: "Site", workspaceRoot: "/work/web" },
+  ];
+  expect(
+    matchComposerProjectItems({ projects: crowded, environmentId, query: "web" }).map(
+      (item) => item.label,
+    ),
+  ).toEqual(["Web", "Site", "web-a", "web-b", "web-c"]);
 });
 
 function shell(
@@ -63,6 +80,7 @@ function shell(
 
 it("ranks thread mentions like the palette and leaves out subagent, remote-delegate, and departed threads", () => {
   const items = matchComposerThreadItems({
+    threadOpens: makeThreadOpenLedger(),
     shells: [
       shell("newer-mid-word", "Remodel the settings page", {
         updatedAt: "2026-10-20T00:00:00.000Z",
@@ -109,6 +127,7 @@ it.each(["", "  "])(
     const storedOpen = { openedAt: Date.parse(date(25)), score: 1, picks: [] };
     const tied = { latestUserMessageAt: date(20), updatedAt: date(21), createdAt: date(15) };
     const input = {
+      threadOpens: makeThreadOpenLedger(),
       shells: [
         shell("active", "Active"),
         shell("archived", "Archived", { archivedAt: date(26), opens: storedOpen }),
@@ -161,6 +180,7 @@ it.each(["slow", ""])("offers only the composer thread's used side chats for %j"
   });
   const latestUserMessageAt = "2026-10-22T00:00:00.000Z";
   const items = matchComposerThreadItems({
+    threadOpens: makeThreadOpenLedger(),
     shells: [
       shell("mine", "Why is the build slow?", { lineage: sideChatOf("main"), latestUserMessageAt }),
       shell("unused", "Slow side chat", { lineage: sideChatOf("main") }),
@@ -185,6 +205,7 @@ it.each(["deploy", "  "])(
   (query) => {
     const vps = EnvironmentId.make("env-vps");
     const items = matchComposerThreadItems({
+      threadOpens: makeThreadOpenLedger(),
       shells: [
         shell("here", "Deploy script"),
         shell("there", "Deploy script", { environmentId: vps }),
@@ -212,6 +233,7 @@ it.each(["deploy", "  "])(
     );
 
     const sameIdItems = matchComposerThreadItems({
+      threadOpens: makeThreadOpenLedger(),
       shells: [
         shell("same", "Deploy script"),
         shell("same", "Deploy script", { environmentId: vps }),

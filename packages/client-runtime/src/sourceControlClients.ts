@@ -26,6 +26,7 @@ export {
   type CompareLink,
   type ParsedCompareUrl,
   type ChangeRequestTerminology,
+  hostAccountsFor,
   type HostAccountChoice,
   type HostCredentialSettings,
   type ParsedChangeRequestUrl,

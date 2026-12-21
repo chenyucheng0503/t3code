@@ -1,4 +1,5 @@
 import {
+  ORCHESTRATION_V2_WS_METHODS,
   PeerLink,
   PeerLinkSummary,
   ProjectReadFileError,
@@ -8,6 +9,8 @@ import {
   type AuthSessionState,
   type EnvironmentAuthorizationError,
   type EnvironmentId,
+  type OrchestrationV2Command,
+  type OrchestrationV2ShellSnapshot,
   type PeerLinkSummary as PeerLinkSummaryType,
   type ProjectId,
   type ProjectReadFileResult as ProjectReadFileResultType,
@@ -36,6 +39,7 @@ import type { EnvironmentProject } from "../../src/state/models.ts";
 import { createPeerLinkEnvironmentAtoms } from "../../src/state/peerLinks.ts";
 import { createProjectEnvironmentAtoms } from "../../src/state/projectCommands.ts";
 import { createEnvironmentSessionAtoms } from "../../src/state/session.ts";
+import { createThreadEnvironmentAtoms } from "../../src/state/threadCommands.ts";
 import type { FakeHost, FakeHostOptions, FakeSessionOverride } from "../FakeHost.ts";
 import { Client, Host, doStep, expectStep } from "./Actors.ts";
 import {
@@ -83,11 +87,18 @@ const makeRuntimeBundle = Effect.fn("CommandsStory.makeRuntimeBundle")(function*
   projectAtom: (ref: ScopedProjectRef) => Atom.Atom<EnvironmentProject | null>,
 ) {
   const atomRuntime = yield* makeAtomRuntime(state);
+  const emptySnapshotAtom = Atom.make<OrchestrationV2ShellSnapshot | null>(null);
+  const emptyHistoryAtom = Atom.make(undefined);
   return {
     atomRuntime,
     sessions: createEnvironmentSessionAtoms(atomRuntime),
     peerLinks: createPeerLinkEnvironmentAtoms(atomRuntime),
     projects: createProjectEnvironmentAtoms(atomRuntime, { projectAtom }),
+    threads: createThreadEnvironmentAtoms(
+      atomRuntime,
+      () => emptySnapshotAtom,
+      () => emptyHistoryAtom,
+    ),
   };
 });
 
@@ -102,6 +113,7 @@ const commandsStore = createStoryStore(() => ({
   sessionGates: new Map<EnvironmentId, SessionGate>(),
   pendingAuth: new Map<EnvironmentId, Fiber.Fiber<void, EnvironmentAuthorizationError>>(),
   peerLinksHosts: new Map<EnvironmentId, PeerLinksHost>(),
+  threadCommandPayloads: new Map<EnvironmentId, Array<OrchestrationV2Command>>(),
   projectFilesHosts: new Map<EnvironmentId, ProjectFilesHost>(),
   pendingScratch: undefined as
     | Fiber.Fiber<Exit.Exit<EnvironmentProject, unknown>, never>
@@ -463,6 +475,64 @@ export const Commands = {
         }
         if (options?.expectLinks !== undefined) {
           yield* expectPeerLinksList(state, ctx, hostRef, options.expectLinks);
+        }
+      }),
+    ),
+
+  serveThreadCommands: (hostRef: HostRef): StoryStep =>
+    step(`serve orchestration dispatchCommand on ${hostRef.environmentId}`, (state, ctx) => {
+      const payloads: Array<OrchestrationV2Command> = [];
+      ctx.threadCommandPayloads.set(hostRef.environmentId, payloads);
+      state
+        .host(hostRef)
+        .setRpcHandler(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, ({ socket, request }) =>
+          Effect.sync(() => {
+            payloads.push(request.payload as OrchestrationV2Command);
+            socket.sendExitSuccess(request.id, { sequence: payloads.length });
+          }),
+        );
+    }),
+
+  promoteSideChat: (
+    hostRef: HostRef,
+    input: Extract<OrchestrationV2Command, { type: "thread.side-chat.promote" }>,
+    options?: { readonly denied?: AuthEnvironmentScope },
+  ): StoryStep =>
+    step(`threadCommands.promoteSideChat on ${hostRef.environmentId}`, (state, ctx) =>
+      Effect.gen(function* () {
+        const payloads = requireEntry(
+          ctx.threadCommandPayloads,
+          hostRef.environmentId,
+          "No thread command host",
+        );
+        const beforeCount = payloads.length;
+        const beforeSent = state
+          .host(hostRef)
+          .sockets[0]!.sentRequests(ORCHESTRATION_V2_WS_METHODS.dispatchCommand).length;
+        const exit = yield* Effect.exit(
+          ctx.runtime.threads.promoteSideChat.run(state.atomRegistry, {
+            environmentId: hostRef.environmentId,
+            input,
+          }),
+        );
+        if (options?.denied !== undefined) {
+          expect(exit._tag).toBe("Failure");
+          if (exit._tag === "Failure") {
+            expect(Cause.squash(exit.cause)).toMatchObject({
+              _tag: "EnvironmentAuthorizationError",
+              requiredPermission: options.denied,
+              requiredScope: options.denied,
+            });
+          }
+          expect(payloads).toHaveLength(beforeCount);
+          expect(
+            state
+              .host(hostRef)
+              .sockets[0]!.sentRequests(ORCHESTRATION_V2_WS_METHODS.dispatchCommand),
+          ).toHaveLength(beforeSent);
+        } else {
+          expect(exit._tag).toBe("Success");
+          expect(payloads.slice(beforeCount)).toEqual([input]);
         }
       }),
     ),

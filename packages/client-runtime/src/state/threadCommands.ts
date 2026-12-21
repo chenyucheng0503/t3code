@@ -3,6 +3,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import {
+  ORCHESTRATION_V2_WS_METHODS,
   WS_METHODS,
   type EnvironmentId,
   type OrchestrationV2Command,
@@ -303,10 +304,14 @@ export function createThreadEnvironmentAtoms<R, E>(
     stopSession: threadCommand("stop-session", stopThreadSession),
     forkFromRun: threadCommand("fork-from-run", forkThreadFromRun, (input) => input.sourceThreadId),
     forkSideChat: threadCommand("fork-side-chat", forkSideChat, (input) => input.sourceThreadId),
-    promoteSideChat: threadCommand(
-      "promote-side-chat",
-      (input: Extract<OrchestrationV2Command, { type: "thread.side-chat.promote" }>) =>
-        promoteSideChat(input),
+    promoteSideChat: inThreadOrder(
+      createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:commands:thread:promote-side-chat",
+        tag: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+        execute: (input: Extract<OrchestrationV2Command, { type: "thread.side-chat.promote" }>) =>
+          promoteSideChat(input),
+      }),
+      (input) => input.threadId,
     ),
     mergeBack: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:merge-back",

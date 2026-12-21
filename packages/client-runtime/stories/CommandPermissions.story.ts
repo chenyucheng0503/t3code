@@ -8,6 +8,7 @@ import {
   AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
   AuthTerminalOperateScope,
+  CommandId,
   EnvironmentId,
   ScheduledTaskId,
   ThreadId,
@@ -276,6 +277,40 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
       ),
     );
   });
+
+  it.effect(
+    "guards threadCommands.promoteSideChat with orchestration:operate through the real runtime",
+    () => {
+      const target = Commands.host("target-promote", { label: "Promote Host" });
+      const other = Commands.host("other-promote", { label: "Other Promote Host" });
+      const threadId = ThreadId.make("side-chat-thread");
+
+      const promoteInput = (commandId: string) =>
+        ({
+          type: "thread.side-chat.promote",
+          commandId: CommandId.make(commandId),
+          threadId,
+        }) as const;
+
+      return Story.make({ name: "permissions-thread-promote-side-chat", hosts: [target, other] })(
+        Commands.serveThreadCommands(target),
+        Commands.serveThreadCommands(other),
+        Commands.connect(target),
+        Commands.connect(other),
+        Commands.grant(other, [AuthOrchestrationOperateScope]),
+        Commands.grant(target, [AuthOrchestrationReadScope]),
+        Commands.promoteSideChat(target, promoteInput("promote-denied"), {
+          denied: AuthOrchestrationOperateScope,
+        }),
+        Commands.grant(target, [AuthOrchestrationOperateScope]),
+        Commands.promoteSideChat(target, promoteInput("promote-allowed")),
+        Commands.grant(other, [AuthOrchestrationReadScope]),
+        Commands.promoteSideChat(other, promoteInput("promote-other-denied"), {
+          denied: AuthOrchestrationOperateScope,
+        }),
+      );
+    },
+  );
 
   it.effect(
     "rejects direct requestGuarded and runStreamGuarded calls outside RpcPermissionGuard before socket",

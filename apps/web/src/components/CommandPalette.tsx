@@ -78,6 +78,7 @@ import {
   LinkIcon,
   MessageSquareIcon,
   PaletteIcon,
+  PanelLeftIcon,
   RotateCcwIcon,
   SettingsIcon,
   MonitorIcon,
@@ -126,6 +127,7 @@ import {
   promptLinkRepositoryOf,
 } from "./promptLinks/copyPromptLink";
 import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
+import { collapseAppSidebar } from "./AppSidebarLayout";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
@@ -542,6 +544,9 @@ function OpenCommandPaletteDialog(props: {
   const clientSettings = useClientSettings(selectCommandPaletteClientSettings);
   const boringSidebarEnabled = useClientSettings((settings) =>
     settings.labsWarningAccepted ? settings.boringSidebarEnabled : null,
+  );
+  const sidebarHoverRevealEnabled = useClientSettings(
+    (settings) => settings.sidebarHoverRevealEnabled,
   );
   const moveWorkspace = useAtomCommand(projectEnvironment.moveThreadWorkspace, {
     reportFailure: false,
@@ -2008,6 +2013,27 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push(changeAppearanceItem);
 
   actionItems.push(themeEditorItem);
+
+  actionItems.push({
+    kind: "action",
+    value: "action:toggle-sidebar-hover-reveal",
+    title: sidebarHoverRevealEnabled
+      ? gt`Turn off hover-to-reveal sidebar`
+      : gt`Turn on hover-to-reveal sidebar`,
+    searchTerms: [
+      "toggle hover sidebar",
+      "auto hide sidebar",
+      "autohide sidebar",
+      "peek sidebar",
+      gt`Reveal sidebar on hover`,
+    ],
+    icon: <PanelLeftIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      const next = !sidebarHoverRevealEnabled;
+      if (next) collapseAppSidebar();
+      await updateClientSettings({ sidebarHoverRevealEnabled: next });
+    },
+  });
 
   if (boringSidebarEnabled !== null) {
     actionItems.push({

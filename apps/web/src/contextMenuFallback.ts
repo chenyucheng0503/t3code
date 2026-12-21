@@ -265,14 +265,40 @@ interface SubmenuSafePolygon {
 }
 
 let activeContextMenuDismiss: ((restoreFocus?: boolean) => void) | null = null;
+let externalContextMenuCount = 0;
+const contextMenuOpenListeners = new Set<() => void>();
+
+function emitContextMenuOpenChange(): void {
+  for (const listener of contextMenuOpenListeners) listener();
+}
 
 export function isContextMenuOpen(): boolean {
-  return activeContextMenuDismiss !== null;
+  return activeContextMenuDismiss !== null || externalContextMenuCount > 0;
+}
+
+export function subscribeContextMenuOpen(listener: () => void): () => void {
+  contextMenuOpenListeners.add(listener);
+  return () => {
+    contextMenuOpenListeners.delete(listener);
+  };
+}
+
+export async function trackExternalContextMenu<T>(promise: Promise<T>): Promise<T> {
+  externalContextMenuCount += 1;
+  emitContextMenuOpenChange();
+  try {
+    return await promise;
+  } finally {
+    externalContextMenuCount = Math.max(0, externalContextMenuCount - 1);
+    emitContextMenuOpenChange();
+  }
 }
 
 export function dismissContextMenu(restoreFocus = true): void {
+  const hadMenu = activeContextMenuDismiss !== null;
   activeContextMenuDismiss?.(restoreFocus);
   activeContextMenuDismiss = null;
+  if (hadMenu) emitContextMenuOpenChange();
 }
 
 export function showContextMenuFallback<T extends string>(
@@ -326,6 +352,7 @@ export function showContextMenuFallback<T extends string>(
       stopSafePolygonFromLevel(0);
       if (activeContextMenuDismiss === dismiss) {
         activeContextMenuDismiss = null;
+        emitContextMenuOpenChange();
       }
       ownerDocument.removeEventListener("keydown", onKeyDown, true);
       ownerDocument.removeEventListener("pointerdown", onPointerDown, true);
@@ -784,6 +811,7 @@ export function showContextMenuFallback<T extends string>(
     openMenu(items, position?.x ?? 0, position?.y ?? 0, 0);
     menuButton?.setAttribute("aria-expanded", "true");
     activeContextMenuDismiss = dismiss;
+    emitContextMenuOpenChange();
     // A keyboard-opened menu starts on its first action, a pointer-opened one on the menu itself.
     // Without a source, guess from :focus-visible, which screen reader browse mode does not set.
     // Text fields always match :focus-visible, so they say nothing about how the menu opened.

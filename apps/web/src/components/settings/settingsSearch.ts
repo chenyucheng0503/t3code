@@ -594,6 +594,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("hide fold running monitoring threads inbox sidebar shelf")],
   },
   {
+    id: "sidebar-hover-reveal",
+    title: msg("Reveal sidebar on hover"),
+    to: "/settings/general",
+    searchTerms: [msg("hover peek auto hide autohide collapse edge overlay drawer slide sidebar")],
+  },
+  {
     id: "boring-sidebar",
     title: msg("Boring sidebar (group by project)"),
     to: "/settings/labs",

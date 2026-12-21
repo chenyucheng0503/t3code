@@ -6662,6 +6662,9 @@
   "8253bf01dd74b3f5": "Gå till fil",
   "a98430e73239726f": "Lägg till projekt",
   "5e80a98bcdfca4b7": "Öppna WSL-mapp",
+  "fd20f195885b3572": "Turn off hover-to-reveal sidebar",
+  "d80cb60d22f1d5ca": "Turn on hover-to-reveal sidebar",
+  "e0e129fe3a08d7c5": "Reveal sidebar on hover",
   "62b66356b58cb841": "Öppna pull requests",
   "6e63446be265174c": "Öppna ärenden",
   "c239ef746faef305": "Använd T3 Code i en annan app (MCP)",
@@ -19119,6 +19122,7 @@
   "dc07aa37cbf0c321": "Projektgruppering",
   "2d56fec612cd7754": "Återställ projektordning till standard",
   "a5169b903d6a9126": "Återställ avsnittet Arbetar till standard",
+  "3e865c69aa98355a": "Reset hover-to-reveal sidebar to default",
   "3ab816eed991790d": "Bekräftelser",
   "4eb6ec087020ac5a": "Återställ bekräftelse vid lossning till standard",
   "9bbc5272ef9e9c14": "Bekräfta lossning av trådar",
@@ -19253,6 +19257,7 @@
   "83ca942c7163904f": "Slå ihop matchande repon från olika miljöer.",
   "609da998ca13521e": "Ordningen på projekt i sidofältets projektväljare och kommandopaletten.",
   "b4c541137a76b351": "Fäll in arbetande och övervakande trådar i avsnittet Arbetar. De återvänder överst i inkorgen när de behöver dig. Det enkla sidofältet i Labs har inget avsnitt Arbetar.",
+  "1f60ec21b00cbbb1": "When collapsed, move the pointer to the left edge of the window to slide the sidebar open as an overlay.",
   "e815f49e5abedcfd": "Fråga innan en tråd lossas från avsnittet för fästa trådar.",
   "41210f99adeeba78": "Kräv ett andra klick på arkiveringsåtgärden innan en tråd arkiveras.",
   "84f3d2cefc8d2a74": "Fråga innan en tråd och dess chatthistorik tas bort.",
@@ -21181,6 +21186,7 @@
   "79cc709a153be9b7": "användning kvot hastighetsbegränsning återställning vakna återhämta fortsätt",
   "97159b8f9c3349a4": "användning kvot hastighetsbegränsning återställning återhämta fortsätt",
   "cac7d70a0cd22347": "dölj fäll ihop pågående bevakning trådar inkorg sidofält hylla",
+  "70eac0b1b98c90f6": "hover peek auto hide autohide collapse edge overlay drawer slide sidebar",
   "743dda5e37bdd614": "beta mappar projektträd klassiskt sidofält",
   "43eeee8c6cc810b8": "beta enkelt sidofält mapprader flera rader gren pull request detaljer",
   "87826b0c9c56666e": "dölj verktygsanrop kommandon redigeringar sökningar arbetslogg aktivitet tyst chatt zen bara slutliga svar",
@@ -23786,11 +23792,21 @@
     " i inställningarna för versionshantering."
   ],
   "a21254b9f28477f8": [["label"], "-konto för ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Standard (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Standard (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Standard",
   "9074ac3bf0bf490a": [
     "Den här inloggningen är inte längre inloggad, så ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " använder standardkontot."
   ],
   "4e1b110c75783939": "Ta bort åsidosättning",

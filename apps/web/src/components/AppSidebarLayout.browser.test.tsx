@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
 
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { act, render, stubGlobal } from "../../test/render";
 import { SidebarFooter, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./ui/sidebar";
 import { __setClientSettingsForTests } from "../hooks/useSettings";
@@ -19,7 +20,7 @@ vi.mock(import("../state/server"), async (original) => {
 // The thread list needs live environments; the shortcut lives in the shell around it.
 vi.mock(import("./Sidebar"), () => ({ default: (() => null) as never }));
 
-import { AppSidebarLayout } from "./AppSidebarLayout";
+import { AppSidebarLayout, collapseAppSidebar } from "./AppSidebarLayout";
 
 describe("sidebar toggle shortcut", () => {
   it("leaves the key to a focused terminal when its rule excludes terminalFocus", async () => {
@@ -122,4 +123,35 @@ it("disables macOS window dragging in native fullscreen and restores it on exit"
   expect(region()).not.toBe("drag");
   await act(() => setFullscreen(false));
   expect(region()).toBe("drag");
+});
+
+it("wires sidebarHoverRevealEnabled and collapseAppSidebar in AppSidebarLayout", async () => {
+  await page.viewport(1280, 800);
+  localStorage.removeItem("chat_thread_sidebar_open");
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarHoverRevealEnabled: true });
+  try {
+    await using screen = await render(
+      <AppSidebarLayout>
+        <button type="button">Workspace content</button>
+      </AppSidebarLayout>,
+    );
+    const wrapper = screen.container.querySelector<HTMLElement>('[data-slot="sidebar-wrapper"]')!;
+    expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
+
+    await act(() => collapseAppSidebar());
+    expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed");
+
+    const hoverZone = screen.container.querySelector<HTMLElement>(
+      '[data-slot="sidebar-hover-zone"]',
+    )!;
+    expect(hoverZone).not.toBeNull();
+    await userEvent.hover(hoverZone);
+    await vi.waitFor(() => {
+      expect(wrapper.getAttribute("data-sidebar-peeking")).toBe("true");
+    });
+    expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed");
+  } finally {
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    localStorage.removeItem("chat_thread_sidebar_open");
+  }
 });

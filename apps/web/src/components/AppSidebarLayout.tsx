@@ -34,6 +34,7 @@ import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../termina
 import { cn, isMacPlatform } from "../lib/utils";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { useClientSettings, useEnvironmentIdentificationMode } from "../hooks/useSettings";
+import { useStableCallback } from "../hooks/useStableCallback";
 import {
   PanelAnimationSuppressionProvider,
   usePanelAnimationSettings,
@@ -82,6 +83,11 @@ function readViewportWidth(): number {
 
 // Cache the synchronous fullscreen IPC read until subscription.
 let windowFullscreenSnapshot: boolean | null = null;
+let collapseDesktopSidebar: (() => void) | null = null;
+
+export function collapseAppSidebar(): void {
+  collapseDesktopSidebar?.();
+}
 
 function macosDesktopBridge() {
   if (!isMacPlatform(navigator.platform)) return null;
@@ -300,9 +306,13 @@ function registerThreadUndoCommands(
 function registerAppShellCommands(router: AnyRouter, shellElement: Element): () => void {
   // The provider mirrors the visibility it renders onto its wrapper, so the
   // committed state is readable when a key arrives.
-  const readSidebarVisible = () =>
-    shellElement.closest('[data-slot="sidebar-wrapper"]')?.getAttribute("data-sidebar-state") ===
-    "expanded";
+  const readSidebarVisible = () => {
+    const wrapper = shellElement.closest('[data-slot="sidebar-wrapper"]');
+    return (
+      wrapper?.getAttribute("data-sidebar-state") === "expanded" ||
+      wrapper?.getAttribute("data-sidebar-peeking") === "true"
+    );
+  };
   const disposers = [
     registerThreadUndoCommands(router, readSidebarVisible),
     registerNavigationHistoryCommands(router),
@@ -323,14 +333,35 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   const router = useRouter();
   const usagePageOpen = useLocation({ select: (location) => location.pathname === "/usage" });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const { toggleSidebar } = useSidebar();
+  const {
+    isMobile,
+    notifyHoverControlEnter,
+    notifyHoverControlLeave,
+    open,
+    peeking,
+    setOpen,
+    toggleSidebar,
+  } = useSidebar();
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   const isSidebarVisible = useSidebarVisibility();
+  const isSidebarShown = isSidebarVisible || peeking;
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
   const shortcutLabel = shortcutLabelForCommand(keybindings, "sidebar.toggle", {
     context: { usagePageOpen },
   });
+  const collapseIfPinned = useStableCallback(() => {
+    if (!isMobile && open) setOpen(false);
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- exposes the desktop sidebar collapse action to Settings and Command Palette outside SidebarProvider
+  useEffect(() => {
+    if (!showSidebar) return;
+    collapseDesktopSidebar = collapseIfPinned;
+    return () => {
+      if (collapseDesktopSidebar === collapseIfPinned) collapseDesktopSidebar = null;
+    };
+  }, [collapseIfPinned, showSidebar]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window keydown listener that toggles the sidebar on its shortcut
   useEffect(() => {
@@ -395,15 +426,17 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
         mobileSidebarSheetMounted && "hidden",
       )}
       data-sidebar-control=""
+      onPointerEnter={notifyHoverControlEnter}
+      onPointerLeave={notifyHoverControlLeave}
     >
       {showSidebar ? (
         <SharedTooltipTrigger
           render={
             <SidebarTrigger
-              variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
+              variant={isSidebarShown && stageBackdropVariant ? "media-navigation" : "ghost"}
               className={cn(
                 "pointer-events-auto",
-                isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
+                isSidebarShown && stageBackdropVariant && "relative top-auto translate-y-0",
               )}
               aria-label={gt`Toggle main sidebar`}
             />
@@ -449,6 +482,9 @@ export function AppSidebarLayout({
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
   const [brandWidth, setBrandWidth] = useState(0);
   const interfaceFontSize = useClientSettings((settings) => settings.fontSizeInterface);
+  const sidebarHoverRevealEnabled = useClientSettings(
+    (settings) => settings.sidebarHoverRevealEnabled,
+  );
   const sidebarMinimumWidth = resolveThreadSidebarMinimumWidth(brandWidth, interfaceFontSize);
   const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(viewportWidth, sidebarMinimumWidth);
   const resetSidebarWidth = () => {
@@ -480,6 +516,8 @@ export function AppSidebarLayout({
         className="h-dvh! min-h-0!"
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
         data-window-fullscreen={isWindowFullscreen ? "" : undefined}
+        hoverReveal={sidebarHoverRevealEnabled}
+        hoverRevealBlocked={isAppModalPage(renderedPathname)}
         storageKey="chat_thread_sidebar_open"
         style={sidebarProviderStyle}
       >

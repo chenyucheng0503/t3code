@@ -46,6 +46,7 @@ import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
 import { AboutVersionTitle } from "./AboutVersionTitle";
+import { collapseAppSidebar } from "../AppSidebarLayout";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import { ProjectOrderSetting } from "./ProjectOrderList";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
@@ -549,6 +550,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarWorkingShelfEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled
       ? [gt`Working section`]
       : []),
+    ...(settings.sidebarHoverRevealEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarHoverRevealEnabled
+      ? [gt`Reveal sidebar on hover`]
+      : []),
     ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays
       ? [gt`Auto-settle inactive threads`]
       : []),
@@ -773,6 +777,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
+      sidebarHoverRevealEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarHoverRevealEnabled,
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
@@ -1006,6 +1011,39 @@ export function GeneralSettingsPanel() {
                 updateSettings({ sidebarWorkingShelfEnabled: Boolean(checked) })
               }
               aria-label={gt`Working section`}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("sidebar-hover-reveal")}
+          description={
+            <T>
+              When collapsed, move the pointer to the left edge of the window to slide the sidebar
+              open as an overlay.
+            </T>
+          }
+          resetAction={
+            settings.sidebarHoverRevealEnabled !==
+            DEFAULT_UNIFIED_SETTINGS.sidebarHoverRevealEnabled ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset hover-to-reveal sidebar to default`}
+                onClick={() =>
+                  updateSettings({
+                    sidebarHoverRevealEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarHoverRevealEnabled,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.sidebarHoverRevealEnabled}
+              onCheckedChange={(checked) => {
+                const enabled = Boolean(checked);
+                updateSettings({ sidebarHoverRevealEnabled: enabled });
+                if (enabled) collapseAppSidebar();
+              }}
+              aria-label={gt`Reveal sidebar on hover`}
             />
           }
         />

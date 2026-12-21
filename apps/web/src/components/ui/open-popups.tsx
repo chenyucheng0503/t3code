@@ -4,7 +4,23 @@ type PopupActionsRef = RefObject<{ close: () => void } | null>;
 
 // One entry per mounted popup; a submenu's popup shares its root menu's actions.
 const openPopups = new Set<{ actionsRef: PopupActionsRef }>();
+const openPopupListeners = new Set<() => void>();
 const PopupActionsContext = createContext<PopupActionsRef | null>(null);
+
+function emitOpenPopupsChange(): void {
+  for (const listener of openPopupListeners) listener();
+}
+
+export function hasOpenPopups(): boolean {
+  return openPopups.size > 0;
+}
+
+export function subscribeOpenPopups(listener: () => void): () => void {
+  openPopupListeners.add(listener);
+  return () => {
+    openPopupListeners.delete(listener);
+  };
+}
 
 /**
  * Popups sit above dialogs so they can open inside one. A dialog opened from the keyboard gets no
@@ -32,8 +48,10 @@ export function OpenPopupRegistration(): null {
     if (!actionsRef) return;
     const entry = { actionsRef };
     openPopups.add(entry);
+    emitOpenPopupsChange();
     return () => {
       openPopups.delete(entry);
+      emitOpenPopupsChange();
     };
   }, [actionsRef]);
   return null;

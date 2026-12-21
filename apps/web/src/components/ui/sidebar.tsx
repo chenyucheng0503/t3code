@@ -26,7 +26,15 @@ import {
   setLocalStorageItem,
   writeLocalStorageValue,
 } from "~/hooks/useLocalStorage";
-import { resolveSidebarState, type ResponsiveSidebarState } from "./sidebarState";
+import {
+  canSidebarHoverReveal,
+  resolveSidebarState,
+  SIDEBAR_HOVER_CLOSE_DELAY_MS,
+  SIDEBAR_HOVER_OPEN_DELAY_MS,
+  type ResponsiveSidebarState,
+} from "./sidebarState";
+import { hasOpenPopups, subscribeOpenPopups } from "./open-popups";
+import { isContextMenuOpen, subscribeContextMenuOpen } from "~/contextMenuFallback";
 import * as Schema from "effect/Schema";
 import { announceSidebarVisibility } from "~/lib/accessibilityAnnouncements";
 
@@ -40,6 +48,9 @@ type SidebarContextProps = {
   state: ResponsiveSidebarState;
   open: boolean;
   setOpen: (open: boolean) => void;
+  peeking: boolean;
+  setPeeking: (peeking: boolean) => void;
+  hoverReveal: boolean;
   openMobile: boolean;
   mobileSheetMounted: boolean;
   setMobileSheetMounted: (mounted: boolean) => void;
@@ -48,6 +59,8 @@ type SidebarContextProps = {
   toggleSidebar: () => void;
   /** Runs before the desktop sidebar collapses. */
   onCollapse: (listener: () => void) => () => void;
+  notifyHoverControlEnter: (event: React.PointerEvent<HTMLElement>) => void;
+  notifyHoverControlLeave: (event: React.PointerEvent<HTMLElement>) => void;
 };
 
 type SidebarResizableOptions = {
@@ -93,6 +106,7 @@ const SidebarContext = React.createContext<SidebarContextProps | null>(null);
 // Unchanged by open and close, so the thread list does not re-render every row on each toggle.
 const SidebarMobileContext = React.createContext<SidebarMobileContextProps | null>(null);
 const SidebarInstanceContext = React.createContext<SidebarInstanceContextProps | null>(null);
+const SidebarHoverControllerContext = React.createContext<SidebarHoverController | null>(null);
 
 function useSidebar() {
   const context = React.use(SidebarContext);
@@ -153,9 +167,36 @@ function moveFocusOutOfCollapsingSidebar() {
   trigger?.focus({ preventScroll: true });
 }
 
+function blurFocusInsidePeekingSidebar() {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement)) return;
+  const sidebar = active.closest<HTMLElement>(
+    '[data-slot="sidebar"][data-collapsible-mode="offcanvas"][data-peeking="true"]',
+  );
+  if (sidebar) active.blur();
+}
+
+const HOVER_KEEP_OVERLAY_SELECTOR =
+  '[data-sidebar-control], [data-slot="menu-popup"], [data-slot="popover-popup"], [data-slot="select-popup"], [data-slot="combobox-popup"], [data-context-menu="true"]';
+const BLOCKING_MODAL_SELECTOR =
+  '[data-slot="dialog-popup"], [data-slot="alert-dialog-popup"], [data-slot="command-dialog-popup"], [data-slot="command-overlay-popup"]';
+const EDITABLE_FOCUS_SELECTOR =
+  'input, textarea, select, [contenteditable="true"], [contenteditable=""]';
+
+function isHoverMousePointer(pointerType: string): boolean {
+  return pointerType !== "touch" && pointerType !== "pen";
+}
+
+function isPointInsideElement(element: HTMLElement | null, x: number, y: number): boolean {
+  if (!element) return false;
+  const rect = element.getBoundingClientRect();
+  return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+}
+
 interface SidebarOpenState {
   readonly open: boolean;
   readonly openMobile: boolean;
+  readonly peeking: boolean;
 }
 
 /** Per-provider open state, kept outside React so shortcuts can toggle it at event time. */
@@ -163,6 +204,7 @@ function createSidebarOpenStore(defaultOpen: boolean, storageKey: string | undef
   let state: SidebarOpenState = {
     open: readStoredSidebarOpen(storageKey) ?? defaultOpen,
     openMobile: false,
+    peeking: false,
   };
   const listeners = new Set<() => void>();
   const collapseListeners = new Set<() => void>();
@@ -175,14 +217,25 @@ function createSidebarOpenStore(defaultOpen: boolean, storageKey: string | undef
       for (const listener of collapseListeners) listener();
       moveFocusOutOfCollapsingSidebar();
     }
-    if (open !== state.open) {
-      if (!isMobileViewport()) announceSidebarVisibility(open, m);
-      publish({ ...state, open });
+    if (open !== state.open || state.peeking) {
+      if (open !== state.open && !isMobileViewport()) announceSidebarVisibility(open, m);
+      publish({ ...state, open, peeking: false });
     }
     if (storageKey) writeLocalStorageValue(storageKey, open, defaultOpen, Schema.Boolean);
   };
+  const setPeeking = (peeking: boolean) => {
+    const nextPeeking = peeking && !state.open && !isMobileViewport();
+    if (!nextPeeking && state.peeking) {
+      blurFocusInsidePeekingSidebar();
+    }
+    if (nextPeeking !== state.peeking) {
+      publish({ ...state, peeking: nextPeeking });
+    }
+  };
   const setOpenMobile = (openMobile: boolean) => {
-    if (openMobile !== state.openMobile) publish({ ...state, openMobile });
+    if (openMobile !== state.openMobile || (openMobile && state.peeking)) {
+      publish({ ...state, openMobile, peeking: openMobile ? false : state.peeking });
+    }
   };
   return {
     subscribe: (listener: () => void) => {
@@ -193,6 +246,7 @@ function createSidebarOpenStore(defaultOpen: boolean, storageKey: string | undef
     },
     getSnapshot: () => state,
     setOpen,
+    setPeeking,
     setOpenMobile,
     toggle: () => (isMobileViewport() ? setOpenMobile(!state.openMobile) : setOpen(!state.open)),
     onCollapse: (listener: () => void) => {
@@ -204,8 +258,266 @@ function createSidebarOpenStore(defaultOpen: boolean, storageKey: string | undef
   };
 }
 
+type SidebarOpenStore = ReturnType<typeof createSidebarOpenStore>;
+
+function createSidebarHoverController(store: SidebarOpenStore) {
+  let wrapperEl: HTMLDivElement | null = null;
+  let openTimer: number | null = null;
+  let closeTimer: number | null = null;
+  let pointerInside = false;
+  let pointerDownInside = false;
+  let fileDragInside = false;
+  let hoverReveal = false;
+  let hoverRevealBlocked = false;
+  let isMobile = false;
+
+  const clearOpenTimer = () => {
+    if (openTimer !== null) {
+      window.clearTimeout(openTimer);
+      openTimer = null;
+    }
+  };
+
+  const clearCloseTimer = () => {
+    if (closeTimer !== null) {
+      window.clearTimeout(closeTimer);
+      closeTimer = null;
+    }
+  };
+
+  const clearTimers = () => {
+    clearOpenTimer();
+    clearCloseTimer();
+  };
+
+  const getSidebarContainer = () =>
+    wrapperEl?.querySelector<HTMLElement>(
+      '[data-slot="sidebar"][data-side="left"] [data-slot="sidebar-container"]',
+    ) ?? null;
+
+  const getControlElement = () =>
+    wrapperEl?.querySelector<HTMLElement>("[data-sidebar-control]") ?? null;
+
+  const isModalOpen = () =>
+    hoverRevealBlocked || document.querySelector(BLOCKING_MODAL_SELECTOR) !== null;
+
+  const canPeekNow = () => hoverReveal && !isMobile && !store.getSnapshot().open && !isModalOpen();
+
+  const isInsideKeepArea = (target: EventTarget | null) => {
+    if (!(target instanceof Element)) return false;
+    if (getSidebarContainer()?.contains(target)) return true;
+    return target.closest(HOVER_KEEP_OVERLAY_SELECTOR) !== null;
+  };
+
+  const hasEditableFocusInsideSidebar = () => {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement)) return false;
+    const container = getSidebarContainer();
+    if (!container?.contains(active)) return false;
+    return active.matches(EDITABLE_FOCUS_SELECTOR);
+  };
+
+  const hasKeepOpenHold = () =>
+    pointerInside ||
+    pointerDownInside ||
+    fileDragInside ||
+    hasOpenPopups() ||
+    isContextMenuOpen() ||
+    hasEditableFocusInsideSidebar();
+
+  const dismissPeek = () => {
+    clearTimers();
+    pointerInside = false;
+    pointerDownInside = false;
+    fileDragInside = false;
+    store.setPeeking(false);
+  };
+
+  const scheduleClose = () => {
+    clearOpenTimer();
+    if (!store.getSnapshot().peeking || hasKeepOpenHold()) return;
+    clearCloseTimer();
+    closeTimer = window.setTimeout(() => {
+      closeTimer = null;
+      if (!hasKeepOpenHold()) {
+        store.setPeeking(false);
+      }
+    }, SIDEBAR_HOVER_CLOSE_DELAY_MS);
+  };
+
+  const recheckClose = () => {
+    if (!store.getSnapshot().peeking) return;
+    if (isModalOpen()) {
+      dismissPeek();
+      return;
+    }
+    if (!hasKeepOpenHold()) {
+      scheduleClose();
+    }
+  };
+
+  return {
+    setWrapperElement: (node: HTMLDivElement | null) => {
+      wrapperEl = node;
+    },
+    syncConfig: (next: {
+      hoverReveal: boolean;
+      hoverRevealBlocked: boolean;
+      isMobile: boolean;
+      open: boolean;
+    }) => {
+      hoverReveal = next.hoverReveal;
+      hoverRevealBlocked = next.hoverRevealBlocked;
+      isMobile = next.isMobile;
+      if (!hoverReveal || hoverRevealBlocked || isMobile || next.open) {
+        dismissPeek();
+      }
+    },
+    dispose: () => {
+      clearTimers();
+    },
+    attachPeekingListeners: () => {
+      const onWindowPointerDown = (event: PointerEvent) => {
+        if (!store.getSnapshot().peeking) return;
+        if (!isInsideKeepArea(event.target)) {
+          dismissPeek();
+        }
+      };
+      const onWindowPointerUp = (event: PointerEvent) => {
+        if (!pointerDownInside) return;
+        pointerDownInside = false;
+        const stillInside =
+          isPointInsideElement(getSidebarContainer(), event.clientX, event.clientY) ||
+          isPointInsideElement(getControlElement(), event.clientX, event.clientY);
+        pointerInside = stillInside;
+        if (!stillInside) {
+          scheduleClose();
+        }
+      };
+      const onWindowKeyDown = (event: KeyboardEvent) => {
+        if (
+          event.key !== "Escape" ||
+          event.defaultPrevented ||
+          !store.getSnapshot().peeking ||
+          hasOpenPopups() ||
+          isContextMenuOpen() ||
+          hasEditableFocusInsideSidebar() ||
+          isModalOpen()
+        ) {
+          return;
+        }
+        dismissPeek();
+      };
+      const onWindowBlur = () => {
+        if (!store.getSnapshot().peeking || isContextMenuOpen()) return;
+        dismissPeek();
+      };
+      const onWindowDragEnd = () => {
+        if (!fileDragInside) return;
+        fileDragInside = false;
+        scheduleClose();
+      };
+      window.addEventListener("pointerdown", onWindowPointerDown, true);
+      window.addEventListener("pointerup", onWindowPointerUp, true);
+      window.addEventListener("pointercancel", onWindowPointerUp, true);
+      window.addEventListener("keydown", onWindowKeyDown);
+      window.addEventListener("blur", onWindowBlur);
+      window.addEventListener("dragend", onWindowDragEnd);
+      const stopPopups = subscribeOpenPopups(recheckClose);
+      const stopContextMenu = subscribeContextMenuOpen(recheckClose);
+      return () => {
+        window.removeEventListener("pointerdown", onWindowPointerDown, true);
+        window.removeEventListener("pointerup", onWindowPointerUp, true);
+        window.removeEventListener("pointercancel", onWindowPointerUp, true);
+        window.removeEventListener("keydown", onWindowKeyDown);
+        window.removeEventListener("blur", onWindowBlur);
+        window.removeEventListener("dragend", onWindowDragEnd);
+        stopPopups();
+        stopContextMenu();
+      };
+    },
+    onHoverZonePointerEnter: (event: React.PointerEvent<HTMLElement>) => {
+      if (!isHoverMousePointer(event.pointerType) || event.buttons !== 0) return;
+      if (!canPeekNow()) return;
+      clearCloseTimer();
+      if (store.getSnapshot().peeking) return;
+      clearOpenTimer();
+      openTimer = window.setTimeout(() => {
+        openTimer = null;
+        if (!canPeekNow()) return;
+        pointerInside = true;
+        store.setPeeking(true);
+      }, SIDEBAR_HOVER_OPEN_DELAY_MS);
+    },
+    onHoverZonePointerLeave: () => {
+      clearOpenTimer();
+    },
+    onHoverZoneDragEnter: (event: React.DragEvent<HTMLElement>) => {
+      if (!event.dataTransfer.types.includes("Files")) return;
+      if (!canPeekNow()) return;
+      clearTimers();
+      fileDragInside = true;
+      store.setPeeking(true);
+    },
+    onSidebarPointerEnter: (event: React.PointerEvent<HTMLElement>) => {
+      if (!store.getSnapshot().peeking || !isHoverMousePointer(event.pointerType)) return;
+      pointerInside = true;
+      clearCloseTimer();
+    },
+    onSidebarPointerLeave: (event: React.PointerEvent<HTMLElement>) => {
+      if (!store.getSnapshot().peeking || !isHoverMousePointer(event.pointerType)) return;
+      if (isInsideKeepArea(event.relatedTarget)) return;
+      pointerInside = false;
+      if (event.buttons !== 0) return;
+      scheduleClose();
+    },
+    onSidebarPointerDown: () => {
+      if (!store.getSnapshot().peeking) return;
+      pointerDownInside = true;
+      clearCloseTimer();
+    },
+    onSidebarFocusOut: (event: React.FocusEvent<HTMLElement>) => {
+      if (!store.getSnapshot().peeking) return;
+      if (isInsideKeepArea(event.relatedTarget)) return;
+      queueMicrotask(recheckClose);
+    },
+    onSidebarDragEnter: (event: React.DragEvent<HTMLElement>) => {
+      if (!store.getSnapshot().peeking || !event.dataTransfer.types.includes("Files")) return;
+      fileDragInside = true;
+      clearCloseTimer();
+    },
+    onSidebarDragLeave: (event: React.DragEvent<HTMLElement>) => {
+      if (!fileDragInside) return;
+      if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+      fileDragInside = false;
+      scheduleClose();
+    },
+    onSidebarDrop: () => {
+      if (!fileDragInside) return;
+      fileDragInside = false;
+      scheduleClose();
+    },
+    onControlPointerEnter: (event: React.PointerEvent<HTMLElement>) => {
+      if (!store.getSnapshot().peeking || !isHoverMousePointer(event.pointerType)) return;
+      pointerInside = true;
+      clearCloseTimer();
+    },
+    onControlPointerLeave: (event: React.PointerEvent<HTMLElement>) => {
+      if (!store.getSnapshot().peeking || !isHoverMousePointer(event.pointerType)) return;
+      if (isInsideKeepArea(event.relatedTarget)) return;
+      pointerInside = false;
+      if (event.buttons !== 0) return;
+      scheduleClose();
+    },
+  };
+}
+
+type SidebarHoverController = ReturnType<typeof createSidebarHoverController>;
+
 function SidebarProvider({
   defaultOpen = true,
+  hoverReveal = false,
+  hoverRevealBlocked = false,
   storageKey,
   className,
   style,
@@ -213,12 +525,16 @@ function SidebarProvider({
   ...props
 }: React.ComponentProps<"div"> & {
   defaultOpen?: boolean;
+  hoverReveal?: boolean;
+  hoverRevealBlocked?: boolean;
   storageKey?: string;
 }) {
   const isMobile = useMediaQuery(SIDEBAR_MOBILE_QUERY);
   const m = useStableCallback(useMessages());
+  const wrapperRef = React.useRef<HTMLDivElement | null>(null);
   const [store] = React.useState(() => createSidebarOpenStore(defaultOpen, storageKey, m));
-  const { open, openMobile } = React.useSyncExternalStore(
+  const [hoverController] = React.useState(() => createSidebarHoverController(store));
+  const { open, openMobile, peeking } = React.useSyncExternalStore(
     store.subscribe,
     store.getSnapshot,
     store.getSnapshot,
@@ -232,11 +548,34 @@ function SidebarProvider({
     setMobileSheetMounted(false);
   }
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs external hover timer controller config and dismisses peek when disabled, blocked, or pinned
+  React.useEffect(() => {
+    hoverController.syncConfig({ hoverReveal, hoverRevealBlocked, isMobile, open });
+  }, [hoverController, hoverReveal, hoverRevealBlocked, isMobile, open]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches window dismiss/guard listeners only while the sidebar is peeking
+  React.useEffect(() => {
+    if (!peeking) return;
+    return hoverController.attachPeekingListeners();
+  }, [hoverController, peeking]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the wrapper element and cancels pending hover timers on unmount
+  React.useEffect(() => {
+    hoverController.setWrapperElement(wrapperRef.current);
+    return () => {
+      hoverController.setWrapperElement(null);
+      hoverController.dispose();
+    };
+  }, [hoverController]);
+
   const state = resolveSidebarState({ isMobile, open, openMobile });
 
   const contextValue: SidebarContextProps = {
     isMobile,
     open,
+    peeking,
+    setPeeking: store.setPeeking,
+    hoverReveal,
     openMobile,
     mobileSheetMounted,
     setMobileSheetMounted,
@@ -245,29 +584,35 @@ function SidebarProvider({
     state,
     toggleSidebar: store.toggle,
     onCollapse: store.onCollapse,
+    notifyHoverControlEnter: hoverController.onControlPointerEnter,
+    notifyHoverControlLeave: hoverController.onControlPointerLeave,
   };
   const mobileContextValue = { isMobile, setOpenMobile: store.setOpenMobile };
 
   return (
     <SidebarContext value={contextValue}>
       <SidebarMobileContext value={mobileContextValue}>
-        <div
-          className={cn("group/sidebar-wrapper flex min-h-svh w-full", className)}
-          data-sidebar-state={state}
-          data-slot="sidebar-wrapper"
-          style={
-            {
-              "--sidebar-width": SIDEBAR_WIDTH,
-              "--sidebar-width-icon": SIDEBAR_WIDTH_ICON,
-              "--workspace-titlebar-content-left":
-                "calc(var(--workspace-controls-left) + var(--workspace-titlebar-control-size) + var(--workspace-titlebar-control-gap))",
-              ...style,
-            } as React.CSSProperties
-          }
-          {...props}
-        >
-          {children}
-        </div>
+        <SidebarHoverControllerContext value={hoverController}>
+          <div
+            ref={wrapperRef}
+            className={cn("group/sidebar-wrapper flex min-h-svh w-full", className)}
+            data-sidebar-peeking={peeking ? "true" : undefined}
+            data-sidebar-state={state}
+            data-slot="sidebar-wrapper"
+            style={
+              {
+                "--sidebar-width": SIDEBAR_WIDTH,
+                "--sidebar-width-icon": SIDEBAR_WIDTH_ICON,
+                "--workspace-titlebar-content-left":
+                  "calc(var(--workspace-controls-left) + var(--workspace-titlebar-control-size) + var(--workspace-titlebar-control-gap))",
+                ...style,
+              } as React.CSSProperties
+            }
+            {...props}
+          >
+            {children}
+          </div>
+        </SidebarHoverControllerContext>
       </SidebarMobileContext>
     </SidebarContext>
   );
@@ -311,7 +656,17 @@ function Sidebar({
   collapsible?: "offcanvas" | "icon" | "none";
   resizable?: boolean | SidebarResizableOptions;
 }) {
-  const { isMobile, state, openMobile, setOpenMobile, setMobileSheetMounted } = useSidebar();
+  const {
+    isMobile,
+    open,
+    peeking,
+    hoverReveal,
+    state,
+    openMobile,
+    setOpenMobile,
+    setMobileSheetMounted,
+  } = useSidebar();
+  const hoverController = React.use(SidebarHoverControllerContext);
   const gt = useGT();
   // Not usePanelAnimationSettings: its navigation suppression would snap the sheet shut mid-exit when an item navigates.
   const panelAnimationDurationMs = useClientSettings(
@@ -320,6 +675,14 @@ function Sidebar({
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const panelAnimationsActive = panelAnimationDurationMs > 0 && !prefersReducedMotion;
   const offcanvasCollapsed = !isMobile && collapsible === "offcanvas" && state === "collapsed";
+  const hoverRevealActive = canSidebarHoverReveal({
+    collapsible,
+    hoverReveal,
+    isMobile,
+    open,
+    side,
+  });
+  const isPeeking = hoverRevealActive && peeking;
 
   const resolvedResizable = resolveSidebarResizable({ collapsible, isMobile, resizable });
   const instanceContextValue: SidebarInstanceContextProps = { side, resizable: resolvedResizable };
@@ -397,7 +760,8 @@ function Sidebar({
         className="group peer hidden text-sidebar-foreground md:block"
         data-collapsible={state === "collapsed" ? collapsible : ""}
         data-collapsible-mode={collapsible}
-        inert={offcanvasCollapsed}
+        data-peeking={isPeeking ? "true" : undefined}
+        inert={offcanvasCollapsed && !isPeeking}
         data-side={side}
         data-slot="sidebar"
         data-state={state}
@@ -418,10 +782,14 @@ function Sidebar({
         <div
           className={cn(
             "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) md:flex",
-            "[[data-panel-animations=true]_&]:transition-[left,right,width] [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-out",
+            hoverReveal && side === "left"
+              ? "[[data-panel-animations=true]_&]:transition-[left,right,width,transform,box-shadow] [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-out group-data-[collapsible=offcanvas]:z-45 [[data-panel-animations=false]_&]:group-data-[collapsible=offcanvas]:transition-[transform,box-shadow] [[data-panel-animations=false]_&]:group-data-[collapsible=offcanvas]:duration-150 [[data-panel-animations=false]_&]:group-data-[collapsible=offcanvas]:ease-out motion-reduce:group-data-[collapsible=offcanvas]:transition-none"
+              : "[[data-panel-animations=true]_&]:transition-[left,right,width] [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-out",
             side === "left"
               ? "left-0 group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)]"
               : "right-0 group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)]",
+            isPeeking && "translate-x-full shadow-2xl shadow-black/15 dark:shadow-black/50",
+            offcanvasCollapsed && !isPeeking && "pointer-events-none",
             variant === "floating" || variant === "inset"
               ? "p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]"
               : "group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-r group-data-[side=right]:border-l",
@@ -429,6 +797,38 @@ function Sidebar({
           )}
           data-slot="sidebar-container"
           {...props}
+          onBlur={(event) => {
+            props.onBlur?.(event);
+            hoverController?.onSidebarFocusOut(event);
+          }}
+          onDragEnter={(event) => {
+            props.onDragEnter?.(event);
+            hoverController?.onSidebarDragEnter(event);
+          }}
+          onDragLeave={(event) => {
+            props.onDragLeave?.(event);
+            hoverController?.onSidebarDragLeave(event);
+          }}
+          onDragOver={(event) => {
+            props.onDragOver?.(event);
+            hoverController?.onSidebarDragEnter(event);
+          }}
+          onDrop={(event) => {
+            props.onDrop?.(event);
+            hoverController?.onSidebarDrop();
+          }}
+          onPointerDown={(event) => {
+            props.onPointerDown?.(event);
+            hoverController?.onSidebarPointerDown();
+          }}
+          onPointerEnter={(event) => {
+            props.onPointerEnter?.(event);
+            hoverController?.onSidebarPointerEnter(event);
+          }}
+          onPointerLeave={(event) => {
+            props.onPointerLeave?.(event);
+            hoverController?.onSidebarPointerLeave(event);
+          }}
         >
           <div
             className="flex h-full w-full flex-col bg-sidebar surface-grain group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:border-sidebar-border group-data-[variant=floating]:shadow-sm/5"
@@ -439,9 +839,24 @@ function Sidebar({
           </div>
         </div>
       </div>
-      {offcanvasCollapsed && side === "left" && resolvedResizable?.collapseOnResize && (
-        <SidebarRestoreHandle options={resolvedResizable} />
-      )}
+      {offcanvasCollapsed &&
+        side === "left" &&
+        (hoverRevealActive ? (
+          !isPeeking && hoverController ? (
+            <div
+              aria-hidden="true"
+              className="fixed inset-y-0 left-0 z-40 hidden w-3 [-webkit-app-region:no-drag] md:block"
+              data-slot="sidebar-hover-zone"
+              onDragEnter={hoverController.onHoverZoneDragEnter}
+              onPointerEnter={hoverController.onHoverZonePointerEnter}
+              onPointerLeave={hoverController.onHoverZonePointerLeave}
+            />
+          ) : null
+        ) : (
+          resolvedResizable?.collapseOnResize && (
+            <SidebarRestoreHandle options={resolvedResizable} />
+          )
+        ))}
     </SidebarInstanceContext>
   );
 }

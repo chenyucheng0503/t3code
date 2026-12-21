@@ -4,17 +4,18 @@ import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-reposito
 import { restoreRecalledMessageToDraft, rewindToMessage } from "./chat/chatViewSend";
 import * as session from "../state/session";
 import {
-  environmentContextRecord,
   environmentContextReference,
   reviewCommentContextRecord,
   terminalContextRecord,
   threadContextReference,
 } from "../lib/composerContextRecords";
-import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import {
+  environmentContextRecord,
+  threadContextRecord,
+} from "@t3tools/shared/composerContextReferences";
 import {
   planComposerTurn,
   deriveAvailableRevertTurnCounts,
-  deriveThreadPendingBackgroundTasks,
   hasThreadStartCheckpoint,
   snapshotComposerSend,
   resolveProactiveSubagentsOfferRevision,
@@ -23,11 +24,12 @@ import {
   deriveProactiveSubagentsKey,
   reconcileProjectedSubagent,
 } from "./chat/threadSubagentsPanel.logic";
+import { TurnItemId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { resolveThreadErrorBanner } from "./ChatView.logic";
 import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import { deriveProviderInstanceEntries } from "../providerInstances";
-import { ensureInlineContextReferences } from "../lib/composerContextReferences";
+import { ensureInlineContextReferences } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   CheckpointId,
   CheckpointRef,
@@ -43,7 +45,6 @@ import {
   ProviderThreadId,
   ThreadId,
   RunId,
-  TurnItemId,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -505,10 +506,11 @@ describe("waitForRevertedMessage", () => {
             : settled,
         ),
       });
-      const interrupt = vi.fn(async () => {});
+      const interrupted = Promise.withResolvers<void>();
+      const interrupt = vi.fn(async () => interrupted.resolve());
       const preparing = prepareThreadForRewind(threadRef, 1, "ready", running, interrupt);
       if (running) {
-        await Promise.resolve();
+        await interrupted.promise;
         appAtomRegistry.set(state, { data: Option.some(projection) });
         await Promise.resolve();
         appAtomRegistry.set(state, { data: Option.some(settled) });
@@ -1186,74 +1188,6 @@ describe("deriveAvailableRevertTurnCounts", () => {
     );
     expect([...available.values()].toSorted()).toEqual([0, 1, 3]);
   });
-});
-
-describe("deriveThreadPendingBackgroundTasks", () => {
-  const base = makeThreadProjectionFixture();
-  const run = (ordinal: number, status: string) => ({
-    id: RunId.make(`run-${ordinal}`),
-    ordinal,
-    status,
-  });
-  const item = (ordinal: number, type: string, nativeId: string, input: string) => ({
-    id: TurnItemId.make(`item-${nativeId}`),
-    type,
-    status: "running",
-    title: null,
-    runId: RunId.make(`run-${ordinal}`),
-    nativeItemRef: { nativeId },
-    input,
-  });
-  const projection = (overrides: object) =>
-    ({ ...base, ...overrides }) as unknown as ReturnType<typeof makeThreadProjectionFixture>;
-
-  it("uses the server's full background roster when older subagent rows are outside loaded history", () => {
-    const pendingBackgroundTasks = [
-      { taskId: "older-child-1", kind: "subagent" },
-      { taskId: "older-child-2", kind: "subagent" },
-      { taskId: "recent-child", kind: "subagent" },
-      { taskId: "shell-1", kind: "command", awaited: true },
-    ] as const;
-    const detail = projection({
-      runs: [run(3, "completed")],
-      turnItems: [item(3, "subagent", "recent-child", "")],
-    });
-
-    expect(
-      deriveThreadPendingBackgroundTasks(detail, { pendingBackgroundTasks, runtime: null }),
-    ).toEqual(pendingBackgroundTasks);
-    expect(
-      deriveThreadPendingBackgroundTasks(detail, { pendingBackgroundTasks: [], runtime: null }),
-    ).toEqual([]);
-  });
-
-  it.each(["queued", "preparing", "running"] as const)(
-    "keeps an earlier run's background shell while a %s follow-up run has a foreground command",
-    (followUpStatus) => {
-      expect(
-        deriveThreadPendingBackgroundTasks(
-          projection({
-            runs: [run(1, "completed"), run(2, followUpStatus)],
-            turnItems: [
-              item(1, "command_execution", "shell-1", "sleep 600"),
-              item(2, "command_execution", "shell-2", "sleep 15"),
-            ],
-          }),
-          {
-            pendingBackgroundTasks: [],
-            runtime: {
-              status: followUpStatus,
-              activeRunId: followUpStatus === "queued" ? null : RunId.make("run-2"),
-              providerInstanceId: base.thread.providerInstanceId,
-              providerName: null,
-              lastError: null,
-              updatedAt: now,
-            },
-          },
-        ),
-      ).toEqual([{ taskId: "shell-1", runId: "run-1", description: "sleep 600", kind: "command" }]);
-    },
-  );
 });
 
 describe("resolveThreadErrorBanner", () => {

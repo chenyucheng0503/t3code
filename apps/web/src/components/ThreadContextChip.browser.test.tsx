@@ -8,7 +8,7 @@ const state = vi.hoisted(() => ({ sideChat: true }));
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   useProject: () => null,
-  useThreadShell: () => ({
+  readThreadShell: () => ({
     title: "Question",
     lineage: { sideChat: state.sideChat, sideChatOrigin: true, parentThreadId: "parent" },
   }),

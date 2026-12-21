@@ -55,7 +55,7 @@ const COMMAND_ROW_INDICATOR_CLASS =
   "relative rounded-lg ps-3.5 pe-2.5 py-1.5 transition-[background-color,box-shadow] duration-75 before:pointer-events-none before:absolute before:inset-y-1.5 before:start-1 before:w-[3px] before:rounded-full before:bg-transparent before:transition-colors before:duration-75";
 
 const COMMAND_ACTIVE_ROW_CLASS =
-  "bg-primary/14! dark:bg-primary/22! text-foreground! ring-1 ring-inset ring-primary/55 dark:ring-primary/65 before:bg-primary!";
+  "bg-primary/14! dark:not-forced-colors:bg-foreground/8! dark:not-forced-colors:text-foreground! text-foreground! ring-1 ring-inset ring-primary/55 dark:ring-primary/65 before:bg-primary!";
 
 // Short desktop windows would put the search field under the native window controls.
 function useCommandViewportStyle() {

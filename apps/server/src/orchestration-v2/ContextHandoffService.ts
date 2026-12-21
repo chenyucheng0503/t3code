@@ -1,4 +1,3 @@
-import { isSideChatOriginLineage } from "@t3tools/contracts";
 import {
   type OrchestrationV2AppThread,
   OrchestrationV2ContextHandoff,
@@ -76,7 +75,7 @@ export interface ContextHandoffServiceV2Shape {
   }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
   readonly prepareProviderHandoff: (input: {
     readonly threadId: ThreadId;
-    /** Thread the items came from, when it is not `threadId` (a fork's source). */
+    /** Thread that shows the items, when `threadId` does not (a side chat's parent). */
     readonly sourceThreadId?: ThreadId;
     readonly targetRunId: RunId;
     readonly transferId: OrchestrationV2ContextHandoff["transferId"];
@@ -154,35 +153,35 @@ export function visibleConversationItems(
   );
 }
 
+type ForkHistoryStore = Pick<
+  ProjectionStoreV2Shape,
+  "getThreadRecords" | "getForkSourceRunIds" | "getHandoffItems"
+>;
 type ForkHistorySource = Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "attempts">;
 
 /** Visible rows of `source`'s own runs through `throughRun` since its latest `/clear` boundary. */
 const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHistoryItems")(
   function* (
-    projectionStore: Pick<ProjectionStoreV2Shape, "getThreadRecords" | "getForkSourceRunIds">,
+    projectionStore: ForkHistoryStore,
     source: ForkHistorySource,
     throughRun: Pick<OrchestrationV2Run, "ordinal">,
     fork: OrchestrationV2AppThread,
   ) {
-    const inheritedRunIds = isSideChatOriginLineage(fork.lineage)
-      ? null
-      : new Set(yield* projectionStore.getForkSourceRunIds(fork.id));
+    const inheritedRunIds = new Set(yield* projectionStore.getForkSourceRunIds(fork.id));
     const throughRuns = source.runs
-      .filter((run) => run.ordinal <= throughRun.ordinal && (inheritedRunIds?.has(run.id) ?? true))
+      .filter((run) => run.ordinal <= throughRun.ordinal && inheritedRunIds.has(run.id))
       .map((run) =>
-        run.status === "rolled_back" && inheritedRunIds !== null
+        run.status === "rolled_back"
           ? {
               ...run,
               status: run.startedAt === null ? ("cancelled" as const) : ("completed" as const),
             }
           : run,
       );
-    const { turnItems } = yield* projectionStore.getThreadRecords(source.thread.id, ["turnItems"], {
-      turnItemRunIds: [
-        ...throughRuns.map((run) => run.id),
-        ...(source.thread.historyOrigin === "v1_import" ? [null] : []),
-      ],
-    });
+    const turnItems = yield* projectionStore.getHandoffItems(source.thread.id, [
+      ...throughRuns.map((run) => run.id),
+      ...(source.thread.historyOrigin === "v1_import" ? [null] : []),
+    ]);
     const bounded = turnItemsSinceContextBoundary({ runs: throughRuns, turnItems });
     return {
       items: visibleConversationItems(
@@ -197,18 +196,13 @@ const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHis
 /** History `thread` inherited from its fork ancestors, oldest first. */
 export const readInheritedHandoffItems = Effect.fn(
   "orchestrationV2.contextHandoff.readInheritedHandoffItems",
-)(function* (
-  projectionStore: Pick<ProjectionStoreV2Shape, "getThreadRecords" | "getForkSourceRunIds">,
-  thread: OrchestrationV2AppThread,
-) {
+)(function* (projectionStore: ForkHistoryStore, thread: OrchestrationV2AppThread) {
   const segments: Array<ReadonlyArray<OrchestrationV2TurnItem>> = [];
   const seen = new Set([thread.id]);
   let current = thread;
-  while (
-    current.forkedFrom?.type === "run" &&
-    !isSideChatOriginLineage(current.lineage) &&
-    !seen.has(current.forkedFrom.threadId)
-  ) {
+  while (current.forkedFrom?.type === "run" && !seen.has(current.forkedFrom.threadId)) {
+    // Promotion makes the side chat independent. Active side chats still inherit their fork snapshot.
+    if (current.lineage.sideChatOrigin === true) break;
     const { threadId, runId } = current.forkedFrom;
     seen.add(threadId);
     const source = yield* projectionStore
@@ -228,7 +222,7 @@ export const readInheritedHandoffItems = Effect.fn(
 export const readForkHistoryItems = Effect.fn(
   "orchestrationV2.contextHandoff.readForkHistoryItems",
 )(function* (
-  projectionStore: Pick<ProjectionStoreV2Shape, "getThreadRecords" | "getForkSourceRunIds">,
+  projectionStore: ForkHistoryStore,
   source: ForkHistorySource,
   throughRun: Pick<OrchestrationV2Run, "ordinal">,
   fork: OrchestrationV2AppThread,

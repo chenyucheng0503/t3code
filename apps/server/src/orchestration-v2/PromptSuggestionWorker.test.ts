@@ -37,6 +37,7 @@ const harness = Effect.fn("test.promptSuggestionWorker")(function* (
     | "delegatedCompletionNoHuman"
     | "activeSubagent"
     | "unviewed"
+    | "mcp"
     | "scheduled"
     | "echo"
     | "long",
@@ -90,6 +91,7 @@ const harness = Effect.fn("test.promptSuggestionWorker")(function* (
     attachments: mode === "echo" ? [{ type: "image" }] : [],
     role: "user",
     createdBy: "user",
+    creationSource: mode === "mcp" ? "mcp" : "web",
     text: "跑一遍测试",
   };
   const delegatedWakeup = {
@@ -310,6 +312,7 @@ it.effect.each([
   "activeSubagent",
   "unviewed",
   "scheduled",
+  "mcp",
 ] as const)("skips a %s turn", (mode) =>
   Effect.gen(function* () {
     const h = yield* harness("antigravity", mode);
@@ -367,24 +370,15 @@ it.effect("releases cached suggestion thread and drops pending catch-up on archi
   }),
 );
 
-it.effect(
-  "predicts after a delegated completion wake on an interactive thread without leaking raw wake payload",
-  () =>
-    Effect.gen(function* () {
-      const h = yield* harness("antigravity", "delegatedCompletion");
-      yield* h.send();
-      yield* TestClock.adjust(0);
-      assert.deepEqual(h.published, ["检查发布结果"]);
-      assert.lengthOf(h.calls, 1);
-      assert.deepEqual(h.subagentRunIdQueries, [[h.parentRunId, h.run.id]]);
-      assert.equal(h.calls[0]?.initialUserMessage, "修复发布流程");
-      assert.deepEqual(h.calls[0]?.recentTurns, [
-        { role: "user", text: "跑一遍测试" },
-        { role: "assistant", text: "已委派子代理排查" },
-        { role: "assistant", text: "子代理已完成，可以直接合并 PR" },
-      ]);
-      assert.include(h.calls[0]?.contextSummary, "检查依赖: 版本已确认");
-    }),
+it.effect("skips a delegated completion even when the thread started with a human prompt", () =>
+  Effect.gen(function* () {
+    const h = yield* harness("antigravity", "delegatedCompletion");
+    yield* h.send();
+    yield* TestClock.adjust(0);
+    assert.isEmpty(h.published);
+    assert.isEmpty(h.calls);
+    assert.isEmpty(h.subagentRunIdQueries);
+  }),
 );
 
 it.effect.each(["new run", "settings off"] as const)(

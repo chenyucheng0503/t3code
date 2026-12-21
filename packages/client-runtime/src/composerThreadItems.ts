@@ -16,11 +16,7 @@ import { fileBasename } from "@t3tools/shared/path";
 import * as Order from "effect/Order";
 import type { EnvironmentProject, EnvironmentThreadShell } from "./state/models.ts";
 import { scopeThreadRef, scopedThreadKey } from "./environment/scoped.ts";
-import {
-  threadSearchRecency,
-  threadSearchSubject,
-  type ThreadSearchShell,
-} from "./state/threadSearch.ts";
+import { type ThreadOpenLedger, type ThreadSearchShell } from "./state/threadSearch.ts";
 import { toSortableTimestamp } from "./state/threadSort.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -39,16 +35,19 @@ export function matchComposerProjectItems(input: {
 }) {
   const query = foldSearchQuery(input.query);
   if (query.length === 0) return [];
-  return input.projects
-    .filter(
-      (project) =>
-        project.environmentId === input.environmentId &&
-        !project.archivedAt &&
-        !project.isScratch &&
-        // Match the project's own folder; its parent folders are shared with every other project.
-        (foldSearchQuery(project.title).includes(query) ||
-          foldSearchQuery(fileBasename(project.workspaceRoot)).includes(query)),
-    )
+  const exact: ComposerProjectCandidate[] = [];
+  const partial: ComposerProjectCandidate[] = [];
+  for (const project of input.projects) {
+    if (project.environmentId !== input.environmentId || project.archivedAt || project.isScratch)
+      continue;
+    const title = foldSearchQuery(project.title);
+    // Match the project's own folder; its parent folders are shared with every other project.
+    const folder = foldSearchQuery(fileBasename(project.workspaceRoot));
+    if (title === query || folder === query) exact.push(project);
+    else if (title.includes(query) || folder.includes(query)) partial.push(project);
+  }
+  return exact
+    .concat(partial)
     .slice(0, 5)
     .map((project) => ({
       id: `project:${project.environmentId}:${project.id}`,
@@ -73,6 +72,7 @@ export interface ComposerThreadItem {
 
 function rankRecentThreads(
   candidates: readonly ComposerThreadCandidate[],
+  threadOpens: ThreadOpenLedger,
   visitKeys: readonly string[] = [],
 ) {
   const visits = new Map(visitKeys.map((key, index) => [key, index]));
@@ -81,7 +81,7 @@ function rankRecentThreads(
       item,
       visit:
         visits.get(scopedThreadKey(scopeThreadRef(item.environmentId, item.id))) ?? visits.size,
-      recentUse: threadRecentUse(threadSearchRecency(item)),
+      recentUse: threadRecentUse(threadOpens.recency(item)),
       updatedAt: toSortableTimestamp(item.updatedAt) ?? 0,
       createdAt: toSortableTimestamp(item.createdAt) ?? 0,
     }))
@@ -114,6 +114,8 @@ export function matchComposerThreadItems(
     recentVisitKeys?: readonly string[] | undefined;
     /** Recency is measured against this time. */
     now: number;
+    /** This client's own opens, which rank like the palette's. */
+    threadOpens: ThreadOpenLedger;
   },
   resolve: M = mSource,
 ): ComposerThreadItem[] {
@@ -137,9 +139,9 @@ export function matchComposerThreadItems(
   );
   const ranked =
     query.length === 0
-      ? rankRecentThreads(candidates, input.recentVisitKeys)
+      ? rankRecentThreads(candidates, input.threadOpens, input.recentVisitKeys)
       : rankSearchItems(candidates, (shell, options) =>
-          scoreThreadSearch(query, threadSearchSubject(shell, null), input.now, {
+          scoreThreadSearch(query, input.threadOpens.subject(shell, null), input.now, {
             ...options,
             picks: false,
           }),

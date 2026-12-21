@@ -10,7 +10,10 @@ import { stripAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerCont
 import { resolvePromptSuggestionModelSelection } from "@t3tools/shared/serverSettings";
 import { WorkingDirectory } from "@t3tools/shared/HostProcess";
 import * as FileSystem from "effect/FileSystem";
-import { repeatsAttachmentPrompt } from "@t3tools/provider-core/server/promptSuggestion";
+import {
+  canSuggestPrompt,
+  repeatsAttachmentPrompt,
+} from "@t3tools/provider-core/server/promptSuggestion";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
@@ -30,26 +33,6 @@ function humanMessage(message: OrchestrationV2ConversationMessage) {
     !message.scheduledTaskId &&
     !message.notification &&
     !message.delegatedCompletion &&
-    !message.workflowScript &&
-    !message.senderThreadId &&
-    !message.linkedSender &&
-    !message.idleCompaction
-  );
-}
-
-function delegatedCompletionMessage(
-  message: OrchestrationV2ConversationMessage,
-): message is OrchestrationV2ConversationMessage & {
-  readonly delegatedCompletion: NonNullable<
-    OrchestrationV2ConversationMessage["delegatedCompletion"]
-  >;
-} {
-  return (
-    message.role === "user" &&
-    !message.streaming &&
-    message.delegatedCompletion !== undefined &&
-    !message.scheduledTaskId &&
-    !message.notification &&
     !message.workflowScript &&
     !message.senderThreadId &&
     !message.linkedSender &&
@@ -242,26 +225,20 @@ export const start = Effect.fn("PromptSuggestionWorker.start")(function* () {
       { concurrency: "unbounded" },
     );
     const sourceMessage = source.messages[0];
-    const isHumanTurn = sourceMessage !== undefined && humanMessage(sourceMessage);
-    const delegatedCompletion =
-      sourceMessage !== undefined &&
-      delegatedCompletionMessage(sourceMessage) &&
-      first.messages.some(humanMessage)
-        ? sourceMessage.delegatedCompletion
-        : undefined;
-    if ((!isHumanTurn && delegatedCompletion === undefined) || attempted.get(threadId) === runId)
+    if (
+      !sourceMessage ||
+      !humanMessage(sourceMessage) ||
+      !canSuggestPrompt({ appThread: thread, message: sourceMessage }) ||
+      attempted.get(threadId) === runId
+    )
       return;
-    const subagentRunIds =
-      delegatedCompletion !== undefined && delegatedCompletion.parentRunId !== runId
-        ? [delegatedCompletion.parentRunId, runId]
-        : [runId];
     const data = yield* projections.getThreadRecords(
       threadId,
       ["messages", "subagents", "plans", "turnItems", "checkpoints"],
       {
         recentMessageLimit: 12,
         messageRoles: ["user", "assistant"],
-        subagentRunIds,
+        subagentRunIds: [runId],
         turnItemRunIds: [runId],
         turnItemStatuses: ["failed"],
         ...(run.checkpointId ? { checkpointIds: [run.checkpointId] } : {}),
@@ -293,11 +270,7 @@ export const start = Effect.fn("PromptSuggestionWorker.start")(function* () {
         ),
       })
       .pipe(Effect.timeout("25 seconds"));
-    if (
-      !suggestion ||
-      (isHumanTurn && repeatsAttachmentPrompt({ message: sourceMessage }, suggestion))
-    )
-      return;
+    if (!suggestion || repeatsAttachmentPrompt({ message: sourceMessage }, suggestion)) return;
     if (
       !(yield* preferences.getSettings).promptSuggestionsEnabled ||
       !(yield* liveRun(threadId, runId))

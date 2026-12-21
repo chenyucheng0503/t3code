@@ -139,6 +139,17 @@ export function antigravitySessionMeta(
   return Object.keys(antigravity).length > 0 ? { antigravity } : undefined;
 }
 
+// agy 1.5.29 dropped `oauth-business`; its Google sign-in now offers Gemini Enterprise itself.
+export const antigravityAuthMethodId = (
+  authMethod: AntigravityAuthMethod,
+  initializeResult: EffectAcpSchema.InitializeResponse,
+) =>
+  authMethod === "oauth-business" &&
+  initializeResult.authMethods !== undefined &&
+  !initializeResult.authMethods.some((method) => method.id === authMethod)
+    ? "oauth-personal"
+    : authMethod;
+
 export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(function* (
   input: AntigravityAcpRuntimeInput,
 ): Effect.fn.Return<
@@ -166,7 +177,8 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
   const context = yield* Layer.build(
     AcpSessionRuntime.layer({
       ...withoutProfileMcp(input),
-      authMethodId: input.authMethod ?? "oauth-personal",
+      authMethodId: (initializeResult) =>
+        antigravityAuthMethodId(input.authMethod ?? "oauth-personal", initializeResult),
       authenticateEagerly: true,
       resumeMethod: "resume",
       cancelBehavior: "wait-for-prompt",
@@ -446,8 +458,9 @@ const TEXT_FILE_EXTENSIONS = new Set([
   ".conf",
 ]);
 const ANTIGRAVITY_MAX_TEXT_ATTACHMENT_BYTES = 1024 * 1024;
-const MAX_INLINE_MEDIA_BYTES = 30 * 1024 * 1024;
 const MAX_TOTAL_ATTACHMENT_BYTES = PROVIDER_SEND_TURN_MAX_FILE_BYTES;
+// agy rejects a prompt whose decoded image and audio data exceeds 30 MiB (-32602).
+const ANTIGRAVITY_MAX_INLINE_MEDIA_BYTES = 30 * 1024 * 1024;
 
 export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(function* (input: {
   readonly input: ProviderSendTurnInput["input"];
@@ -476,7 +489,7 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
     readonly attachmentPath: string;
     readonly mimeType: string;
     readonly size: number;
-    readonly kind: "image" | "audio" | "blob" | "pdfLink" | "text" | "pathOnly";
+    kind: "image" | "audio" | "blob" | "pdfLink" | "text" | "pathOnly";
   }> = [];
 
   for (const attachment of input.attachments ?? []) {
@@ -536,16 +549,16 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
   let reservedImageBytes = 0;
   for (const entry of entries) {
     if (entry.kind !== "image") continue;
-    reservedImageBytes += entry.size;
-    if (
-      entry.size > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES ||
-      reservedImageBytes > MAX_INLINE_MEDIA_BYTES ||
-      reservedImageBytes > MAX_TOTAL_ATTACHMENT_BYTES
-    ) {
+    if (entry.size > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
       return yield* EffectAcpErrors.AcpRequestError.invalidParams(
         `Image '${entry.attachment.name}' is too large. Antigravity accepts images up to 10 MiB, 30 MiB of inline media and 50 MiB of native attachments per message.`,
       );
     }
+    if (reservedImageBytes + entry.size > ANTIGRAVITY_MAX_INLINE_MEDIA_BYTES) {
+      entry.kind = "pathOnly";
+      continue;
+    }
+    reservedImageBytes += entry.size;
   }
   totalBytes = reservedImageBytes;
   mediaBytes = reservedImageBytes;
@@ -562,7 +575,8 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
             ? MAX_TOTAL_ATTACHMENT_BYTES
             : ANTIGRAVITY_MAX_TEXT_ATTACHMENT_BYTES;
     if (kind !== "image") {
-      const exceedsMediaBudget = isMediaFile && mediaBytes + size > MAX_INLINE_MEDIA_BYTES;
+      const exceedsMediaBudget =
+        isMediaFile && mediaBytes + size > ANTIGRAVITY_MAX_INLINE_MEDIA_BYTES;
       if (size > limit || exceedsMediaBudget || totalBytes + size > MAX_TOTAL_ATTACHMENT_BYTES) {
         continue;
       }
@@ -594,7 +608,7 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
     if (
       bytes.length > limit ||
       totalBytes > MAX_TOTAL_ATTACHMENT_BYTES ||
-      mediaBytes > MAX_INLINE_MEDIA_BYTES
+      mediaBytes > ANTIGRAVITY_MAX_INLINE_MEDIA_BYTES
     ) {
       return yield* EffectAcpErrors.AcpRequestError.invalidParams(
         `Attachment '${attachment.name}' changed while being read and is too large.`,

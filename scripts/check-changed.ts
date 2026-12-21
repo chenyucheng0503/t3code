@@ -289,6 +289,8 @@ export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function*
     if (!base) continue;
     const ahead = Number((yield* git(root, ["rev-list", "--count", base + "..HEAD"])).toString());
     if (!closest || ahead < closest.ahead) closest = { ref, base, ahead };
+    // A zero distance is optimal; later ties never replace the first candidate.
+    if (ahead === 0) break;
   }
   if (!closest) {
     const tried = candidates.map(({ ref }) => ref).join(", ") || "a remote main";
@@ -516,10 +518,24 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // `related` reaches most of a package: one leaf server file pulled in 252 of
   // 406 server test files and took 7 minutes. CI runs the rest.
   const tests = new Set(code.filter((file) => TEST.test(file)));
-  for (const file of code) {
+  const listings = new Map<string, ReadonlyArray<string>>();
+  const presentCode = new Set(code);
+  const deletedSources = files.filter(
+    (file) => CODE.test(file) && !TEST.test(file) && !presentCode.has(file),
+  );
+  for (const file of [...code, ...deletedSources]) {
     const dir = path.dirname(file);
+    if (!presentCode.has(file) && !listings.has(dir)) {
+      // A removed source can have a surviving sibling test, but the parent
+      // may have been deleted or replaced by a non-directory in the same diff.
+      const absoluteDir = inRoot(dir);
+      if (!(yield* fs.exists(absoluteDir))) continue;
+      if ((yield* fs.stat(absoluteDir)).type !== "Directory") continue;
+    }
     const prefix = `${path.basename(file).replace(CODE, "")}.`;
-    for (const entry of yield* fs.readDirectory(inRoot(dir))) {
+    const entries = listings.get(dir) ?? (yield* fs.readDirectory(inRoot(dir)));
+    listings.set(dir, entries);
+    for (const entry of entries) {
       if (entry.startsWith(prefix) && TEST.test(entry)) {
         tests.add(path.join(dir, entry));
       }

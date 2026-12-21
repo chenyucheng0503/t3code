@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
@@ -26,9 +27,12 @@ import { useRef, useState, type ReactNode, type RefObject } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
+import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
-import { formatContextTokensK } from "../../lib/contextWindow";
+import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { providerClients } from "../settings/providerDriverMeta";
@@ -66,7 +70,6 @@ const PACE_LABEL: Record<LimitPace, string> = {
 export interface ThreadDetailsUsageInput {
   readonly providerInstanceId: ProviderInstanceId | null;
   readonly model: string | null;
-  readonly providers: readonly ServerProvider[];
   readonly sources: UsageLimitSourceSnapshots;
   readonly contextWindow: ContextWindowSnapshot | null;
 }
@@ -87,11 +90,18 @@ export function ThreadDetailsUsage({
   environmentId,
   providerInstanceId,
   model,
-  providers,
   sources,
-}: Omit<ThreadDetailsUsageInput, "contextWindow"> & { readonly environmentId: EnvironmentId }) {
+  cwd,
+}: Omit<ThreadDetailsUsageInput, "contextWindow"> & {
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string | null;
+}) {
   const gt = useGT();
   const m = useMessages();
+  const providers = resolveProvidersForCwd(
+    useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS,
+    cwd,
+  );
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const limitsRef = useRef<HTMLDivElement>(null);
   const nowMinute = useNowMinute();
@@ -348,7 +358,8 @@ export function ThreadDetailsContext({ usage, environmentId, threadId }: Context
       ? (threshold / maxTokens) * 100
       : null;
   const gt = useGT();
-  const usedTokens = formatContextTokensK(usage?.usedTokens ?? null);
+  const locale = useFormattingLocale();
+  const usedTokens = formatContextWindowTokens(usage?.usedTokens ?? null, locale);
   return (
     <ThreadDetailsSection
       headingId="thread-details-context-heading"
@@ -367,7 +378,7 @@ export function ThreadDetailsContext({ usage, environmentId, threadId }: Context
             !usage
               ? gt`Details`
               : maxTokens !== null
-                ? `${usedTokens} / ${formatContextTokensK(maxTokens)}`
+                ? `${usedTokens} / ${formatContextWindowTokens(maxTokens, locale)}`
                 : usedTokens
           }
           ariaValue={

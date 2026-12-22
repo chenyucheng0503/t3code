@@ -1,3 +1,8 @@
+import {
+  useEnvironmentScope,
+  useEnvironmentsWithScope,
+  readEnvironmentScope,
+} from "../state/session";
 import { RegistryProvider } from "@effect/atom-react";
 import { environmentProjects } from "../state/projects";
 import { getProjectOrderKey } from "@t3tools/client-runtime/state/project-grouping";
@@ -266,6 +271,45 @@ describe("custom project order", () => {
     );
     await userEvent.click(list.getByRole("option", { name: "Alpha" }));
     await expect.element(screen.getByLabelText("Projects: Alpha")).toBeVisible();
+  });
+
+  it("reorders pinned threads above project folders", async () => {
+    await page.viewport(1200, 900);
+    const a = project("Alpha");
+    using stack = setup([a], true);
+    const threads = ["d", "h", "m"].map((pinOrderKey, index) => ({
+      ...threadShell(a.id, index),
+      pinnedAt: "2026-01-01T00:00:00.000Z",
+      pinOrderKey,
+    }));
+    const command = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useEnvironmentsWithScope).mockReturnValue(new Set([a.environmentId]));
+    vi.mocked(readEnvironmentScope).mockReturnValue(true);
+    stack.defer(() => {
+      vi.mocked(useEnvironmentScope).mockReset();
+      vi.mocked(useEnvironmentsWithScope).mockReset();
+      vi.mocked(readEnvironmentScope).mockReset();
+    });
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([a.environmentId]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([a.environmentId]));
+    vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
+    vi.mocked(useOrchestrationCommand).mockReturnValue(command);
+    vi.mocked(useQuietThreadShells).mockReturnValue([...threads, threadShell(a.id, 3)]);
+    stack.defer(() => {
+      vi.mocked(useConnectedEnvironmentIds).mockReset();
+      vi.mocked(useServerConfigEnvironmentIds).mockReset();
+      vi.mocked(readEnvironmentServerConfigLoaded).mockReset();
+      vi.mocked(useOrchestrationCommand).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+    });
+    await using screen = await render(sidebar());
+    await userEvent.dragAndDrop(screen.getByText("Thread 2"), screen.getByText("Thread 0"), {
+      steps: 12,
+    });
+    await expect.poll(() => command.mock.calls.length).toBe(1);
+    expect(command.mock.calls[0]![0].input.threadId).toBe(threads[2]!.id);
+    expect(command.mock.calls[0]![0].input.orderKey < "d").toBe(true);
   });
 
   it("moves folders from the context menu and by drag, keeping the unpinned folder after settlement", async () => {

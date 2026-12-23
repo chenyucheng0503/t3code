@@ -228,6 +228,7 @@ import {
 
 const CODEX_PROVIDER = CODEX_DRIVER_KIND;
 
+const NETWORK_RETRY_BUDGET_MS = 6 * 60 * 60 * 1000;
 const CODEX_CAPACITY_MAX_RETRIES = 5;
 const CODEX_LATE_INTERRUPT_MAX_RETRIES = 2;
 // How long Stop waits for Codex to end the turn before the user is offered Force stop.
@@ -1500,6 +1501,23 @@ function codexTerminalFailureClass(
   return "provider_error";
 }
 
+function isNetworkDisconnect(info: CodexErrorInfo | null | undefined, message: string) {
+  if (
+    codexErrorHttpStatus(info) !== null ||
+    classifyCodexManagedError(message) !== undefined ||
+    /usage limit|rate limit|quota|unauthorized|forbidden|certificate|\b(401|403|429)\b/i.test(
+      message,
+    )
+  )
+    return false;
+  return (
+    codexTerminalFailureClass(info, codexErrorInfoCode(info)) === "transport_error" ||
+    /waiting for network|\b(ENETUNREACH|EHOSTUNREACH|ECONNRESET|EAI_AGAIN)\b|network is unreachable|network connection was lost/i.test(
+      message,
+    )
+  );
+}
+
 function codexTerminalErrorNeedsEvidence(
   errorInfo: CodexErrorInfo | null | undefined,
   code: string | null,
@@ -1548,7 +1566,7 @@ interface ActiveCodexTurnContext extends CodexSteerState {
   modelOutputSinceLateInterrupt?: true;
   hookStopReason?: string;
   appliedServiceTier?: string;
-  turnRetryAttempts?: Partial<Record<"capacity" | "lateInterrupt", number>>;
+  turnRetryAttempts?: Partial<Record<"capacity" | "lateInterrupt" | "network", number>>;
   turnRetryPending?: Deferred.Deferred<ActiveCodexTurnContext | undefined>;
   closedCommandItemIds?: ReadonlySet<string>;
   /** Auto-review rationale by the command it denied; the declined item arrives after it. */
@@ -1592,6 +1610,7 @@ interface ActiveCodexTurnContext extends CodexSteerState {
 }
 
 interface ActiveCodexProviderRetry {
+  readonly waitingForNetwork?: boolean;
   readonly context?: ActiveCodexTurnContext;
   readonly nativeMessage: string;
   readonly nativeCode: string | null;
@@ -1604,11 +1623,14 @@ interface ActiveCodexProviderRetry {
   readonly id: TurnItemId | undefined;
 }
 
-function retryRemainingMs(state: ActiveCodexProviderRetry, now: DateTime.Utc) {
+function retryRemainingMs(
+  state: Pick<ActiveCodexProviderRetry, "startedAt" | "waitingForNetwork">,
+  now: DateTime.Utc,
+) {
   return Math.max(
     0,
     DateTime.toEpochMillis(state.startedAt) +
-      PROVIDER_RETRY_BUDGET_MS -
+      (state.waitingForNetwork ? NETWORK_RETRY_BUDGET_MS : PROVIDER_RETRY_BUDGET_MS) -
       DateTime.toEpochMillis(now),
   );
 }
@@ -6419,6 +6441,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const state: ActiveCodexProviderRetry = {
               id: previous === undefined ? codexFailureItemId(context) : previous.id,
               ...(previous?.context === undefined ? {} : { context: previous.context }),
+              waitingForNetwork:
+                failure.class !== "usage_limit" &&
+                isNetworkDisconnect(
+                  payload.error.codexErrorInfo,
+                  [payload.error.message, additionalDetails].join(" "),
+                ),
               nativeMessage: payload.error.message,
               nativeCode: code,
               nativeDetails: additionalDetails
@@ -8569,7 +8597,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const watchProviderRetry = Effect.fn("CodexAdapter.watchProviderRetry")(
           function* (context: ActiveCodexTurnContext, state: ActiveCodexProviderRetry) {
             // Both retry notices and replacement turns keep the original deadline.
-            yield* Effect.sleep(retryRemainingMs(state, yield* DateTime.now));
+            // Release superseded watches without retaining every retry notice for six hours.
+            let remaining = retryRemainingMs(state, yield* DateTime.now);
+            while (remaining > PROVIDER_RETRY_BUDGET_MS) {
+              yield* Effect.sleep(PROVIDER_RETRY_BUDGET_MS);
+              if ((yield* Ref.get(providerRetries)).get(context.providerTurnId) !== state) return;
+              remaining = retryRemainingMs(state, yield* DateTime.now);
+            }
+            yield* Effect.sleep(remaining);
             const generic429 =
               state.failure.class === "transport_error" &&
               state.failure.code === state.nativeCode &&
@@ -8608,7 +8643,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const context = terminal.context;
           const code =
             terminal.failureErrorInfo == null
-              ? context.latestProviderFailure?.nativeCode
+              ? (context.latestProviderFailure?.nativeCode ?? null)
               : codexErrorInfoCode(terminal.failureErrorInfo);
           if (
             terminal.status !== "failed" ||
@@ -8628,18 +8663,29 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               (context.turnRetryAttempts?.lateInterrupt === undefined &&
                 context.promptPending === false)) &&
             Option.isSome(decodeLateInterrupt(message));
-          if (code !== "serverOverloaded" && !lateInterrupt) return false;
-          const reason = lateInterrupt ? "lateInterrupt" : "capacity";
-          const maxAttempts = lateInterrupt
-            ? CODEX_LATE_INTERRUPT_MAX_RETRIES
-            : CODEX_CAPACITY_MAX_RETRIES;
+          const info = terminal.failureErrorInfo ?? context.latestProviderFailure?.errorInfo;
+          const network =
+            context.promptPending !== true &&
+            context.latestProviderFailure?.failure.class !== "usage_limit" &&
+            codexErrorHttpStatus(context.latestProviderFailure?.errorInfo) === null &&
+            isNetworkDisconnect(
+              info,
+              [message, context.latestProviderFailure?.failure.message].join(" "),
+            );
+          if (code !== "serverOverloaded" && !lateInterrupt && !network) return false;
+          const reason = network ? "network" : lateInterrupt ? "lateInterrupt" : "capacity";
+          const maxAttempts = network
+            ? null
+            : lateInterrupt
+              ? CODEX_LATE_INTERRUPT_MAX_RETRIES
+              : CODEX_CAPACITY_MAX_RETRIES;
 
           return yield* turnTerminalizationPermit.withPermits(1)(
             Effect.gen(function* () {
               if ((yield* Ref.get(activeTurns)).get(terminal.nativeTurnId) !== context) return true;
               if (context.turnRetryPending !== undefined) return true;
               const attempt = (context.turnRetryAttempts?.[reason] ?? 0) + 1;
-              const backoff = Math.min(2_000 * 2 ** (attempt - 1), 30_000);
+              const backoff = Math.min(2_000 * 2 ** (attempt - 1), network ? 120_000 : 30_000);
               const retryDelayMs =
                 reason === "capacity" &&
                 context.input.message.createdBy === "agent" &&
@@ -8648,9 +8694,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   : backoff;
               const now = yield* DateTime.now;
               const previous = (yield* Ref.get(providerRetries)).get(context.providerTurnId);
+              const startedAt = previous?.startedAt ?? now;
               if (
-                attempt > maxAttempts ||
-                (previous !== undefined && retryRemainingMs(previous, now) <= retryDelayMs) ||
+                (maxAttempts !== null && attempt > maxAttempts) ||
+                retryRemainingMs({ startedAt, waitingForNetwork: network }, now) <= retryDelayMs ||
                 (yield* Ref.get(interruptingNativeTurns)).has(terminal.nativeTurnId)
               )
                 return false;
@@ -8659,6 +8706,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const pending = yield* Deferred.make<ActiveCodexTurnContext | undefined>();
               context.turnRetryPending = pending;
               const state: ActiveCodexProviderRetry = {
+                waitingForNetwork: network,
                 context: previous?.context ?? context,
                 nativeMessage: message ?? "Selected model is at capacity.",
                 nativeCode: code,
@@ -8666,7 +8714,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   message:
                     context.latestProviderFailure?.failure.message ?? terminal.failureMessage,
                   code,
-                  class: "provider_error",
+                  class: network ? "transport_error" : "provider_error",
                   retryable: true,
                 }),
                 retry: { attempt, maxAttempts, retryDelayMs },
@@ -8674,7 +8722,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   previous?.itemOrdinal ??
                   (yield* resolveItemOrdinal(context, codexFailureItemKey(context))),
                 id: previous === undefined ? codexFailureItemId(context) : previous.id,
-                startedAt: previous?.startedAt ?? now,
+                startedAt,
               };
               yield* Ref.update(providerRetries, (current) =>
                 new Map(current).set(context.providerTurnId, state),

@@ -1,4 +1,9 @@
-import { ClaudeSettings, ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
+import {
+  ClaudeSettings,
+  ProviderDriverKind,
+  ServerProviderUsageLimits,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -13,7 +18,8 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpClient } from "effect/http";
-import { ChildProcessSpawner } from "effect/process";
+import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 
 import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGeneration.ts";
@@ -75,6 +81,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { makeClaudeMaintenanceResolution } from "./ClaudeMaintenance.ts";
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
 
+const decodePlan = Schema.decodeEffect(Schema.fromJsonString(ServerProviderUsageLimits));
 const DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
 const CAPABILITIES_PROBE_TTL = Duration.minutes(5);
 
@@ -299,6 +306,23 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       Effect.map((result) => result.capabilities),
     );
 
+    // 本机助手按网关来源识别套餐，凭据和席位信息留在助手内。
+    const planHelper = path.join(homeDirectory, ".local", "bin", "t3-agent-plan");
+    const readPlan = Effect.fn("ClaudeDriver.readPlan")(
+      function* (endpoint: string | undefined) {
+        if (!endpoint?.startsWith("http://127.0.0.1:") || !(yield* fileSystem.exists(planHelper)))
+          return undefined;
+        const result = yield* spawnAndCollect(
+          planHelper,
+          ChildProcess.make(planHelper, [endpoint]),
+        );
+        if (result.code !== 0) return undefined;
+        return yield* decodePlan(result.stdout);
+      },
+      Effect.timeout("6 seconds"),
+      Effect.orElseSucceed(() => undefined),
+    );
+
     const checkProvider = catalogService.refreshInBackground.pipe(
       Effect.andThen(
         modelCatalog.pipe(
@@ -330,6 +354,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               : Effect.void,
           ),
           Effect.map(stampIdentity),
+          Effect.flatMap((provider) =>
+            readPlan(provider.auth.endpoint).pipe(
+              Effect.map((plan) => (plan ? { ...provider, usageLimits: plan } : provider)),
+            ),
+          ),
         ),
       ),
       // Disabled, failed version checks and interruption never reach the probe.
@@ -343,6 +372,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const checkUsageLimits = Effect.gen(function* () {
       if (!effectiveConfig.enabled) return undefined;
       const current = yield* readCurrentSnapshot;
+      const plan = yield* readPlan(current?.auth.endpoint);
+      if (plan) return plan;
       const version = current?.version ?? undefined;
       const checkedAt = DateTime.formatIso(yield* DateTime.now);
       const probed = yield* probeClaudeCapabilities(

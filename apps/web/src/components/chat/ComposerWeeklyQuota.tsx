@@ -105,8 +105,16 @@ export function ComposerWeeklyQuota({
   const now = Date.parse(`${useNowMinute()}:00Z`);
   const limits = provider?.usageLimits;
   const driver = provider?.driver;
-  if (multiple || (driver !== "antigravity" && driver !== "codex") || !limits || limits.unavailable)
+  const plan =
+    driver === "claudeAgent" && limits?.windows.some((window) => window.id === "agent-plan");
+  if (
+    multiple ||
+    (!plan && driver !== "antigravity" && driver !== "codex") ||
+    !limits ||
+    limits.unavailable
+  )
     return null;
+  if (plan && typeof limits.creditBalance !== "number") return null;
   const weekly = limits.windows.find(
     (window) =>
       window.kind === "weekly" && (driver === "codex" || window.modelIds?.includes(model)),
@@ -117,32 +125,38 @@ export function ComposerWeeklyQuota({
         (window) => window.kind === "session" && (window.windowDurationMins ?? 300) === 300,
       )
     : undefined;
-  const balance = !codex
-    ? undefined
-    : limits.creditBalance === "unlimited"
-      ? "∞"
-      : (limits.creditBalance?.toLocaleString(locale, {
-          maximumFractionDigits: 2,
-          minimumFractionDigits: 2,
-        }) ?? "–");
-  const creditMode = codex && (showCredits || (!weekly && !session));
-  if (!weekly && !session && !(codex && (showCredits || limits.creditBalance != null))) return null;
-  const groups = codex
-    ? [{ title: "Codex", windows: limits.windows }]
-    : [true, false].map((gemini) => ({
-        title: gemini ? gt`Gemini Models` : gt`Claude and GPT models`,
-        windows: limits.windows
-          .filter((window) => window.id.startsWith("gemini-") === gemini)
-          .sort((a, b) => Number(b.kind === "weekly") - Number(a.kind === "weekly")),
-      }));
+  const balance =
+    !codex && !plan
+      ? undefined
+      : limits.creditBalance === "unlimited"
+        ? "∞"
+        : (limits.creditBalance?.toLocaleString(locale, {
+            maximumFractionDigits: 2,
+            minimumFractionDigits: 2,
+          }) ?? "–");
+  const creditMode = plan || (codex && (showCredits || (!weekly && !session)));
+  if (!plan && !weekly && !session && !(codex && (showCredits || limits.creditBalance != null)))
+    return null;
+  const planName = "Agent Plan";
+  const groups =
+    plan || codex
+      ? [{ title: plan ? planName : "Codex", windows: limits.windows }]
+      : [true, false].map((gemini) => ({
+          title: gemini ? gt`Gemini Models` : gt`Claude and GPT models`,
+          windows: limits.windows
+            .filter((window) => window.id.startsWith("gemini-") === gemini)
+            .sort((a, b) => Number(b.kind === "weekly") - Number(a.kind === "weekly")),
+        }));
   const percent = weekly ? remainingPercent(weekly) : 0;
-  const summary = creditMode
-    ? `${gt`Credits`} ${balance}`
-    : codex
-      ? [session && `5h ${remainingPercent(session)}%`, weekly && `7d ${percent}%`]
-          .filter(Boolean)
-          .join(" · ")
-      : `${percent}%`;
+  const summary = plan
+    ? `${planName} $${balance}`
+    : creditMode
+      ? `${gt`Credits`} ${balance}`
+      : codex
+        ? [session && `5h ${remainingPercent(session)}%`, weekly && `7d ${percent}%`]
+            .filter(Boolean)
+            .join(" · ")
+        : `${percent}%`;
   const outdated = isUsageOutdated(limits, now);
   return (
     <ComposerMetricPreview
@@ -151,7 +165,7 @@ export function ComposerWeeklyQuota({
         <button
           type="button"
           aria-label={
-            codex
+            codex || plan
               ? summary
               : outdated
                 ? gt`Weekly limit: ${{ percent }}% left (outdated)`

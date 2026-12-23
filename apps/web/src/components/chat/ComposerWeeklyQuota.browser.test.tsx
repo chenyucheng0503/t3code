@@ -188,3 +188,14 @@ it.each([
     if (failures === 2) await expect.element(page.getByText("连续失败 2 次")).toBeVisible();
   },
 );
+
+it("shows the monthly Agent Plan balance even at zero", async () => {
+  await using screen = await render(
+    quota("deepseek", "claudeAgent", false, {
+      checkedAt: limits.checkedAt,
+      creditBalance: 0,
+      windows: [{ id: "agent-plan", label: "Monthly", kind: "monthly", usedPercent: 100 }],
+    }),
+  );
+  await expect.element(screen.getByRole("button", { name: "Agent Plan $0.00" })).toBeVisible();
+});

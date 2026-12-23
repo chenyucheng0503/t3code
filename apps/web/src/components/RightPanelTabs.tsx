@@ -1,3 +1,4 @@
+import { deleteAfterClick } from "~/lib/deleteAfterClick";
 import { useAtomValue } from "@effect/atom-react";
 import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
@@ -1139,6 +1140,23 @@ function RightPanelTab(
         : props.subagentsStatus === "user_input"
           ? "needs input"
           : "running";
+  const activate = (event: React.MouseEvent) => {
+    onActivate(surface, event.shiftKey);
+    const tab = event.currentTarget.closest("[data-active-tab]");
+    if (!tab || (surface.kind !== "terminal" && surface.kind !== "thread")) return;
+    deleteAfterClick(event, () => {
+      if (tab.getAttribute("data-active-tab") !== "true") return;
+      if (surface.kind === "terminal") {
+        onClose(surface);
+      } else {
+        tab.ownerDocument
+          .querySelector<HTMLButtonElement>(
+            `[data-side-chat-pane="${globalThis.CSS.escape(surface.threadId)}"] [data-delete-side-chat]`,
+          )
+          ?.click();
+      }
+    });
+  };
   const tabActivityState = sideChatState ?? subagentsTabState;
   const content = (
     <>
@@ -1232,7 +1250,7 @@ function RightPanelTab(
                 props.active ? undefined : () => preloadRightPanelSurface(surface.kind)
               }
               onFocus={props.active ? undefined : () => preloadRightPanelSurface(surface.kind)}
-              onClick={(event) => onActivate(surface, event.shiftKey)}
+              onClick={activate}
             >
               <span
                 className={cn("truncate", isPreviewFileSurface(surface) && "italic")}
@@ -1268,7 +1286,7 @@ function RightPanelTab(
       data-active-tab={props.active}
       data-selected-tab={props.selected || undefined}
       onClick={(event) => {
-        if (event.target === event.currentTarget) onActivate(surface, event.shiftKey);
+        if (event.target === event.currentTarget) activate(event);
       }}
       onMouseDown={preventTabMiddleButtonDefault}
       onMouseUp={preventTabMiddleButtonDefault}

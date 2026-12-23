@@ -1,3 +1,4 @@
+import { deleteAfterClick } from "~/lib/deleteAfterClick";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
@@ -1789,6 +1790,49 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   const readOpensPullRequestsInRightPanel = useStableCallback(() => routeThreadRef !== null);
+  const requestThreadDelete = useStableCallback(
+    async (threadRef: ScopedThreadRef, title: string) => {
+      const api = readLocalApi();
+      if (!api || !readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope))
+        return;
+      if (confirmThreadDelete) {
+        const confirmed = await settlePromise(() =>
+          api.dialogs.confirm(
+            [
+              gt`Delete thread "${{ title: title }}"?`,
+              gt`This permanently clears conversation history for this thread.`,
+            ].join("\n"),
+            { variant: "destructive", initialFocus: "confirm" },
+          ),
+        );
+        if (confirmed._tag === "Failure" || !confirmed.value) return;
+      }
+      const result = await deleteThread(threadRef);
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Failed to delete thread`,
+            description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
+          }),
+        );
+        return;
+      }
+    },
+  );
+  const deleteClickedThread = useStableCallback((threadRef: ScopedThreadRef) => {
+    const key = scopedThreadKey(threadRef);
+    const thread = threadByKeyRef.current.get(key);
+    if (
+      thread &&
+      routeThreadKey === key &&
+      renamingThreadKey === null &&
+      !useThreadSelectionStore.getState().selectedThreadKeys.size
+    )
+      void requestThreadDelete(threadRef, thread.title);
+  });
+
   const handleThreadClick = (event: ReactMouseEvent, threadRef: ScopedThreadRef) => {
     if (isSidebarNestedLinkClick(event.target)) return;
     const isMac = isMacPlatform(navigator.platform);
@@ -1820,6 +1864,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         if (!terminalOpen) composerRef?.current?.focusAtEnd();
       }
     }
+    deleteAfterClick(event, () => deleteClickedThread(threadRef));
     navigateToThread(threadRef);
     if (routeThreadKey !== threadKey) return;
     const doc = event.currentTarget.ownerDocument;
@@ -3561,33 +3606,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             }
             return;
           }
-          case "delete": {
-            if (confirmThreadDelete) {
-              const confirmed = await settlePromise(() =>
-                api.dialogs.confirm(
-                  [
-                    gt`Delete thread "${{ title: thread.title }}"?`,
-                    gt`This permanently clears conversation history for this thread.`,
-                  ].join("\n"),
-                  { variant: "destructive", initialFocus: "confirm" },
-                ),
-              );
-              if (confirmed._tag === "Failure" || !confirmed.value) return;
-            }
-            const result = await deleteThread(threadRef);
-            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-              const error = squashAtomCommandFailure(result);
-              toastManager.add(
-                stackedThreadToast({
-                  type: "error",
-                  title: gt`Failed to delete thread`,
-                  description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
-                }),
-              );
-              return;
-            }
-            return;
-          }
+          case "delete":
+            return requestThreadDelete(threadRef, thread.title);
           default:
             return;
         }

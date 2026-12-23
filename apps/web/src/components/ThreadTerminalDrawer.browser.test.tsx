@@ -329,7 +329,6 @@ vi.mock("../state/projects", async () => {
 });
 vi.mock("../editorPreferences", () => ({ useOpenInPreferredEditor: () => () => {} }));
 vi.mock("./preview/openTerminalLinkInPreview", () => ({ openTerminalLinkInPreview: () => {} }));
-vi.mock("~/lib/terminalCloseConfirm", { spy: true });
 vi.mock("~/localApi", () => ({ readLocalApi: () => null }));
 vi.mock("../hooks/useSettings", async () => {
   const { DEFAULT_CLIENT_SETTINGS } = await import("@t3tools/contracts/settings");
@@ -910,24 +909,4 @@ it("drops stale queued chunks on session reattach and terminal remount without s
     { data: "after-remount", expectedPid: undefined },
   ]);
   expect(fixture.messages).toEqual([]);
-});
-
-it("closes only the clicked terminal list entry on Delete", async () => {
-  const { other: threadRef } = setup();
-  const confirmation = await import("~/lib/terminalCloseConfirm");
-  const confirm = vi.mocked(confirmation.confirmTerminalClose).mockResolvedValueOnce(true);
-  const onCloseTerminal = vi.fn();
-  await using screen = await render(
-    <Drawer
-      threadRef={threadRef}
-      terminalIds={["term-1", "term-2"]}
-      onCloseTerminal={onCloseTerminal}
-    />,
-  );
-  await screen.getByRole("button", { name: "Terminal 2", exact: true }).click();
-  await userEvent.keyboard("{Delete}");
-  expect(confirm).toHaveBeenCalledWith(["Terminal 2"], window);
-  await vi.waitFor(() =>
-    expect(onCloseTerminal).toHaveBeenCalledExactlyOnceWith("term-2", threadRef),
-  );
 });

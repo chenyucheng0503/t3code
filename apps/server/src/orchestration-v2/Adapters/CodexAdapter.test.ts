@@ -3724,6 +3724,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
   };
 
   it.effect.each([
+    { mode: "network", maxRetries: 1, outcome: "completed" },
     { mode: "recover", maxRetries: 1, outcome: "completed" },
     { mode: "exhaust", maxRetries: 5, outcome: "failed" },
     { mode: "late-interrupt", maxRetries: 1, outcome: "completed" },
@@ -3741,11 +3742,19 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
     { mode: "progress-before-goal", maxRetries: 2, outcome: "completed" },
     { mode: "progress-at-limit", maxRetries: 2, outcome: "failed" },
   ] as const)(
-    "retries capacity and late-interrupt failures ($mode)",
+    "retries capacity, network and late-interrupt failures ($mode)",
     ({ mode, maxRetries, outcome }) =>
       Effect.gen(function* () {
         let attempts = 0;
-        const err = mode === "recover" || mode === "exhaust" ? capacityError : lateInterruptError;
+        const err =
+          mode === "network"
+            ? {
+                message: "stream disconnected before completion: connection reset by peer",
+                codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } },
+              }
+            : mode === "recover" || mode === "exhaust"
+              ? capacityError
+              : lateInterruptError;
         const progress =
           err === lateInterruptError && maxRetries === 2 && mode !== "capacity-then-late";
         const preparing = yield* Deferred.make<void>();
@@ -3800,7 +3809,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
                 if (mode === "stop-starting" && index === 2) return;
                 if (mode === "unrecorded-prompt") {
                   yield* controller.emitAgentText({ threadId, turnId, text: "Progress" });
-                } else if (err === lateInterruptError && index === 0) {
+                } else if (err !== capacityError && index === 0) {
                   yield* controller.emitItem({
                     phase: "completed",
                     threadId,
@@ -4138,6 +4147,40 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each(["stop", "timeout"] as const)("ends an offline wait on %s", (mode) =>
+    Effect.gen(function* () {
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: `network-${mode}`,
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            controller.emitError({
+              threadId,
+              turnId,
+              willRetry: true,
+              message: "Reconnecting... waiting for network",
+              codexErrorInfo: { responseStreamConnectionFailed: { httpStatusCode: null } },
+            }),
+          onTurnInterrupt: ({ threadId, turnId, controller }) =>
+            controller.completeTurn({ threadId, turnId, status: "interrupted" }),
+        },
+      });
+      const turn = yield* thread.startTurn("Continue.");
+      yield* harness.awaitEventOf("turn_item.updated", (e) => e.turnItem.type === "error");
+      yield* TestClock.adjust("5 hours");
+      assert.isEmpty(harness.terminals());
+      if (mode === "stop") yield* turn.interrupt();
+      yield* TestClock.adjust("1 hour");
+      assert.equal(
+        (yield* turn.awaitTerminal()).status,
+        mode === "stop" ? "interrupted" : "failed",
+      );
+      assert.lengthOf(
+        controller.requests().filter((r) => r.method === "turn/start"),
+        1,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("resolves retryable app-server errors on resumed provider activity", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openCodexHarness({
@@ -4161,6 +4204,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
                 additionalDetails: "Connection failed: error sending request",
                 codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } },
               });
+              yield* Effect.sleep("45 minutes");
               yield* controller.emitCommand({
                 threadId,
                 turnId,
@@ -4181,7 +4225,15 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
             }),
         },
       });
-      yield* thread.turn("Open github.com.");
+      const turn = yield* thread.startTurn("Open github.com.");
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "error" && e.turnItem.retry?.maxAttempts === null,
+      );
+      yield* TestClock.adjust("44 minutes");
+      assert.isEmpty(harness.terminals());
+      yield* TestClock.adjust("1 minute");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
       const retryItems = harness
         .eventsOf("turn_item.updated")
         .flatMap((event) =>

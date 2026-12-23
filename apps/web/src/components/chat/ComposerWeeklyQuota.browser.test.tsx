@@ -199,3 +199,30 @@ it("shows the monthly Agent Plan balance even at zero", async () => {
   );
   await expect.element(screen.getByRole("button", { name: "Agent Plan $0.00" })).toBeVisible();
 });
+
+it("opens a monthly receipt on click and dismisses it with Escape", async () => {
+  await using screen = await render(
+    quota("deepseek", "claudeAgent", false, {
+      checkedAt: limits.checkedAt,
+      creditBalance: 60,
+      windows: [
+        {
+          id: "agent-plan",
+          label: "Agent Plan · $100.00",
+          kind: "monthly",
+          usedPercent: 40,
+          resetsAt: "2026-12-08T00:00:00Z",
+        },
+      ],
+    }),
+    { locale: "zh" },
+  );
+  const trigger = screen.getByRole("button", { name: "Agent Plan $60.00" });
+  await userEvent.hover(trigger);
+  await userEvent.click(trigger);
+  for (const label of ["本月已用", "$40.00", "$100.00", "日均可用", "$20.00", "剩余 60%"]) {
+    await expect.element(page.getByText(label, { exact: true })).toBeVisible();
+  }
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByText("本月已用")).not.toBeInTheDocument();
+});

@@ -1,4 +1,3 @@
-import { deleteAfterClick } from "~/lib/deleteAfterClick";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
@@ -1711,10 +1710,6 @@ function TerminalSidebarGroup({
 
       <div className="flex flex-col gap-0.5">
         {terminalGroup.terminalIds.map((terminalId) => {
-          const activate = (event: React.MouseEvent) => {
-            onActiveTerminalChange(terminalId);
-            if (canOperateTerminal) deleteAfterClick(event, () => onCloseTerminal(terminalId));
-          };
           const isActive = terminalId === activeTerminalId;
           const terminalLabel = terminalLabelById.get(terminalId) ?? gt`Terminal`;
           const closeTerminalLabel =
@@ -1725,7 +1720,7 @@ function TerminalSidebarGroup({
             <div
               key={terminalId}
               onClick={(event) => {
-                if (event.target === event.currentTarget) activate(event);
+                if (event.target === event.currentTarget) onActiveTerminalChange(terminalId);
               }}
               className={cn(
                 "group/tab flex h-6 w-full cursor-pointer items-center gap-0.5 rounded-md pl-1.5 text-xs",
@@ -1749,7 +1744,7 @@ function TerminalSidebarGroup({
                 type="button"
                 className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 self-stretch pr-2 text-left"
                 aria-pressed={isActive}
-                onClick={activate}
+                onClick={() => onActiveTerminalChange(terminalId)}
               >
                 <span className="truncate">{terminalLabel}</span>
               </button>

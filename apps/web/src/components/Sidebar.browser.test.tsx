@@ -1024,7 +1024,8 @@ describe("sidebar settle sweep", () => {
 });
 
 describe("sidebar thread click", () => {
-  function setupActiveThread() {
+  // regression: #40715 macOS counts quick clicks on different rows, so the next row got detail 2 and was ignored
+  it("opens another thread when the click arrives with a double-click count", async () => {
     const activeProject = project("active");
     const threads = [threadShell(activeProject.id, 0), threadShell(activeProject.id, 1)];
     const routeThreadRef: ScopedThreadRef = {
@@ -1046,33 +1047,6 @@ describe("sidebar thread click", () => {
       routeDraftId: null,
       routeThreadRef,
     });
-  }
-
-  it("asks to delete only the clicked thread and respects cancellation", async () => {
-    setupActiveThread();
-    const confirm = vi.fn().mockResolvedValue(false);
-    vi.mocked(readLocalApi).mockReturnValue({ dialogs: { confirm } } as unknown as LocalApi);
-    vi.mocked(readEnvironmentScope).mockReturnValue(true);
-    using cleanup = new DisposableStack();
-    cleanup.defer(() => vi.mocked(readLocalApi).mockReset());
-    cleanup.defer(() => vi.mocked(readEnvironmentScope).mockReset());
-    await using screen = await render(
-      <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-      </SidebarProvider>,
-      { router: "/local/thread-0" },
-    );
-    await screen.getByText("Thread 0").first().click();
-    await userEvent.keyboard("{Delete}{Delete}");
-    expect(confirm).toHaveBeenCalledExactlyOnceWith(
-      expect.stringContaining("Thread 0"),
-      expect.objectContaining({ variant: "destructive" }),
-    );
-  });
-
-  // regression: #40715 macOS counts quick clicks on different rows, so the next row got detail 2 and was ignored
-  it("opens another thread when the click arrives with a double-click count", async () => {
-    setupActiveThread();
     await using screen = await render(
       <SidebarProvider>
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />

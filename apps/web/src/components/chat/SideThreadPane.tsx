@@ -1,3 +1,5 @@
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
+import { deleteAfterClick } from "~/lib/deleteAfterClick";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
@@ -362,9 +364,27 @@ export default function SideThreadPane(props: {
       data-side-chat-pane={threadId}
       data-testid="side-thread-pane"
       className="flex h-full min-h-0 flex-col"
+      onClick={(event) => {
+        const target = event.target;
+        if (
+          !isSideChat ||
+          !isElementOfAnyWindow(target) ||
+          !target.closest('[data-side-chat-title],[data-workspace-area="conversation"]') ||
+          target.closest(
+            'button,a,input,textarea,select,[role="button"],[contenteditable="true"],pre,code,[data-thread-find-text]',
+          )
+        )
+          return;
+        const button =
+          event.currentTarget.querySelector<HTMLButtonElement>("[data-delete-side-chat]");
+        if (button) deleteAfterClick(event, () => button.click());
+      }}
     >
       {isSideChat ? (
-        <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
+        <div
+          data-side-chat-title
+          className="flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3"
+        >
           <h2 className="min-w-0 flex-1 truncate text-xs font-medium" dir={textDirection(title)}>
             {title}
           </h2>
@@ -390,6 +410,7 @@ export default function SideThreadPane(props: {
           <Button
             variant="ghost"
             size="icon-xs"
+            data-delete-side-chat
             aria-label={gt`Delete side chat`}
             disabled={!canOperate || shell === null || deleting}
             onClick={() => void deleteSideChat()}

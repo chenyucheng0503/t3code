@@ -1,6 +1,7 @@
 import {
   defaultInstanceIdForDriver,
   PROVIDER_DISPLAY_NAMES,
+  PROVIDER_CUSTOM_ICON_MAX_CHARS,
   type ProviderDriverKind,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -121,6 +122,36 @@ export function resolveProviderInstanceInitials(
   return initials;
 }
 
+export function normalizeProviderCustomIcon(value: string | null | undefined): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > PROVIDER_CUSTOM_ICON_MAX_CHARS) return undefined;
+  const svgBody = trimmed
+    .replace(/^(?:<\?xml[\s\S]*?\?>|<!DOCTYPE[\s\S]*?>|<!--[\s\S]*?-->|\s)+/iu, "")
+    .trim();
+  if (/^<svg\b/iu.test(svgBody) && /<\/svg>/iu.test(svgBody)) {
+    try {
+      const src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svgBody);
+      return src.length <= PROVIDER_CUSTOM_ICON_MAX_CHARS ? src : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  if (
+    /^data:image\/(png|jpeg|jpg|webp|gif|svg\+xml)(?:;charset=utf-8)?;base64,[a-zA-Z0-9+/=\s]+$/iu.test(
+      trimmed,
+    ) ||
+    /^data:image\/svg\+xml(?:;charset=utf-8)?,.+$/iu.test(trimmed)
+  )
+    return trimmed;
+  if (!/^https:\/\//iu.test(trimmed)) return undefined;
+  try {
+    return new URL(trimmed).protocol === "https:" ? trimmed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function normalizeProviderAccentColor(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
   if (!trimmed) return undefined;
@@ -162,6 +193,7 @@ export function providerInstanceTabMetrics(iconSize: number) {
 }
 
 interface ProviderInstanceBadgeEntry {
+  readonly customIcon?: string | undefined;
   readonly driverKind: ProviderDriverKind;
   readonly instanceId?: string | undefined;
   readonly displayName?: string | undefined;
@@ -186,6 +218,9 @@ function isBadgeSibling(entry: ProviderInstanceBadgeEntry, candidate: ProviderIn
   if (candidate.driverKind !== entry.driverKind) return false;
   // Historical threads still need to distinguish accounts that are all disabled.
   if (entry.enabled && !candidate.enabled) return false;
+  const icon = normalizeProviderCustomIcon(entry.customIcon);
+  if (icon !== normalizeProviderCustomIcon(candidate.customIcon)) return false;
+  if (icon !== undefined) return true;
   if (entry.driverKind === "codex") {
     return isArkCodexProviderInstance(entry) === isArkCodexProviderInstance(candidate);
   }

@@ -110,6 +110,7 @@ export type ComposerCommandItem =
       driverKind: ProviderDriverKind;
       providerDisplayName: string;
       acpRegistryAgentId: string | undefined;
+      customIcon: string | undefined;
       acpRegistryIconUrl: string | undefined;
       label: string;
       description: string;
@@ -403,6 +404,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           driverKind={props.item.driverKind}
           displayName={props.item.providerDisplayName}
           acpRegistryAgentId={props.item.acpRegistryAgentId}
+          customIcon={props.item.customIcon}
           acpRegistryIconUrl={props.item.acpRegistryIconUrl}
           className="size-4 shrink-0"
           iconClassName="size-4"

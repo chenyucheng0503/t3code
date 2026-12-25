@@ -1,4 +1,5 @@
-import type { ProviderDriverKind, ServerProvider } from "@t3tools/contracts";
+import { useProviderCustomIcon } from "~/hooks/useProviderCustomIcon";
+import type { EnvironmentId, ProviderDriverKind, ServerProvider } from "@t3tools/contracts";
 import { mSource, msg } from "gt-react";
 import { BotIcon, type LucideIcon } from "lucide-react";
 import type { MessageResolver } from "../../i18n/messages";
@@ -55,12 +56,14 @@ export function threadRelationshipStatusLabel(
 export function ThreadRelationshipIcon({
   driver,
   provider,
+  environmentId,
   providerEntries = [],
   anyInstanceBadge = hasInstanceBadge(providerEntries),
   status,
   fallbackIcon: FallbackIcon = BotIcon,
 }: {
   driver?: ProviderDriverKind | undefined;
+  environmentId?: EnvironmentId;
   provider?: ServerProvider | undefined;
   providerEntries?: ReadonlyArray<ProviderInstanceEntry>;
   /** For rows that can't take `providerEntries` but sit in the same list as rows that do. */
@@ -68,6 +71,7 @@ export function ThreadRelationshipIcon({
   status: string | null;
   fallbackIcon?: LucideIcon;
 }) {
+  const customIcon = useProviderCustomIcon(environmentId, provider?.instanceId);
   const iconClassName = "size-4 shrink-0 text-muted-foreground";
   const entry = driver
     ? providerEntries.find((candidate) => candidate.instanceId === provider?.instanceId)
@@ -79,6 +83,7 @@ export function ThreadRelationshipIcon({
         <ProviderInstanceIcon
           driverKind={driver}
           displayName={entry?.displayName ?? provider?.displayName ?? driver}
+          customIcon={entry?.customIcon ?? customIcon}
           accentColor={entry?.accentColor}
           acpRegistryAgentId={entry?.acpRegistryAgentId}
           acpRegistryIconUrl={entry?.acpRegistryIconUrl ?? provider?.iconUrl}

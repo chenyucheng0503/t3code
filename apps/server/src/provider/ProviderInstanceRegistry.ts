@@ -77,6 +77,7 @@ const entryEqual = (a: ProviderInstanceConfig, b: ProviderInstanceConfig): boole
 const withoutPresentation = ({
   displayName: _displayName,
   accentColor: _accentColor,
+  customIcon: _customIcon,
   usageAccess: _usageAccess,
   ...runtime
 }: ProviderInstanceConfig) => runtime;

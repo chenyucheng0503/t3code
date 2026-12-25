@@ -115,6 +115,7 @@ function WorkflowMemberRow({
         </TooltipTrigger>
         <ThreadHoverCardPopup side="left">
           <SubagentTooltipContent
+            providerEntries={providerEntries}
             title={member.title}
             model={member.model}
             providerInstanceId={providerInstanceId}

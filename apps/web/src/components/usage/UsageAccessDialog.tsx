@@ -123,13 +123,15 @@ type UsageAccessChoices = ReturnType<typeof useUsageAccessChoices>;
 function usePromptLabels(prompts: readonly UsageAccessPrompt[]) {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   return prompts.map((prompt) => {
-    const snapshot = presentations
-      .get(prompt.environmentId)
-      ?.serverConfig?.providers.find((provider) => provider.instanceId === prompt.instanceId);
+    const config = presentations.get(prompt.environmentId)?.serverConfig;
+    const snapshot = config?.providers.find(
+      (provider) => provider.instanceId === prompt.instanceId,
+    );
     return {
       prompt,
       key: promptKey(prompt),
       accentColor: snapshot?.accentColor,
+      customIcon: config?.settings.providerInstances[prompt.instanceId]?.customIcon,
       label: resolveProviderInstanceDisplayName(
         snapshot ?? { instanceId: prompt.instanceId, driver: prompt.driver },
       ),
@@ -163,12 +165,13 @@ function UsageAccessRows({
               </h3>
             ) : null}
             <SettingsGroup>
-              {group.map(({ prompt, key, label, accentColor }) => (
+              {group.map(({ prompt, key, label, accentColor, customIcon }) => (
                 <div key={key} className="flex items-center gap-3 px-3.5 py-3">
                   <ProviderInstanceIcon
                     driverKind={prompt.driver}
                     displayName={label}
                     accentColor={accentColor}
+                    customIcon={customIcon}
                   />
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className="text-sm font-medium">{label}</span>

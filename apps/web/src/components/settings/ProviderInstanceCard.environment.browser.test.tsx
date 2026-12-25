@@ -1,4 +1,7 @@
-import { userEvent } from "vite-plus/test/browser";
+import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { ProviderCustomIconPicker } from "./ProviderCustomIconPicker";
+import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
@@ -180,5 +183,93 @@ describe("ProviderEnvironmentSection external settings writes", () => {
       { name: "DUP", value: "2", sensitive: false },
       { name: "DUP", value: "2X", sensitive: false, valueRedacted: false },
     ]);
+  });
+});
+
+describe("Provider custom icons", () => {
+  it("shows the custom image and restores the driver logo on error", async () => {
+    const src = "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%3E%3C/svg%3E";
+    await using screen = await render(
+      <ProviderInstanceIcon
+        driverKind={ProviderDriverKind.make("codex")}
+        displayName="Codex"
+        customIcon={src}
+      />,
+    );
+    const image = screen.container.querySelector("img")!;
+    expect(image.getAttribute("src")).toBe(src);
+    image.dispatchEvent(new Event("error"));
+    await vi.waitFor(() => {
+      expect(screen.container.querySelector("img")).toBeNull();
+      expect(screen.container.querySelector("svg")).not.toBeNull();
+    });
+  });
+
+  it("preserves UTF-8 SVG uploads and scales pasted transparent images", async () => {
+    const onCommit = vi.fn();
+    await using screen = await render(
+      <ProviderCustomIconPicker
+        preview={null}
+        value={undefined}
+        onCommit={onCommit}
+        readOnly={false}
+      />,
+    );
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><text>图标</text></svg>';
+    const file = new File([svg], "icon.svg", { type: "image/svg+xml" });
+    await userEvent.upload(
+      screen.container.querySelector<HTMLInputElement>('input[type="file"]')!,
+      file,
+    );
+    await vi.waitFor(() => expect(onCommit).toHaveBeenCalledOnce());
+    expect(await (await fetch(onCommit.mock.calls[0]![0])).text()).toBe(svg);
+    const canvas = document.createElement("canvas");
+    canvas.width = 320;
+    canvas.height = 160;
+    const blob = await new Promise<Blob>((resolve) => canvas.toBlob((value) => resolve(value!)));
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([blob], "icon.png", { type: blob.type }));
+    await screen.getByRole("button", { name: "URL / SVG" }).click();
+    const input = page.getByRole("textbox", { name: "Icon URL or SVG" });
+    await expect.element(input).toBeVisible();
+    input
+      .element()
+      .dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+      );
+    await vi.waitFor(() => expect(onCommit).toHaveBeenCalledTimes(2));
+    const image = await createImageBitmap(await (await fetch(onCommit.mock.calls[1]![0])).blob());
+    expect([image.width, image.height]).toEqual([128, 64]);
+    const context = canvas.getContext("2d")!;
+    context.drawImage(image, 0, 0);
+    expect(context.getImageData(0, 0, 1, 1).data[3]).toBe(0);
+    image.close();
+  });
+
+  it("validates pasted values, applies URLs and SVG and clears the override", async () => {
+    const onCommit = vi.fn();
+    const url = "https://example.test/icon.png";
+    await using screen = await render(
+      <ProviderCustomIconPicker preview={null} value={url} onCommit={onCommit} readOnly={false} />,
+    );
+    const trigger = screen.getByRole("button", { name: "URL / SVG" });
+    const input = page.getByRole("textbox", { name: "Icon URL or SVG" });
+    const apply = page.getByRole("button", { name: "Apply" });
+    await trigger.click();
+    await input.fill("javascript:alert(1)");
+    await apply.click();
+    await expect.element(page.getByRole("alert")).toBeVisible();
+    expect(onCommit).not.toHaveBeenCalled();
+    await input.fill(url);
+    await apply.click();
+    expect(onCommit).toHaveBeenLastCalledWith(url);
+    await trigger.click();
+    await input.fill("<svg></svg>");
+    await apply.click();
+    expect(onCommit).toHaveBeenLastCalledWith(
+      "data:image/svg+xml;charset=utf-8,%3Csvg%3E%3C%2Fsvg%3E",
+    );
+    await screen.getByRole("button", { name: "Reset" }).click();
+    expect(onCommit).toHaveBeenLastCalledWith(undefined);
   });
 });

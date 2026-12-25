@@ -1,3 +1,4 @@
+import { useProviderCustomIcon } from "~/hooks/useProviderCustomIcon";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -1320,6 +1321,7 @@ function WorkflowBeatRow({
       ? undefined
       : providers.find((candidate) => candidate.instanceId === modelInstanceId),
   );
+  const customIcon = useProviderCustomIcon(threadEnvironmentId, provider?.instanceId);
   const answer = beat.kind === "ask" ? workflowAnswer(beat.result) : null;
   const sessionId = useEnvironmentSessionId(environmentId);
   const wakes = beat.detail === null ? Number.NaN : Date.parse(beat.detail);
@@ -1414,6 +1416,7 @@ function WorkflowBeatRow({
             driverKind={provider.driver}
             displayName={provider.displayName ?? provider.instanceId}
             accentColor={provider.accentColor}
+            customIcon={customIcon}
             size="compact"
           />
         ) : beat.kind === "run" ? (
@@ -1803,6 +1806,7 @@ function WorkflowAgentCard({
       ? undefined
       : providers.find((candidate) => candidate.instanceId === modelInstanceId),
   );
+  const customIcon = useProviderCustomIcon(threadEnvironmentId, provider?.instanceId);
   const length = formatDuration(elapsedOf(beat), m);
   const summary = workflowAgentSummary(beat);
   const start = summary.said === null ? null : workflowSaidStart(summary.said, SAID_SHOWN);
@@ -1838,6 +1842,7 @@ function WorkflowAgentCard({
               driverKind={provider.driver}
               displayName={provider.displayName ?? provider.instanceId}
               accentColor={provider.accentColor}
+              customIcon={customIcon}
               size="compact"
             />
           )

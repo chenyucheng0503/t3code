@@ -315,6 +315,7 @@ function LineageSubagentTooltip({
   const provider = props.providers?.find((provider) => provider.instanceId === providerInstanceId);
   return (
     <SubagentTooltipContent
+      environmentId={childRef.environmentId}
       {...props}
       model={selection?.model ?? props.model}
       providerInstanceId={providerInstanceId}
@@ -383,6 +384,7 @@ function RemoteSubagentRow(props: {
           }
         >
           <ThreadRelationshipIcon
+            environmentId={childRef.environmentId}
             // The task's own driver here is only a "remote" label.
             driver={props.provider?.driver}
             provider={props.provider}

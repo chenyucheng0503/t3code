@@ -294,7 +294,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("keeps the live instance when only displayName changes", () =>
+  it.effect("keeps the live instance across custom icon and display name changes", () =>
     Effect.gen(function* () {
       let closed = 0;
       const driver: typeof CodexDriver = {
@@ -318,6 +318,15 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         configMap: { [instanceId]: entry },
       });
       const instance = yield* registry.getInstance(instanceId);
+      for (const next of [
+        { ...entry, customIcon: "https://example.test/icon.png" },
+        { ...entry, customIcon: "data:image/png;base64,AA==" },
+        entry,
+      ]) {
+        yield* mutator.reconcile({ [instanceId]: next });
+        expect(yield* registry.getInstance(instanceId)).toBe(instance);
+        expect(closed).toBe(0);
+      }
       const changes = yield* registry.subscribeChanges;
       yield* mutator.reconcile({ [instanceId]: { ...entry, displayName: "Renamed" } });
       expect(closed).toBe(0);

@@ -1,3 +1,4 @@
+import { useProviderCustomIcon } from "~/hooks/useProviderCustomIcon";
 import { useAtomValue } from "@effect/atom-react";
 import {
   AuthProvidersManageScope,
@@ -109,6 +110,7 @@ export function ThreadDetailsUsage({
   const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now);
   const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
 
+  const customIcon = useProviderCustomIcon(environmentId, providerInstanceId);
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
   const limits = resolved?.kind === "instance" ? resolved.limits : undefined;
   const notice = limits && limitsNotice(limits, m);
@@ -210,6 +212,7 @@ export function ThreadDetailsUsage({
                 {driver ? (
                   <ProviderInstanceIcon
                     driverKind={driver}
+                    customIcon={customIcon}
                     displayName={label}
                     iconClassName="size-4"
                   />

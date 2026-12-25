@@ -1,8 +1,9 @@
-import { type CSSProperties, memo } from "react";
+import { type CSSProperties, memo, useState } from "react";
 
 import {
   isArkCodexProviderInstance,
   normalizeProviderAccentColor,
+  normalizeProviderCustomIcon,
   providerAccentForegroundColor,
   providerInstanceGlyphs,
   providerInstanceInitials,
@@ -93,6 +94,7 @@ function resolveProviderInstanceAcpRegistryIconUrl(input: {
 export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   driverKind: ProviderDriverKind;
   displayName: string;
+  customIcon?: string | undefined;
   accentColor?: string | undefined;
   acpRegistryAgentId?: string | undefined;
   acpRegistryIconUrl?: string | undefined;
@@ -111,6 +113,9 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   badgeClassName?: string;
   indicatorBackground?: string;
 }) {
+  const customIconSrc = normalizeProviderCustomIcon(props.customIcon);
+  const [failedCustomIconSrc, setFailedCustomIconSrc] = useState<string | null>(null);
+  const showCustomIcon = customIconSrc !== undefined && failedCustomIconSrc !== customIconSrc;
   const Icon = PROVIDER_ICON_BY_PROVIDER[props.driverKind] ?? null;
   const packageIcon = providerClients.get(props.driverKind)?.icon;
   const indicatorBackground = props.indicatorBackground ?? "var(--card)";
@@ -130,7 +135,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   });
   const isTrae = isAcpRegistry && props.displayName.trim().toLowerCase() === "trae";
   // A custom OpenAI-compatible endpoint has no brand: show its name, marked with the protocol.
-  const isCustomEndpoint = props.driverKind === "openaiCompatible";
+  const isCustomEndpoint = !showCustomIcon && props.driverKind === "openaiCompatible";
   const [firstGlyph, ...restGlyphs] = isCustomEndpoint
     ? providerInstanceGlyphs(providerInstanceInitials(props.displayName))
     : [];
@@ -191,7 +196,16 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
       style={accentStyle}
       data-provider-accent-color={accentColor}
     >
-      {props.driverKind === "antigravity" ? (
+      {showCustomIcon ? (
+        <img
+          src={customIconSrc}
+          alt=""
+          decoding="async"
+          referrerPolicy="no-referrer"
+          className={cn("size-5 shrink-0 rounded-sm object-contain", iconClassName)}
+          onError={() => setFailedCustomIconSrc(customIconSrc)}
+        />
+      ) : props.driverKind === "antigravity" ? (
         <img
           src={antigravityLogo}
           alt=""

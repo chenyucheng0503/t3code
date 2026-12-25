@@ -413,6 +413,7 @@ export default function SideThreadPane(props: {
           onClose={props.onClose}
           leading={
             <ThreadRelationshipIcon
+              environmentId={parentRef.environmentId}
               driver={subagentDriver}
               provider={subagentProvider}
               status={subagentStatus}

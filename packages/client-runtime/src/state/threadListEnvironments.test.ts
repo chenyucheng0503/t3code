@@ -1,8 +1,15 @@
-import { EnvironmentId, type ServerConfig } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderInstanceId,
+  ProviderDriverKind,
+  type ServerConfig,
+} from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
+import { resolveThreadProviderInstance } from "./threadProviderInstance.ts";
+import type { EnvironmentThreadShell } from "./models.ts";
 import { createThreadListEnvironmentsAtom } from "./threadListEnvironments.ts";
 
 function makeConfig(
@@ -38,6 +45,43 @@ function makeConfig(
 }
 
 describe("createThreadListEnvironmentsAtom", () => {
+  it("refreshes a thread icon when only the instance settings change", () => {
+    const host = EnvironmentId.make("host");
+    const instanceId = ProviderInstanceId.make("codex");
+    const config = makeConfig();
+    const configs = Atom.make(new Map([[host, config]]));
+    const environments = createThreadListEnvironmentsAtom(configs, Atom.make([host]));
+    const registry = AtomRegistry.make();
+    registry.mount(environments);
+    try {
+      const providers = () => registry.get(environments).providersByEnvironmentId.get(host);
+      const thread = { modelSelection: { instanceId, model: "model" } } as EnvironmentThreadShell;
+      expect(resolveThreadProviderInstance(providers(), thread)?.customIcon).toBeUndefined();
+      const customIcon = "https://example.test/icon";
+      registry.set(
+        configs,
+        new Map([
+          [
+            host,
+            {
+              ...config,
+              settings: {
+                ...config.settings,
+                providerInstances: {
+                  [instanceId]: { driver: ProviderDriverKind.make("codex"), customIcon },
+                },
+              },
+            },
+          ],
+        ]),
+      );
+      expect(resolveThreadProviderInstance(providers(), thread)?.customIcon).toBe(customIcon);
+      registry.set(configs, new Map([[host, config]]));
+      expect(resolveThreadProviderInstance(providers(), thread)?.customIcon).toBeUndefined();
+    } finally {
+      registry.dispose();
+    }
+  });
   it("keeps the 8 unaffected collections stable as 12 hosts connect one at a time", () => {
     const hostIds = Array.from({ length: 12 }, (_, index) =>
       EnvironmentId.make(`host-${String(index + 1).padStart(2, "0")}`),

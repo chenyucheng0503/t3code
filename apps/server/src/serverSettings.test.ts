@@ -376,6 +376,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         instance: {
           driver: ProviderDriverKind.make("acpRegistry"),
           displayName: "Kilo",
+          customIcon: "https://example.test/kilo.png",
           config: { agentId: "kilo", distribution: "auto" },
         },
       });
@@ -385,6 +386,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       );
       assert.equal(afterProviderSave.responseStreamingMode, "paragraph");
       assert.equal(afterProviderSave.providerInstances[instanceId]?.displayName, "Kilo");
+      const client = ServerSettingsModule.redactServerSettingsForClient(afterProviderSave, {
+        secretReferences: true,
+      });
+      assert.equal(
+        client.providerInstances[instanceId]?.customIcon,
+        "https://example.test/kilo.png",
+      );
     }).pipe(Effect.provide(layerServerSettings())),
   );
 

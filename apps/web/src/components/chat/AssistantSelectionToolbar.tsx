@@ -5,6 +5,7 @@ import {
   type AssistantCitation,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { resolveEventKeys } from "@t3tools/shared/keybindings";
 import { useGT } from "gt-react";
 import { MessagesSquareIcon, QuoteIcon, Volume2Icon } from "lucide-react";
 import {
@@ -80,34 +81,47 @@ export function AssistantSelectionToolbar({
     const toolbar = toolbarRef.current;
     if (!toolbar || event.isComposing || event.defaultPrevented) return;
     const citeButton = citeButtonRef.current;
-    if (citeButton && !citeButton.disabled) {
+    const askInSideChatButton = askInSideChatRef.current;
+    if (
+      (citeButton && !citeButton.disabled) ||
+      (askInSideChatButton && !askInSideChatButton.disabled)
+    ) {
       const context = getShortcutContext?.(event.target) ?? {
         editableFocus: isEditableFocused(event.target),
       };
-      if (
-        resolveShortcutCommand(event, keybindings, { context }) === "chat.citeSelection" &&
-        // Screen readers can select reply text while focus stays in the composer.
-        (!context.editableFocus ||
-          (viewport !== null && captureAssistantTextSelection(viewport, view.getSelection())))
-      ) {
-        event.preventDefault();
-        event.stopPropagation();
-        citeButton.click();
-        return;
+      // Screen readers can select reply text while focus stays in the composer.
+      const hasVisibleSelection =
+        !context.editableFocus ||
+        (viewport !== null &&
+          captureAssistantTextSelection(viewport, view.getSelection()) !== null);
+      if (hasVisibleSelection) {
+        const command = resolveShortcutCommand(event, keybindings, { context });
+        if (citeButton && !citeButton.disabled && command === "chat.citeSelection") {
+          event.preventDefault();
+          event.stopPropagation();
+          citeButton.click();
+          return;
+        }
+        if (askInSideChatButton && !askInSideChatButton.disabled && command === "chat.sideChat") {
+          event.preventDefault();
+          event.stopPropagation();
+          askInSideChatButton.click();
+          return;
+        }
       }
     }
     if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) {
-      const key = event.key.toLowerCase();
-      if (key === "l" && citeButton && !citeButton.disabled) {
+      const keys = resolveEventKeys(event);
+      if (keys.has("l") && citeButton && !citeButton.disabled) {
         event.preventDefault();
         event.stopPropagation();
         citeButton.click();
         return;
       }
-      if (key === "e" && askInSideChatRef.current && !askInSideChatRef.current.disabled) {
+      if (keys.has("e") && askInSideChatButton && !askInSideChatButton.disabled) {
         event.preventDefault();
         event.stopPropagation();
-        askInSideChatRef.current.click();
+        askInSideChatButton.click();
         return;
       }
     }
@@ -332,6 +346,9 @@ export function AssistantSelectionToolbar({
           size="sm"
           variant="ghost"
           disabled={tooLong}
+          data-assistant-side-chat-action={
+            hiddenThread ? undefined : tooLong ? "disabled" : "enabled"
+          }
           aria-keyshortcuts="Meta+E Control+E"
           onClick={askInSideChat}
         >

@@ -22,6 +22,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
   providerDisplayName: string;
   providerAccentColor?: string | undefined;
   acpRegistryAgentId?: string | undefined;
+  customIcon?: string | undefined;
   acpRegistryIconUrl?: string | undefined;
   isFavorite: boolean;
   /** In Favorites every row is starred, so the star shows only on hover. */
@@ -64,6 +65,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
         displayName={props.providerDisplayName}
         accentColor={props.providerAccentColor}
         acpRegistryAgentId={props.acpRegistryAgentId}
+        customIcon={props.customIcon}
         acpRegistryIconUrl={props.acpRegistryIconUrl}
         showBadge={props.showInstanceBadge}
         badgeText={props.providerBadgeText}

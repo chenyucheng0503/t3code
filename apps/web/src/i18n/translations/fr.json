@@ -24227,5 +24227,14 @@
     ]
   ],
   "945d51eefb352167": "Un invité a envoyé un message à ce fil. Consultez-le avant de reporter le fil.",
-  "1e7db752035af50b": "Ce fil est encore en train de démarrer un tour. Réessayez une fois qu’il est en cours."
+  "1e7db752035af50b": "Ce fil est encore en train de démarrer un tour. Réessayez une fois qu’il est en cours.",
+  "de49ba1ca6cd7a4c": "Could not load icon",
+  "4bfde82f98b629a8": "Choose a smaller, valid SVG, PNG, WebP, JPEG or GIF image.",
+  "6606c7fb339ef269": "Icon URL or SVG",
+  "1376a668a46d0d7c": "Paste an image, URL or SVG",
+  "3b94d2f786e8ad58": "Upload image",
+  "f47de5f70351869b": "URL / SVG",
+  "da8d1fba11cdaa9b": "Enter an HTTPS URL, an image data URL or SVG markup within 65,536 characters.",
+  "e321d312eb7386a8": "Apply",
+  "71a4acc8ac96d580": "Custom icon"
 }

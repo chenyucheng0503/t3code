@@ -1,3 +1,4 @@
+import { useProviderCustomIcon } from "~/hooks/useProviderCustomIcon";
 import {
   CHATGPT_USAGE_URL,
   collectHttpQuotaSources,
@@ -85,6 +86,12 @@ function AccountAvatar({
   readonly account: LimitAccount;
   readonly className?: string;
 }) {
+  const customIcon = useProviderCustomIcon(
+    account.redeem?.environmentId,
+    account.redeem && "instanceId" in account.redeem.input
+      ? account.redeem.input.instanceId
+      : undefined,
+  );
   if (account.redeem) {
     return (
       <ProviderInstanceIcon
@@ -95,6 +102,7 @@ function AccountAvatar({
           String(account.driver)
         }
         accentColor={account.accentColor}
+        customIcon={customIcon}
         showBadge={Boolean(account.displayName)}
         indicatorBackground="var(--popover)"
         className={cn("size-5", className)}

@@ -7,10 +7,13 @@ import {
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
+import { normalizeProviderCustomIcon } from "./providerInstanceDisplay.ts";
+
 export type ThreadListProvider = Pick<
   ServerProvider,
   "instanceId" | "driver" | "enabled" | "displayName" | "accentColor" | "iconUrl"
 > & {
+  readonly customIcon?: string | undefined;
   /** Distinct registry agents have distinct logos; local agents share one fallback glyph. */
   readonly acpRegistryAgentId?: string | undefined;
 };
@@ -47,6 +50,7 @@ function sameProviders(
         provider.enabled === other.enabled &&
         provider.displayName === other.displayName &&
         provider.accentColor === other.accentColor &&
+        provider.customIcon === other.customIcon &&
         provider.iconUrl === other.iconUrl &&
         provider.acpRegistryAgentId === other.acpRegistryAgentId
       );
@@ -99,6 +103,9 @@ function selectEnvironment(
     enabled: provider.enabled,
     displayName: provider.displayName,
     accentColor: provider.accentColor,
+    customIcon: normalizeProviderCustomIcon(
+      config.settings.providerInstances?.[provider.instanceId]?.customIcon,
+    ),
     iconUrl: provider.iconUrl,
     acpRegistryAgentId: acpRegistryAgentIdFor(config, provider),
   }));

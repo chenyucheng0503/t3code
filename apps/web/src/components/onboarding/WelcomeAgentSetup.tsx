@@ -1,3 +1,4 @@
+import { useProviderCustomIcon } from "~/hooks/useProviderCustomIcon";
 import type {
   EnvironmentId,
   ProviderAuthState,
@@ -86,22 +87,26 @@ export function RowIcon({ children }: { readonly children: ReactNode }) {
 
 /** One agent on the Welcome page: icon, name, a detail line, and what sits at the end. */
 export function AgentRowLayout({
+  environmentId,
   provider,
   detail,
   trailing,
   compact = false,
 }: {
   readonly provider: ServerProvider;
+  readonly environmentId: EnvironmentId;
   readonly detail: ReactNode;
   readonly trailing: ReactNode;
   readonly compact?: boolean;
 }) {
+  const customIcon = useProviderCustomIcon(environmentId, provider.instanceId);
   const name = agentName(provider);
   return (
     <div className={cn("flex items-center gap-3", compact ? "min-h-9" : "min-h-10 py-1")}>
       <RowIcon>
         <ProviderInstanceIcon
           driverKind={provider.driver}
+          customIcon={customIcon}
           displayName={name}
           iconClassName={compact ? "size-4" : "size-[18px]"}
         />
@@ -615,7 +620,14 @@ export function SetupAgentRow({
           <T>Set up</T>
         </Button>
       );
-    return <AgentRowLayout provider={provider} detail={detail} trailing={trailing} />;
+    return (
+      <AgentRowLayout
+        environmentId={environmentId}
+        provider={provider}
+        detail={detail}
+        trailing={trailing}
+      />
+    );
   }
 
   return (
@@ -686,6 +698,7 @@ function OpenAgentSetup({
   return (
     <div>
       <AgentRowLayout
+        environmentId={environmentId}
         provider={provider}
         detail={
           <span className="inline-flex items-center gap-2">

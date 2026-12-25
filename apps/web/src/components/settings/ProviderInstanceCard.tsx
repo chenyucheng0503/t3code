@@ -65,6 +65,7 @@ import {
 } from "./ProviderSettingsForm";
 import { ProviderModelsSection } from "./ProviderModelsSection";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { ProviderCustomIconPicker } from "./ProviderCustomIconPicker";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { PROVIDER_PRESENTATION } from "../usage/usageProviders";
@@ -1068,6 +1069,7 @@ export function ProviderInstanceCard({
     <ProviderInstanceIcon
       driverKind={driverKind ?? instance.driver}
       displayName={displayName}
+      customIcon={instance.customIcon}
       accentColor={accentColor}
       acpRegistryAgentId={
         readConfigString(instance.config, "source") === "local"
@@ -1468,6 +1470,20 @@ export function ProviderInstanceCard({
                 spellCheck={false}
               />
             </div>
+          }
+        />
+        <SettingsRow
+          title={gt`Custom icon`}
+          control={
+            <ProviderCustomIconPicker
+              value={instance.customIcon}
+              preview={titleIconNode}
+              readOnly={readOnly}
+              onCommit={(customIcon) => {
+                const { customIcon: _omit, ...rest } = instance;
+                void onUpdate(customIcon ? { ...rest, customIcon } : rest);
+              }}
+            />
           }
         />
         {readsUsage ? (

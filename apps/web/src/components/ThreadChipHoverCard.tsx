@@ -1,3 +1,4 @@
+import { useProviderCustomIcon } from "~/hooks/useProviderCustomIcon";
 import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -44,6 +45,7 @@ export function ThreadChipHoverCard(props: {
     (providers) =>
       instanceId ? (providers.find((entry) => entry.instanceId === instanceId) ?? null) : null,
   );
+  const customIcon = useProviderCustomIcon(props.threadRef.environmentId, instanceId);
   const model = shell
     ? provider?.models.find((entry) => entry.slug === shell.modelSelection.model)
     : undefined;
@@ -91,6 +93,7 @@ export function ThreadChipHoverCard(props: {
           <ProviderInstanceIcon
             driverKind={provider.driver}
             displayName={resolveProviderInstanceDisplayName(provider)}
+            customIcon={customIcon}
             acpRegistryIconUrl={provider.iconUrl}
             iconClassName="size-3 shrink-0 opacity-60"
           />

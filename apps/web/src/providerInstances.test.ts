@@ -2,6 +2,8 @@ import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3
 import { describe, expect, it } from "vite-plus/test";
 import {
   applyProviderInstanceSettings,
+  brandProviderInstanceEntries,
+  normalizeProviderCustomIcon,
   deriveProviderInstanceEntries,
   getDefaultProviderInstanceModel,
   hasInstanceBadge,
@@ -379,7 +381,51 @@ describe("resolveProviderInstanceInitials", () => {
   });
 });
 
+describe("normalizeProviderCustomIcon", () => {
+  it("accepts only bounded image sources, including encoded SVG", () => {
+    for (const src of [
+      "https://example.test/logo",
+      "data:image/png;base64,AA==",
+      "data:image/svg+xml,%3Csvg%3E",
+      "data:image/webp;charset=utf-8;base64,AA==",
+    ]) {
+      expect(normalizeProviderCustomIcon(" " + src + " ")).toBe(src);
+    }
+    const svg = "<svg>图标</svg>";
+    expect(normalizeProviderCustomIcon(svg)).toBe(
+      "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg),
+    );
+    for (const src of [
+      null,
+      "",
+      "http://example.test",
+      "https://",
+      "javascript:alert(1)",
+      "data:text/html,hello",
+      "https://example.test/" + "a".repeat(65536),
+      "<svg>" + "图".repeat(8000) + "</svg>",
+    ]) {
+      expect(normalizeProviderCustomIcon(src)).toBeUndefined();
+    }
+  });
+});
+
 describe("shouldShowInstanceBadge", () => {
+  it("badges matching custom icons but leaves distinct logos alone", () => {
+    const driver = ProviderDriverKind.make("codex");
+    const entries = deriveProviderInstanceEntries(
+      ["codex", "work"].map((instanceId) => provider({ provider: driver, instanceId })),
+    );
+    const icon = { driver, customIcon: "https://example.test/logo" };
+    const branded = brandProviderInstanceEntries(entries, {
+      providerInstances: { [ProviderInstanceId.make("work")]: icon },
+    });
+    expect(branded.find((entry) => entry.instanceId === "work")?.customIcon).toBe(icon.customIcon);
+    expect(branded.map((entry) => shouldShowInstanceBadge(entry, branded))).toEqual([false, false]);
+    const same = branded.map((entry) => ({ ...entry, customIcon: icon.customIcon }));
+    expect(same.map((entry) => shouldShowInstanceBadge(entry, same))).toEqual([true, true]);
+    expect(shouldShowInstanceBadge({ ...branded[0]!, accentColor: "#123456" }, branded)).toBe(true);
+  });
   it("does not badge native Codex or Ark Codex when their logos already differ", () => {
     const entries = deriveProviderInstanceEntries([
       provider({ provider: ProviderDriverKind.make("codex"), instanceId: "codex" }),

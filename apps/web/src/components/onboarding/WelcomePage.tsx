@@ -834,6 +834,7 @@ function AgentsSection({
           ))}
           {found.map((provider) => (
             <AgentRow
+              environmentId={environmentId}
               key={provider.instanceId}
               provider={provider}
               state={stateOf(provider)}
@@ -865,13 +866,20 @@ function AgentsSection({
               >
                 {listsAgents ? gt`Add more agents` : gt`Set up an agent`}
               </span>
-              {showMore ? null : <AgentLogoStack providers={available} acp={acpAllowed} />}
+              {showMore ? null : (
+                <AgentLogoStack
+                  environmentId={environmentId}
+                  providers={available}
+                  acp={acpAllowed}
+                />
+              )}
               <ChevronDownIcon className="ml-auto size-4 text-muted-foreground group-data-panel-open:rotate-180" />
             </CollapsibleTrigger>
             <CollapsiblePanel>
               <div className="grid grid-cols-1 gap-x-8 sm:grid-cols-2">
                 {available.map((provider) => (
                   <AgentRow
+                    environmentId={environmentId}
                     key={provider.instanceId}
                     provider={provider}
                     state={stateOf(provider)}
@@ -937,12 +945,18 @@ function AgentsSection({
 
 // A quiet preview of what the fold holds; the names are inside it.
 function AgentLogoStack({
+  environmentId,
   providers,
   acp,
 }: {
   readonly providers: ReadonlyArray<ServerProvider>;
+  readonly environmentId: EnvironmentId;
   readonly acp: boolean;
 }) {
+  const instances = useAtomValue(
+    serverEnvironment.settingsValueAtom(environmentId),
+    (settings) => settings?.providerInstances,
+  );
   if (providers.length === 0 && !acp) return null;
   return (
     <span className="flex items-center gap-2 opacity-60 grayscale" aria-hidden>
@@ -950,6 +964,7 @@ function AgentLogoStack({
         <ProviderInstanceIcon
           key={provider.instanceId}
           driverKind={provider.driver}
+          customIcon={instances?.[provider.instanceId]?.customIcon}
           displayName={agentName(provider)}
           iconClassName="size-3.5"
         />
@@ -1408,12 +1423,14 @@ function TerminalAction({
 }
 
 function AgentRow({
+  environmentId,
   provider,
   state,
   action,
   compact = false,
 }: {
   readonly provider: ServerProvider;
+  readonly environmentId: EnvironmentId;
   readonly state: ReturnType<typeof welcomeAgentState>;
   readonly action?: ReactNode;
   // A row in the "Add more agents" grid: the button carries the state, so no detail line.
@@ -1434,6 +1451,7 @@ function AgentRow({
         : (brokenMessage ?? getProviderSummary(provider, messages).headline);
   return (
     <AgentRowLayout
+      environmentId={environmentId}
       provider={provider}
       compact={compact}
       detail={detail}

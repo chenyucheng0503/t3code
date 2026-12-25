@@ -1,4 +1,7 @@
+import { useAtomValue } from "@effect/atom-react";
+import { providerIconSettingsAtom } from "~/hooks/useProviderCustomIcon";
 import type {
+  EnvironmentId,
   OrchestrationV2ThreadShell,
   OrchestrationV2TurnItemStatus,
   OrchestrationProjectShell,
@@ -29,7 +32,12 @@ import { ThreadHoverCard } from "../ThreadHoverCard";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { cn } from "~/lib/utils";
-import { deriveProviderInstanceEntries, shouldShowInstanceBadge } from "../../providerInstances";
+import {
+  type ProviderInstanceEntry,
+  brandProviderInstanceEntries,
+  deriveProviderInstanceEntries,
+  shouldShowInstanceBadge,
+} from "../../providerInstances";
 
 export function SubagentTooltipContent(props: {
   title: string;
@@ -37,7 +45,9 @@ export function SubagentTooltipContent(props: {
   providerInstanceId: ProviderInstanceId;
   origin: OrchestrationV2Subagent["origin"];
   modelSelection?: OrchestrationV2Subagent["modelSelection"];
+  environmentId?: EnvironmentId;
   provider?: ServerProvider | undefined;
+  providerEntries?: ReadonlyArray<ProviderInstanceEntry>;
   providers?: ReadonlyArray<ServerProvider> | undefined;
   driver?: ProviderDriverKind | undefined;
   elapsed?: ReactNode;
@@ -119,8 +129,10 @@ export function SubagentTooltipContent(props: {
         .find(Boolean)
     : undefined;
   const driver = props.provider?.driver ?? props.driver;
-  const entries = deriveProviderInstanceEntries(props.providers ?? []);
-  const entry = entries.find((candidate) => candidate.instanceId === props.provider?.instanceId);
+  const settings = useAtomValue(providerIconSettingsAtom(props.environmentId));
+  const derived = props.providerEntries ?? deriveProviderInstanceEntries(props.providers ?? []);
+  const entries = settings ? brandProviderInstanceEntries(derived, settings) : derived;
+  const entry = entries.find((candidate) => candidate.instanceId === props.providerInstanceId);
   const showInstanceBadge = entry !== undefined && shouldShowInstanceBadge(entry, entries);
   const working = ["running", "in_progress", "pending", "waiting"].includes(props.status);
   const failed = ["failed", "error"].includes(props.status);
@@ -138,6 +150,7 @@ export function SubagentTooltipContent(props: {
           <ProviderInstanceIcon
             driverKind={driver}
             displayName={entry?.displayName ?? props.provider?.displayName ?? driver}
+            customIcon={entry?.customIcon}
             accentColor={entry?.accentColor}
             acpRegistryIconUrl={props.provider?.iconUrl}
             showBadge={showInstanceBadge && entry?.accentColor !== undefined}

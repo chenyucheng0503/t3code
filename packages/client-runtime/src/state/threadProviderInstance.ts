@@ -7,6 +7,7 @@ import {
 import type { EnvironmentThreadShell } from "./models.ts";
 import {
   normalizeProviderAccentColor,
+  normalizeProviderCustomIcon,
   resolveProviderInstanceDisplayName,
   shouldShowInstanceBadge,
 } from "./providerInstanceDisplay.ts";
@@ -16,6 +17,7 @@ import type { ThreadListProvider } from "./threadListEnvironments.ts";
 export interface ThreadRowProviderInstance {
   readonly driverKind: ProviderDriverKind;
   readonly displayName: string;
+  readonly customIcon?: string | undefined;
   readonly accentColor?: string | undefined;
   readonly showBadge: boolean;
 }
@@ -32,6 +34,7 @@ export function resolveThreadProviderInstance(
   const entry = {
     driverKind: snapshot.driver,
     displayName: resolveProviderInstanceDisplayName(snapshot),
+    customIcon: normalizeProviderCustomIcon(snapshot.customIcon),
     accentColor: normalizeProviderAccentColor(snapshot.accentColor),
   };
   return {
@@ -48,6 +51,7 @@ export function resolveThreadProviderInstance(
         instanceId: provider.instanceId,
         displayName: resolveProviderInstanceDisplayName(provider),
         enabled: provider.enabled,
+        customIcon: provider.customIcon,
         acpRegistryAgentId: provider.acpRegistryAgentId,
       })),
     ),

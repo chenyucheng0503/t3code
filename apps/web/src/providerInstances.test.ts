@@ -4,10 +4,12 @@ import {
   applyProviderInstanceSettings,
   deriveProviderInstanceEntries,
   getDefaultProviderInstanceModel,
+  hasInstanceBadge,
   isProviderInstancePickerReady,
   resolveDefaultProviderModelSelection,
   resolveProviderInstanceInitials,
   resolveSelectableProviderInstance,
+  shouldShowInstanceBadge,
 } from "./providerInstances";
 
 function provider(input: {
@@ -373,6 +375,44 @@ describe("resolveProviderInstanceInitials", () => {
       "AN",
       "BO",
       "BA",
+    ]);
+  });
+});
+
+describe("shouldShowInstanceBadge", () => {
+  it("does not badge native Codex or Ark Codex when their logos already differ", () => {
+    const entries = deriveProviderInstanceEntries([
+      provider({ provider: ProviderDriverKind.make("codex"), instanceId: "codex" }),
+      provider({
+        provider: ProviderDriverKind.make("codex"),
+        instanceId: "ark-codex",
+        displayName: "Ark Codex",
+      }),
+    ]);
+
+    expect(entries.map((entry) => shouldShowInstanceBadge(entry, entries))).toEqual([false, false]);
+    expect(hasInstanceBadge(entries)).toBe(false);
+  });
+
+  it("still badges multiple standard Codex instances without badging Ark Codex", () => {
+    const entries = deriveProviderInstanceEntries([
+      provider({ provider: ProviderDriverKind.make("codex"), instanceId: "codex" }),
+      provider({
+        provider: ProviderDriverKind.make("codex"),
+        instanceId: "codex-work",
+        displayName: "Codex Work",
+      }),
+      provider({
+        provider: ProviderDriverKind.make("codex"),
+        instanceId: "ark-codex",
+        displayName: "Ark Codex",
+      }),
+    ]);
+
+    expect(entries.map((entry) => shouldShowInstanceBadge(entry, entries))).toEqual([
+      true,
+      true,
+      false,
     ]);
   });
 });

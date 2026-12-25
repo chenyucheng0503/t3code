@@ -3402,6 +3402,56 @@ export default function ChatView(props: ChatViewProps) {
     if (activeRightPanelSurface) closeRightPanelSurface(activeRightPanelSurface);
   });
 
+  // A delegated task is a remote thread's subagent.
+  const isSubagentThread =
+    activeThread?.lineage.relationshipToParent === "subagent" || delegatedFrom !== null;
+  // Side chats do not nest or start from subagents, and older servers would fork a listed thread.
+  const sideChatsOffered =
+    !embedded &&
+    // A pop-out shows one conversation.
+    !poppedOut &&
+    canOperateThread &&
+    activeThread?.lineage.sideChat !== true &&
+    !isSubagentThread &&
+    serverConfig?.environment.capabilities.sideChats === true;
+  const sideChat = useSideChat({
+    threadRef: sideChatsOffered && isServerThread ? activeThreadRef : null,
+    readSettings: () => ({
+      runtimeMode,
+      modelSelection: composerRef.current?.getSendContext().selectedModelSelection,
+    }),
+    onError: (message) => {
+      if (activeThread) setThreadError(activeThread.id, message);
+    },
+  });
+  // Main-thread surfaces show this reason; `/side` sent anyway gets it as a toast.
+  const sideChatDisabledReason =
+    activeThread?.lineage.sideChat === true
+      ? gt`Side chats cannot start side chats.`
+      : isSubagentThread
+        ? gt`Subagent threads cannot start side chats.`
+        : serverConfig === null
+          ? gt`Side chats are not ready yet. Try again in a moment.`
+          : serverConfig.environment.capabilities.sideChats !== true
+            ? gt`Update this environment's T3 Code server to use side chats.`
+            : poppedOut
+              ? gt`Return to the main window to start a side chat.`
+              : sideChatsOffered && !isServerThread
+                ? gt`Side chats start after the first message.`
+                : sideChat.available &&
+                    orchestrationV2WorktreePending(
+                      activeThread?.worktreePath ?? null,
+                      serverProjection?.runs ?? [],
+                    )
+                  ? gt`Available once the thread's worktree is set up.`
+                  : null;
+  const openSideChatStable = useStableCallback(() => void sideChat.open());
+  // The citation goes to the side chat's own draft, unsent; this thread's draft stays as it is.
+  const askInSideChatStable = useStableCallback((citation: AssistantCitation) =>
+    sideChat.openDraft(formatAssistantCitationForComposer(citation)),
+  );
+  const sendSideChatStable = useStableCallback(sideChat.open);
+
   const findStepRef = useChatShortcuts({
     enabled: activeThreadId !== null && !backgroundThread,
     embedded,
@@ -3440,6 +3490,11 @@ export default function ChatView(props: ChatViewProps) {
         if (!isServerThread || serverConfig?.threadFind !== true || activeThreadKey === null)
           return false;
         openThreadFind(activeThreadKey);
+      },
+      "chat.sideChat": ({ event }) => {
+        if (!sideChatsOffered || !sideChat.available || sideChatDisabledReason !== null)
+          return false;
+        if (!event.repeat) void sideChat.open();
       },
       "composer.cycleHost": ({ event }) => {
         if (!canChangeEnvironment) return false;
@@ -3517,28 +3572,6 @@ export default function ChatView(props: ChatViewProps) {
   ]);
 
   usePasteToFocusComposer(embedded ? null : activeThreadId, composerRef);
-  // A delegated task is a remote thread's subagent.
-  const isSubagentThread =
-    activeThread?.lineage.relationshipToParent === "subagent" || delegatedFrom !== null;
-  // Side chats do not nest or start from subagents, and older servers would fork a listed thread.
-  const sideChatsOffered =
-    !embedded &&
-    // A pop-out shows one conversation.
-    !poppedOut &&
-    canOperateThread &&
-    activeThread?.lineage.sideChat !== true &&
-    !isSubagentThread &&
-    serverConfig?.environment.capabilities.sideChats === true;
-  const sideChat = useSideChat({
-    threadRef: sideChatsOffered && isServerThread ? activeThreadRef : null,
-    readSettings: () => ({
-      runtimeMode,
-      modelSelection: composerRef.current?.getSendContext().selectedModelSelection,
-    }),
-    onError: (message) => {
-      if (activeThread) setThreadError(activeThread.id, message);
-    },
-  });
   // An embedded thread's commands run in its host's terminal, which is the host's checkout.
   const runsOutsideHostCheckout =
     embedded && (activeThread?.worktreePath ?? null) !== panelHostWorktreePath;
@@ -3547,34 +3580,7 @@ export default function ChatView(props: ChatViewProps) {
     if (activeThreadRef) useRightPanelStore.getState().setMaximized(activeThreadRef, false);
     runShellCommandStable(command);
   });
-  // Main-thread surfaces show this reason; `/side` sent anyway gets it as a toast.
-  const sideChatDisabledReason =
-    activeThread?.lineage.sideChat === true
-      ? gt`Side chats cannot start side chats.`
-      : isSubagentThread
-        ? gt`Subagent threads cannot start side chats.`
-        : serverConfig === null
-          ? gt`Side chats are not ready yet. Try again in a moment.`
-          : serverConfig.environment.capabilities.sideChats !== true
-            ? gt`Update this environment's T3 Code server to use side chats.`
-            : poppedOut
-              ? gt`Return to the main window to start a side chat.`
-              : sideChatsOffered && !isServerThread
-                ? gt`Side chats start after the first message.`
-                : sideChat.available &&
-                    orchestrationV2WorktreePending(
-                      activeThread?.worktreePath ?? null,
-                      serverProjection?.runs ?? [],
-                    )
-                  ? gt`Available once the thread's worktree is set up.`
-                  : null;
-  const openSideChatStable = useStableCallback(() => void sideChat.open());
-  // The citation goes to the side chat's own draft, unsent; this thread's draft stays as it is.
-  const askInSideChatStable = useStableCallback((citation: AssistantCitation) =>
-    sideChat.openDraft(formatAssistantCitationForComposer(citation)),
-  );
   const openSurfaceInMainView = useOpenSurfaceInMainView(activeThreadRef);
-  const sendSideChatStable = useStableCallback(sideChat.open);
   const { onForkFromRunStable, onRevertTimelineTurnStable, onWithdrawTimelineSteerStable } =
     useTimelineRewind({
       environmentId,

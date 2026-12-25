@@ -611,6 +611,32 @@ export function isRichTextBoldShortcut(
 }
 
 /**
+ * Whether the keypress should toggle inline code in the rich-text composer: Mod+E
+ * without extra modifiers, with text selected. Tiptap binds the same chord, so
+ * app shortcuts captured ahead of the editor yield only in that case.
+ */
+export function isRichTextInlineCodeShortcut(
+  event: ShortcutEventLike,
+  selection: Pick<Selection, "isCollapsed"> | null,
+  platform = navigator.platform,
+): boolean {
+  if (event.type !== undefined && event.type !== "keydown") {
+    return false;
+  }
+  const mod = isMacPlatform(platform)
+    ? event.metaKey && !event.ctrlKey
+    : event.ctrlKey && !event.metaKey;
+  return (
+    selection !== null &&
+    !selection.isCollapsed &&
+    resolveEventKeys(event).has("e") &&
+    mod &&
+    !event.altKey &&
+    !event.shiftKey
+  );
+}
+
+/**
  * The mark chords the rich-text composer binds: Mod+B, Mod+I, Mod+E and Mod+Shift+S, plus
  * Mod+Shift+B and Mod+Shift+I, which Tiptap's uppercase Mod-B and Mod-I bindings also claim.
  */

@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useRef } from "react";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import {
   findStepFromShortcut,
+  isRichTextInlineCodeShortcut,
   isUseSelectionForFindShortcut,
   resolveChatShortcutCommand,
   resolveShortcutCommand,
@@ -118,6 +119,24 @@ function selectedThreadFindQuery(doc: Document, threadKey: string): string {
   return normalizeThreadSearchQuery(selection.toString().replace(/[\r\n]+/g, " "));
 }
 
+function isRichTextComposerInlineCodeShortcut(event: KeyboardEvent, doc: Document): boolean {
+  if (!isElementOfAnyWindow(event.target)) return false;
+  const composer = event.target.closest('[data-composer-rich-text="true"]');
+  if (!composer) return false;
+  const selection = doc.getSelection();
+  if (
+    !selection ||
+    selection.isCollapsed ||
+    !selection.anchorNode ||
+    !selection.focusNode ||
+    !composer.contains(selection.anchorNode) ||
+    !composer.contains(selection.focusNode)
+  ) {
+    return false;
+  }
+  return isRichTextInlineCodeShortcut(event, selection);
+}
+
 interface ChatShortcutsInput {
   readonly enabled: boolean;
   /**
@@ -169,38 +188,52 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     return true;
   };
   const findStepRef = useRef<((delta: 1 | -1) => void) | null>(null);
-  const handleFindShortcut = (event: KeyboardEvent) => {
-    if (!event.metaKey && !event.ctrlKey) return false;
-    const step = input.threadFindActive ? findStepFromShortcut(event) : null;
-    if (step === null && !isUseSelectionForFindShortcut(event)) return false;
-
+  const isFindShortcutBlocked = (
+    event: KeyboardEvent,
+    context: ShortcutMatchContext & { readonly modelPickerOpen: boolean },
+    step: 1 | -1 | null,
+  ) => {
     const target = isElementOfAnyWindow(event.target) ? event.target : null;
     const doc = view.document;
-    const context = input.getShortcutContext(event.target);
     const inBar = target?.closest("[data-thread-find-bar]");
-    if (
+    return (
       event.defaultPrevented ||
       event.isComposing ||
       event.keyCode === 229 ||
       context.terminalFocus ||
       context.previewFocus ||
       context.modelPickerOpen ||
-      doc.querySelector(OPEN_LAYER) ||
-      (!inBar && target?.closest('[role="search"], [role="searchbox"], input[type="search"]')) ||
+      doc.querySelector(OPEN_LAYER) !== null ||
+      (!inBar &&
+        target?.closest('[role="search"], [role="searchbox"], input[type="search"]') !== null) ||
       (context.editableFocus && (step === null || (!inBar && !context.composerFocus)))
-    ) {
-      // Only step shortcuts must bypass the branch picker. Cmd+E can have a custom binding.
-      return step !== null;
+    );
+  };
+  const handleFindStepShortcut = (event: KeyboardEvent) => {
+    if (!input.threadFindActive || (!event.metaKey && !event.ctrlKey)) return false;
+    const step = findStepFromShortcut(event);
+    if (step === null) return false;
+    if (isFindShortcutBlocked(event, input.getShortcutContext(event.target), step)) {
+      return true;
     }
-
-    if (step !== null) {
-      findStepRef.current?.(step);
-    } else {
-      if (!input.threadFindKey) return false;
-      const query = selectedThreadFindQuery(doc, input.threadFindKey);
-      if (!query) return false;
-      setThreadFindSelection(input.threadFindKey, query);
-    }
+    findStepRef.current?.(step);
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+  };
+  const handleUseSelectionForFindShortcut = (
+    event: KeyboardEvent,
+    readContext: () => ShortcutMatchContext & { readonly modelPickerOpen: boolean },
+  ) => {
+    if (!isUseSelectionForFindShortcut(event)) return false;
+    const doc = view.document;
+    // Assistant selection toolbar owns Cmd+E when Ask in side chat is shown.
+    if (doc.querySelector("[data-assistant-side-chat-action]") !== null) return false;
+    if (isFindShortcutBlocked(event, readContext(), null)) return false;
+    if (!input.threadFindKey) return false;
+    const query = selectedThreadFindQuery(doc, input.threadFindKey);
+    if (!query) return false;
+    setThreadFindSelection(input.threadFindKey, query);
     event.preventDefault();
     event.stopPropagation();
     return true;
@@ -222,7 +255,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     }
     if (!input.enabled || isCommandPaletteOpen(view)) return;
     const inSideChatPane = sideChatOwnerFor(event.target) !== null;
-    if (!inSideChatPane && handleFindShortcut(event)) return;
+    if (!inSideChatPane && handleFindStepShortcut(event)) return;
     const terminalFocusOwner = getTerminalFocusOwner(doc);
     if (event.defaultPrevented && terminalFocusOwner === null) return;
     let cachedShortcutContext: ReturnType<ChatShortcutsInput["getShortcutContext"]> | undefined;
@@ -235,14 +268,21 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
 
     if (!inSideChatPane && shouldTypeToFocusComposer(event)) {
       const shortcutContext = getShortcutContext();
-      const claimsCiteSelection =
-        (event.view?.document ?? document).querySelector(
-          '[data-assistant-cite-action="enabled"]',
-        ) !== null &&
-        resolveShortcutCommand(event, keybindings, { context: shortcutContext }) ===
-          "chat.citeSelection";
+      const targetDoc = event.view?.document ?? document;
+      const hasSelectionAction =
+        targetDoc.querySelector(
+          '[data-assistant-cite-action="enabled"], [data-assistant-side-chat-action="enabled"]',
+        ) !== null;
+      const selectionCommand = hasSelectionAction
+        ? resolveShortcutCommand(event, keybindings, { context: shortcutContext })
+        : null;
+      const claimsSelectionAction =
+        (selectionCommand === "chat.citeSelection" &&
+          targetDoc.querySelector('[data-assistant-cite-action="enabled"]') !== null) ||
+        (selectionCommand === "chat.sideChat" &&
+          targetDoc.querySelector('[data-assistant-side-chat-action="enabled"]') !== null);
       if (
-        !claimsCiteSelection &&
+        !claimsSelectionAction &&
         !shortcutContext.terminalFocus &&
         !shortcutContext.previewFocus &&
         !shortcutContext.modelPickerOpen &&
@@ -263,28 +303,44 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
             input.fallback(candidate) !== undefined,
       readContext: getShortcutContext,
     });
-    if (!command || (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command))) return;
+    if (!command || (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command))) {
+      if (!inSideChatPane) handleUseSelectionForFindShortcut(event, getShortcutContext);
+      return;
+    }
+    if (
+      command === "chat.sideChat" &&
+      (doc.querySelector("[data-assistant-side-chat-action]") !== null ||
+        isRichTextComposerInlineCodeShortcut(event, doc))
+    ) {
+      return;
+    }
     if (isRightPanelShortcutBlockedByContextMenu(command)) return;
     const isBlockedByOpenLayer =
       command === "rightPanel.close" ||
       command === "rightPanel.toggle" ||
       command === "rightPanel.toggleMaximized" ||
-      command === "terminal.toggle";
+      command === "terminal.toggle" ||
+      command === "chat.sideChat";
     if (isBlockedByOpenLayer && doc.querySelector(OPEN_LAYER) !== null) return;
     if (command === "thread.stop" && deferEscapeStop(event, doc)) return;
     const run =
       input.commands[command] ??
       composerShortcutCommands(input.composerRef, input.branchToolbarRef)[command] ??
       input.fallback(command);
-    if (!run) return;
+    if (!run) {
+      if (!inSideChatPane) handleUseSelectionForFindShortcut(event, getShortcutContext);
+      return;
+    }
     if (!inSideChatPane) popupOwners.delete(doc);
     const handled = run({ event, terminalFocusOwner });
     if (
       handled === false &&
       (terminalFocusOwner === null ||
         (command !== "terminal.previous" && command !== "terminal.next"))
-    )
+    ) {
+      if (!inSideChatPane) handleUseSelectionForFindShortcut(event, getShortcutContext);
       return;
+    }
     event.preventDefault();
     event.stopPropagation();
   });
@@ -319,11 +375,18 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
   const handleSideChatShortcut = useEffectEvent((event: KeyboardEvent, pane: HTMLElement) => {
     if (event.defaultPrevented || isCommandPaletteOpen(view)) return;
     if (sideChatOwnerFor(event.target) !== pane || !isSideChatCommandTarget(event.target)) return;
-    if (handleFindShortcut(event)) return;
+    if (handleFindStepShortcut(event)) return;
+    let cachedShortcutContext: ReturnType<ChatShortcutsInput["getShortcutContext"]> | undefined;
+    const getShortcutContext = () => {
+      if (cachedShortcutContext === undefined) {
+        cachedShortcutContext = input.getShortcutContext(event.target);
+      }
+      return cachedShortcutContext;
+    };
     const command = resolveChatShortcutCommand(event, input.keybindings, input.scriptKeybindings, {
       matchCommand: (candidate) =>
         SIDE_CHAT_OWN_COMMANDS.has(candidate) || COMPOSER_SHORTCUT_COMMANDS.has(candidate),
-      readContext: () => input.getShortcutContext(event.target),
+      readContext: getShortcutContext,
     });
     let run: ChatShortcutHandler | undefined;
     if (command && SIDE_CHAT_OWN_COMMANDS.has(command)) run = input.commands[command];
@@ -334,7 +397,10 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     ) {
       run = composerShortcutCommands(input.composerRef, input.branchToolbarRef)[command];
     }
-    if (!run || run({ event, terminalFocusOwner: null }) === false) return;
+    if (!run || run({ event, terminalFocusOwner: null }) === false) {
+      handleUseSelectionForFindShortcut(event, getShortcutContext);
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
   });

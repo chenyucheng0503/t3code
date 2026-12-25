@@ -16,6 +16,7 @@ import {
   formatShortcutLabel,
   isRichTextBoldShortcut,
   isRichTextFormattingShortcut,
+  isRichTextInlineCodeShortcut,
   isSidebarToggleShortcut,
   isTerminalFindShortcut,
   isTerminalNewShortcut,
@@ -562,6 +563,18 @@ describe("isRichTextBoldShortcut", () => {
     const modB = event({ key: "b", metaKey: true });
     assert.isFalse(isRichTextBoldShortcut(modB, { isCollapsed: true }));
     assert.isFalse(isRichTextBoldShortcut(modB, null));
+  });
+});
+
+describe("isRichTextInlineCodeShortcut", () => {
+  it("claims Mod+E only when text is selected for the active platform modifier", () => {
+    const cmdE = event({ key: "e", metaKey: true });
+    const ctrlE = event({ key: "e", ctrlKey: true });
+    assert.isTrue(isRichTextInlineCodeShortcut(cmdE, { isCollapsed: false }, "MacIntel"));
+    assert.isFalse(isRichTextInlineCodeShortcut(cmdE, { isCollapsed: true }, "MacIntel"));
+    assert.isFalse(isRichTextInlineCodeShortcut(cmdE, null, "MacIntel"));
+    assert.isFalse(isRichTextInlineCodeShortcut(ctrlE, { isCollapsed: false }, "MacIntel"));
+    assert.isTrue(isRichTextInlineCodeShortcut(ctrlE, { isCollapsed: false }, "Linux"));
   });
 });
 

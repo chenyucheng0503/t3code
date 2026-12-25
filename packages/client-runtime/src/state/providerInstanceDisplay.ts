@@ -163,8 +163,22 @@ export function providerInstanceTabMetrics(iconSize: number) {
 
 interface ProviderInstanceBadgeEntry {
   readonly driverKind: ProviderDriverKind;
+  readonly instanceId?: string | undefined;
+  readonly displayName?: string | undefined;
   readonly acpRegistryAgentId?: string | undefined;
   readonly enabled: boolean;
+}
+
+export function isArkCodexProviderInstance(input: {
+  readonly driverKind: ProviderDriverKind;
+  readonly instanceId?: string | undefined;
+  readonly displayName?: string | undefined;
+}): boolean {
+  if (input.driverKind !== "codex") return false;
+  const instanceId = input.instanceId?.trim().toLowerCase();
+  if (instanceId === "ark-codex") return true;
+  const displayName = input.displayName?.trim().toLowerCase();
+  return displayName === "ark codex" || displayName === "ark-codex";
 }
 
 /** Instances whose logos look alike, so only their badges tell them apart. */
@@ -172,6 +186,9 @@ function isBadgeSibling(entry: ProviderInstanceBadgeEntry, candidate: ProviderIn
   if (candidate.driverKind !== entry.driverKind) return false;
   // Historical threads still need to distinguish accounts that are all disabled.
   if (entry.enabled && !candidate.enabled) return false;
+  if (entry.driverKind === "codex") {
+    return isArkCodexProviderInstance(entry) === isArkCodexProviderInstance(candidate);
+  }
   return (
     entry.driverKind !== "acpRegistry" || candidate.acpRegistryAgentId === entry.acpRegistryAgentId
   );

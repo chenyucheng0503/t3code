@@ -1,6 +1,7 @@
 import { type CSSProperties, memo } from "react";
 
 import {
+  isArkCodexProviderInstance,
   normalizeProviderAccentColor,
   providerAccentForegroundColor,
   providerInstanceGlyphs,
@@ -11,6 +12,7 @@ import {
 import { ProviderDriverKind } from "@t3tools/contracts";
 import {
   AnthropicIcon,
+  ArkCodexIcon,
   ClaudeAI,
   Icon,
   OllamaIcon,
@@ -122,6 +124,10 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   const badgeContent = props.badgeContent ?? "initials";
   const iconClassName = cn(props.size === "compact" && "size-3.5", props.iconClassName);
   const isAcpRegistry = props.driverKind === "acpRegistry";
+  const isArkCodex = isArkCodexProviderInstance({
+    driverKind: props.driverKind,
+    displayName: props.displayName,
+  });
   const isTrae = isAcpRegistry && props.displayName.trim().toLowerCase() === "trae";
   // A custom OpenAI-compatible endpoint has no brand: show its name, marked with the protocol.
   const isCustomEndpoint = props.driverKind === "openaiCompatible";
@@ -191,6 +197,8 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
           alt=""
           className={cn("size-5 shrink-0 object-contain", iconClassName)}
         />
+      ) : isArkCodex ? (
+        <ArkCodexIcon className={cn("size-5 shrink-0", iconClassName)} aria-hidden />
       ) : isTrae ? (
         <TraeIcon className={cn("size-5 shrink-0", iconClassName)} aria-hidden />
       ) : isAcpRegistry ? (

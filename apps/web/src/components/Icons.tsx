@@ -441,7 +441,7 @@ export const OpenAI: Icon = ({ className, ...props }) => (
 );
 
 export const ArkCodexIcon: Icon = (props) => {
-  const gradientId = `${useId().replaceAll(":", "")}-ark-codex-doubao`;
+  const gradientId = `${useId().replaceAll(":", "")}-ark-codex-naiwa`;
 
   return (
     <svg {...props} preserveAspectRatio="xMidYMid" viewBox="100 100 411 411" fill="none">
@@ -454,9 +454,9 @@ export const ArkCodexIcon: Icon = (props) => {
           y2="490"
           gradientUnits="userSpaceOnUse"
         >
-          <stop offset="0%" stopColor="#A569FF" />
-          <stop offset="50%" stopColor="#275BFF" />
-          <stop offset="100%" stopColor="#37E1BE" />
+          <stop offset="0%" stopColor="#FFE44D" />
+          <stop offset="62%" stopColor="#FFC414" />
+          <stop offset="100%" stopColor="#78D23B" />
         </linearGradient>
       </defs>
       <path

@@ -296,6 +296,24 @@ it.each(["link-to-thread"])("rechecks %s after a native context menu returns", a
   );
 });
 
+it("opens Xiaohongshu links through the desktop shell on click and middle-click", async () => {
+  using _setup = setup();
+  const href = "xhsdiscover://item/abc";
+  await using screen = await renderMarkdown(`[Note](${href})`);
+  expect(screen.anchor().getAttribute("href")).toBe(href);
+  for (const type of ["click", "auxclick"]) {
+    const event = new MouseEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      button: type === "click" ? 0 : 1,
+    });
+    screen.anchor().dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(state.openExternal).toHaveBeenCalledExactlyOnceWith(href));
+    state.openExternal.mockClear();
+  }
+});
+
 it("opens a remote environment's localhost link in the system browser through a forward", async () => {
   using _setup = setup();
   await using screen = await renderMarkdown("[App](http://localhost:3000/docs?x=1#top)");

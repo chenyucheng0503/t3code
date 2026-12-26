@@ -1798,7 +1798,7 @@ describe("ChatMarkdown copy", () => {
   });
 });
 
-describe("ChatMarkdown editor deep links", () => {
+describe("ChatMarkdown external app links", () => {
   const hrefs = (container: HTMLElement) =>
     [...container.querySelectorAll("a")].map((link) => link.getAttribute("href"));
 
@@ -1811,6 +1811,20 @@ describe("ChatMarkdown editor deep links", () => {
       "cursor://file/Users/me/repo/file.md:3",
       "vscode://file/Users/me/repo/file.md:3:7",
     ]);
+  });
+
+  it("leaves Xiaohongshu views to the browser only in trusted content", async () => {
+    setup();
+    const text = "[Note](XHSDISCOVER://item/abc) [Profile](xhsdiscover://user/profile/123)";
+    await using screen = await renderText(text);
+    expect(hrefs(screen.container)).toEqual([
+      "xhsdiscover://item/abc",
+      "xhsdiscover://user/profile/123",
+    ]);
+    expect(screen.container.querySelector("a")?.target).toBe("_blank");
+    await using source = await renderText(text, { sourceControlContent: true });
+    expect(hrefs(source.container)).toEqual([]);
+    expect(source.container.textContent).toContain("Note");
   });
 
   it("still drops other editor links and unknown schemes", async () => {

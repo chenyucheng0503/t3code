@@ -5,6 +5,7 @@ import {
   remoteSchemeForEditor,
 } from "@t3tools/contracts/editor";
 import type { SystemSettingsPane } from "@t3tools/contracts/ipc";
+import { isXiaohongshuViewUrl } from "@t3tools/shared/url";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -59,7 +60,8 @@ export function parseSafeExternalUrl(rawUrl: unknown): Option.Option<string> {
     return SAFE_WEB_PROTOCOLS.has(url.protocol) ||
       isAppLaunchUrl(url) ||
       isRemoteEditorUrl(url) ||
-      isLocalEditorFileUrl(url)
+      isLocalEditorFileUrl(url) ||
+      isXiaohongshuViewUrl(url, rawUrl)
       ? Option.some(url.href)
       : Option.none();
   } catch {

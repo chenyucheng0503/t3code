@@ -1,4 +1,5 @@
 import { isLocalEditorFileUrl } from "@t3tools/contracts/editor";
+import { isXiaohongshuViewUrl } from "@t3tools/shared/url";
 import { fileBasename, isAbsolutePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import {
   inlineCodeFilePathCandidate,
@@ -53,9 +54,10 @@ export function normalizeMarkdownLinkHrefKey(href: string): string {
     : rewrittenHref;
 }
 
-export function isLocalEditorFileHref(href: string): boolean {
+export function isExternalAppHref(href: string): boolean {
   try {
-    return isLocalEditorFileUrl(new URL(href));
+    const url = new URL(href);
+    return isLocalEditorFileUrl(url) || isXiaohongshuViewUrl(url, href);
   } catch {
     return false;
   }

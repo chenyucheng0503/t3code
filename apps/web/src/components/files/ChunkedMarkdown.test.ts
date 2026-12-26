@@ -85,6 +85,16 @@ const find = (pieces: readonly MarkdownPiece[], matches: (node: Element) => bool
       .filter(matches)
       .map((node) => ({ index, piece, node })),
   );
+it("keeps only supported Xiaohongshu links in Markdown file previews", () => {
+  const pieces = markdownPieces(
+    "[Note](XHSDISCOVER://item/abc) [Search](xhsdiscover://search/foo) [User](xhsdiscover://me@user/id) [Query](xhsdiscover://item/id?q) [Hash](xhsdiscover://item/id#x)",
+    false,
+  );
+  expect(
+    find(pieces, (node) => Boolean(node.properties.href)).map(({ node }) => node.properties.href),
+  ).toEqual(["xhsdiscover://item/abc"]);
+});
+
 const filler = `${"Words. ".repeat(1200)}\n\n`;
 
 it("resolves references, footnotes and repeated headings across the pieces of a file", () => {

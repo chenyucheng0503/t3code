@@ -1,13 +1,13 @@
+import { MessageId } from "@t3tools/contracts/baseSchemas";
 import {
-  type AntigravitySettings,
   type OrchestrationV2Command,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2TurnItem,
-  MessageId,
-  hasLatestContextUsage,
   COMPACT_COMMAND_PATTERN,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { hasLatestContextUsage } from "@t3tools/contracts/providerRuntime";
+import type { AntigravitySettings } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import { antigravityContextBudget } from "../provider/acp/AntigravityContextBudget.ts";
 import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";

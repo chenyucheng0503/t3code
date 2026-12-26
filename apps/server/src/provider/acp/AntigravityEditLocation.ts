@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- the tool-call normalizer is synchronous
 import * as NodeFS from "node:fs";
 
-import { PositiveInt } from "@t3tools/contracts";
+import { PositiveInt } from "@t3tools/contracts/baseSchemas";
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch, type StructuredPatchHunk } from "diff";
 import * as Predicate from "effect/Predicate";
 import * as Option from "effect/Option";

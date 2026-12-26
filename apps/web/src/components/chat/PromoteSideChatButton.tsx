@@ -1,4 +1,5 @@
-import { sideChatPromotionBlocker, type ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { sideChatPromotionBlocker } from "@t3tools/contracts/orchestrationV2";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 import { usePromoteSideChat } from "../../hooks/usePromoteSideChat";

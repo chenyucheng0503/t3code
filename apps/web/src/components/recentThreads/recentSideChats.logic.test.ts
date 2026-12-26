@@ -1,4 +1,4 @@
-import { RunId, ThreadId } from "@t3tools/contracts";
+import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { expect, it } from "vite-plus/test";
 import { makeThreadFixture } from "../../test-fixtures";

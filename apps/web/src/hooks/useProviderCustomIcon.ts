@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ProviderInstanceId, ServerSettings } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerSettings } from "@t3tools/contracts/settings";
+import * as Atom from "effect/reactivity/Atom";
 import { serverEnvironment } from "../state/server";
 
 const noSettings = Atom.make<ServerSettings | null>(null).pipe(

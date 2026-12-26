@@ -1,4 +1,4 @@
-import type { ServerProviderUsageLimits } from "@t3tools/contracts";
+import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
 import { T, Var, useLocale, useGT, part, plural } from "gt-react";
 
 export function isUsageOutdated(limits: ServerProviderUsageLimits, now: number) {

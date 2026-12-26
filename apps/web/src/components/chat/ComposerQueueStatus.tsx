@@ -1,7 +1,7 @@
 import { mSource, msg } from "gt-react";
 import { HourglassIcon } from "lucide-react";
 
-import type { OrchestrationV2ProviderQueueStatus } from "@t3tools/contracts";
+import type { OrchestrationV2ProviderQueueStatus } from "@t3tools/contracts/orchestrationV2";
 import type { MessageResolver } from "../../i18n/messages";
 
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";

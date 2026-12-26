@@ -1,10 +1,9 @@
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
-  ThreadId,
   OrchestrationV2GetThreadContextBreakdownResult as Breakdown,
   OrchestrationV2ContextBreakdownCategoryKind as Kind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { T, msg, type Msg, useGT, useLocale, useMessages } from "gt-react";
 import { ChevronRightIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";

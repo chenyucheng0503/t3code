@@ -4,7 +4,7 @@ import {
   resolveNextTurnSuggestionInstructions,
 } from "@t3tools/provider-core/server/textGenerationPrompts";
 import { sanitizeNextTurnSuggestion } from "@t3tools/provider-core/server/textGenerationUtils";
-import { TextGenerationError } from "@t3tools/contracts";
+import { TextGenerationError } from "@t3tools/contracts/git";
 import * as Client from "effect-codex-app-server/client";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";

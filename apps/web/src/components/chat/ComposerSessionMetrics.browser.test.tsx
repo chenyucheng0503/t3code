@@ -1,11 +1,9 @@
 import { deriveLatestContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import type { ThreadSessionMetrics } from "@t3tools/client-runtime/state/session-metrics";
-import {
-  EnvironmentId,
-  ThreadId,
-  type OrchestrationV2GetThreadContextBreakdownResult as Breakdown,
-} from "@t3tools/contracts";
-import { Atom, AsyncResult } from "effect/reactivity";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2GetThreadContextBreakdownResult as Breakdown } from "@t3tools/contracts/orchestrationV2";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { ThreadDetailsContext } from "./ThreadDetailsUsage";
 import { expect, it, vi } from "vite-plus/test";

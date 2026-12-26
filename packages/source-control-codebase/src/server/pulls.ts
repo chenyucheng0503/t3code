@@ -1,6 +1,6 @@
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import type { PullRequestComment, PullRequestReviewThread } from "@t3tools/contracts";
+import type { PullRequestComment, PullRequestReviewThread } from "@t3tools/contracts/pullRequest";
 import type {
   PullRequestProviderApi,
   ProviderRepositoryRef,

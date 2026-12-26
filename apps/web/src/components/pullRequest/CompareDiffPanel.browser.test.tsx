@@ -1,4 +1,5 @@
-import { ThreadId, EnvironmentId, type PullRequestCompareDiffResult } from "@t3tools/contracts";
+import { ThreadId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestCompareDiffResult } from "@t3tools/contracts/pullRequest";
 import { EnvironmentHttpConnectionNotReadyError } from "@t3tools/client-runtime/state/pull-requests";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";

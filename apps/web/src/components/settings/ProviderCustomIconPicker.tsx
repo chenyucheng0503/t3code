@@ -1,4 +1,4 @@
-import { PROVIDER_CUSTOM_ICON_MAX_CHARS } from "@t3tools/contracts";
+import { PROVIDER_CUSTOM_ICON_MAX_CHARS } from "@t3tools/contracts/providerInstance";
 import { T, useGT } from "gt-react";
 import { type ReactNode, useRef, useState } from "react";
 import { normalizeProviderCustomIcon } from "../../providerInstances";

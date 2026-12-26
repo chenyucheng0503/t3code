@@ -1,5 +1,6 @@
 import { changeRequestTermKind, type ChangeRequestTermKind } from "./pullRequest/changeRequestTerm";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
+import { readRightPanelSheetLayout } from "~/hooks/useRightPanelSheetLayout";
 
 import { pullRequestDetailToVcsStatus } from "@t3tools/client-runtime/state/pull-requests";
 import {
@@ -12,15 +13,15 @@ import {
   visibleThreadPullRequests,
 } from "@t3tools/shared/threadPullRequests";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { VcsStatusResult } from "@t3tools/contracts/git";
+import type { ThreadIssueLink } from "@t3tools/contracts/issue";
+import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import type {
-  EnvironmentId,
-  ProjectId,
-  PullRequestSummary,
-  ScopedThreadRef,
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
-  VcsStatusResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPullRequest";
 import { mSource, msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
 import { FolderGit2Icon, TerminalIcon } from "lucide-react";
 import type { MessageResolver } from "../i18n/messages";
@@ -47,6 +48,7 @@ import {
 } from "./chat/rightPanelSurfacePreload";
 import { Button } from "./ui/button";
 import { revealThreadTerminal } from "../lib/revealThreadTerminal";
+import { threadPopoutWindow } from "../threadPopoutStore";
 import { preloadThreadTerminalDrawer } from "./PersistentThreadTerminals";
 
 import { useEnvironmentQuery } from "../state/query";
@@ -71,7 +73,6 @@ import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { ThreadDetailsIssueRows } from "./chat/ThreadDetailsIssueRows";
 import { IssueGlyph, issueStatePresentation } from "./issue/issuePresentation";
 import { useSidebarLinkedIssueState } from "../state/issues";
-import type { ThreadIssueLink } from "@t3tools/contracts";
 
 export interface PrStatusIndicator {
   label: string;
@@ -1119,7 +1120,10 @@ export function ThreadTerminalStatusButton({
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
-            revealThreadTerminal(threadRef, terminalId);
+            // A popped-out thread draws its drawer and panel in its own window.
+            revealThreadTerminal(threadRef, terminalId, {
+              sheetLayout: readRightPanelSheetLayout(threadPopoutWindow(threadRef) ?? window),
+            });
             onThreadActivate(threadRef);
           }}
         />

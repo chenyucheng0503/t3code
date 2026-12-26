@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { SourceControlProviderError } from "@t3tools/contracts";
+import { SourceControlProviderError } from "@t3tools/contracts/sourceControl";
 import { defineSourceControlDriver } from "@t3tools/source-control-core/server/driver";
 import {
   SourceControlProvider,

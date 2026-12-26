@@ -1,16 +1,16 @@
 import { useContext, useState } from "react";
 import { useAtomValue, RegistryContext } from "@effect/atom-react";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 import type { CodeViewItem, SelectedLineRange } from "@pierre/diffs";
-import {
-  EnvironmentId,
-  ProjectId,
-  SourceControlProviderKind,
-  type PullRequestCompareDiffInput,
-  type PullRequestCompareDiffResult,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type {
+  PullRequestCompareDiffInput,
+  PullRequestCompareDiffResult,
+} from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { orderDiffFilesForReview } from "@t3tools/client-runtime/diff-file-order";
 import { observeIntersection } from "~/lib/observeIntersection";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";

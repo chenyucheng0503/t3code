@@ -1,18 +1,17 @@
 import { msg } from "gt-i18n";
 import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";
-import {
-  EnvironmentAuthInvalidError,
-  type PullRequestDiffInput,
-  type PullRequestCompareDiffInput,
-  type PullRequestCompareDiffResult,
-  type PullRequestDiffResult,
-} from "@t3tools/contracts";
+import { EnvironmentAuthInvalidError } from "@t3tools/contracts/environmentHttp";
+import type { PullRequestDiffInput, PullRequestDiffResult } from "@t3tools/contracts/pullRequest";
+import type {
+  PullRequestCompareDiffInput,
+  PullRequestCompareDiffResult,
+} from "@t3tools/contracts/pullRequest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";

@@ -1,11 +1,10 @@
+import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isDelegatedAppThread,
   isOrchestrationV2WorkActive,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { stripAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { resolvePromptSuggestionModelSelection } from "@t3tools/shared/serverSettings";
 import { WorkingDirectory } from "@t3tools/shared/HostProcess";

@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { it, expect, vi } from "vite-plus/test";
 import { render } from "../../test/render";
 import { ThreadContextChip } from "./ThreadContextChip";

@@ -1,5 +1,8 @@
 import { mSource } from "gt-react";
-import type { PullRequestDiffResult, PullRequestOmittedFileStat } from "@t3tools/contracts";
+import type {
+  PullRequestDiffResult,
+  PullRequestOmittedFileStat,
+} from "@t3tools/contracts/pullRequest";
 import { orderDiffFilesForReview } from "@t3tools/client-runtime/diff-file-order";
 import {
   buildFileDiffRenderKey,

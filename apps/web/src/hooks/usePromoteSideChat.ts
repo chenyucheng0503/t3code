@@ -1,10 +1,7 @@
-import {
-  AuthOrchestrationOperateScope,
-  CommandId,
-  sideChatPromotionBlocker,
-  type EnvironmentId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { CommandId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { sideChatPromotionBlocker } from "@t3tools/contracts/orchestrationV2";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,

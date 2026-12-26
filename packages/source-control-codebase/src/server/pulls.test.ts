@@ -1,5 +1,5 @@
 import * as Fiber from "effect/Fiber";
-import { VcsProcessOutputLimitError, VcsProcessSpawnError } from "@t3tools/contracts";
+import { VcsProcessOutputLimitError, VcsProcessSpawnError } from "@t3tools/contracts/vcs";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import * as S from "effect/Schema";

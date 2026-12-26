@@ -1,6 +1,6 @@
 import * as S from "effect/Schema";
 import { toIsoUtc } from "@t3tools/source-control-core/server/pullRequestUtils";
-import type { PullRequestActor, PullRequestCheckStatus } from "@t3tools/contracts";
+import type { PullRequestActor, PullRequestCheckStatus } from "@t3tools/contracts/pullRequest";
 import type { ProviderChangeRequest } from "@t3tools/source-control-core/server/PullRequestProvider";
 
 const string = S.optional(S.NullOr(S.String));

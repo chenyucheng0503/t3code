@@ -1,15 +1,16 @@
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  resolveIdleCompaction,
   COMPACT_COMMAND_PATTERN,
-  hasLatestContextUsage,
-  type ModelSelection,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2ProviderTurnTokenUsage,
   type OrchestrationV2ProviderThread,
-  type ServerProvider,
-  type ServerSettings,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  hasLatestContextUsage,
   type ThreadTokenUsageSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerRuntime";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { resolveIdleCompaction, type ServerSettings } from "@t3tools/contracts/settings";
 import {
   CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
   COMPACTION_SUGGESTION_MIN_TOKENS,
@@ -23,7 +24,7 @@ import type { ThreadStructure, ThreadStructureTurnItem } from "./models.ts";
 // Fallback TTL: Claude's 1h cache plus slack.
 const CLAUDE_RESUME_COMPACTION_FALLBACK_MS = 70 * 60_000;
 
-export { COMPACT_COMMAND_PATTERN } from "@t3tools/contracts";
+export { COMPACT_COMMAND_PATTERN } from "@t3tools/contracts/orchestrationV2";
 
 function asFiniteNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;

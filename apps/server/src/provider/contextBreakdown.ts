@@ -2,7 +2,7 @@ import type {
   OrchestrationV2ContextBreakdownCategory as Category,
   OrchestrationV2ContextBreakdownCategoryKind as Kind,
   OrchestrationV2GetThreadContextBreakdownResult as Result,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 export interface ReportedContext {
   reportedUsedTokens?: number | null;

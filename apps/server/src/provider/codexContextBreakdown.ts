@@ -4,11 +4,11 @@ import * as NodePath from "node:path";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeFS from "node:fs";
 
-import {
-  ProviderDriverKind,
-  type OrchestrationV2ContextBreakdownCategoryKind as Kind,
-  type OrchestrationV2GetThreadContextBreakdownResult as Result,
-} from "@t3tools/contracts";
+import type {
+  OrchestrationV2ContextBreakdownCategoryKind as Kind,
+  OrchestrationV2GetThreadContextBreakdownResult as Result,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
   ContextCategories,
   cacheEntry,

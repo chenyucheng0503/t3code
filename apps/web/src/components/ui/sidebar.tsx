@@ -8,6 +8,7 @@ import * as React from "react";
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
 import { Input, type InputProps } from "~/components/ui/input";
+import { closeOpenPopups } from "~/components/ui/open-popups";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import {
   Sheet,
@@ -233,9 +234,10 @@ function createSidebarOpenStore(defaultOpen: boolean, storageKey: string | undef
     }
   };
   const setOpenMobile = (openMobile: boolean) => {
-    if (openMobile !== state.openMobile || (openMobile && state.peeking)) {
-      publish({ ...state, openMobile, peeking: openMobile ? false : state.peeking });
-    }
+    if (openMobile === state.openMobile && !(openMobile && state.peeking)) return;
+    // Popups stack above the sheet, and a keyboard shortcut gives them no outside press.
+    if (openMobile) closeOpenPopups();
+    publish({ ...state, openMobile, peeking: openMobile ? false : state.peeking });
   };
   return {
     subscribe: (listener: () => void) => {

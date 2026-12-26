@@ -1,7 +1,8 @@
+import { markdownUrlTransform } from "./components/chat/markdownUrlTransform";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  isLocalEditorFileHref,
+  isExternalAppHref,
   resolveInlineCodeFileLinkMeta,
   resolveMarkdownFileLinkMeta,
 } from "./markdown-links";
@@ -11,7 +12,17 @@ import {
   resolveMarkdownFileHostPath,
 } from "./markdownFileHostPath";
 
-describe("isLocalEditorFileHref", () => {
+describe("isExternalAppHref", () => {
+  it("allows only Xiaohongshu note and profile views through the Markdown transform", () => {
+    for (const target of ["item/abc", "user/abc", "user/profile/abc"]) {
+      const href = `xhsdiscover://${target}`;
+      expect(markdownUrlTransform(href)).toBe(href);
+    }
+    for (const target of ["search/foo", "me@item/id", "item/id?q", "user/id#top", "item/a/../b"]) {
+      expect(markdownUrlTransform(`xhsdiscover://${target}`)).toBe("");
+    }
+  });
+
   it("accepts absolute file deep links of known editors", () => {
     for (const href of [
       "cursor://file/Users/me/repo/file.md:186",
@@ -19,7 +30,7 @@ describe("isLocalEditorFileHref", () => {
       "vscode-insiders://file/Users/me/repo/file.md",
       "VSCODE://file/C:/Users/me/repo/file.md:3",
     ]) {
-      expect(isLocalEditorFileHref(href), href).toBe(true);
+      expect(isExternalAppHref(href), href).toBe(true);
     }
   });
 
@@ -37,7 +48,7 @@ describe("isLocalEditorFileHref", () => {
       "./file.md",
       "",
     ]) {
-      expect(isLocalEditorFileHref(href), href).toBe(false);
+      expect(isExternalAppHref(href), href).toBe(false);
     }
   });
 });

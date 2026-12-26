@@ -143,7 +143,7 @@ import { useRenderedAppearance } from "../hooks/useTheme";
 import { useClientSettings } from "../hooks/useSettings";
 import { chatMarkdownClipboardPayload } from "@t3tools/shared/markdownClipboard";
 import {
-  isLocalEditorFileHref,
+  isExternalAppHref,
   normalizeMarkdownLinkHrefKey,
   resolveInlineCodeFileLinkMeta,
   resolveMarkdownFileLinkMeta,
@@ -1715,7 +1715,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const normalizedHref = href ? normalizeMarkdownLinkHrefKey(href) : "";
     if (
       sourceControlContent &&
-      (parseMarkdownFileLink(normalizedHref) || isLocalEditorFileHref(normalizedHref))
+      (parseMarkdownFileLink(normalizedHref) || isExternalAppHref(normalizedHref))
     )
       return children;
     const fileLinkMeta =
@@ -1860,10 +1860,10 @@ const CHAT_MARKDOWN_COMPONENTS = {
               }) !== "app"
             ) {
               // Open desktop Alt-clicks before Chromium downloads them so link routers can read the held key.
-              // Editor links also go over IPC: the desktop popup handler only passes web links.
+              // External app links also go over IPC: the desktop popup handler only passes web links.
               // Localhost links too, on every client: the environment's loopback may be another machine's.
               if (
-                (isElectron && (event.altKey || isLocalEditorFileHref(href))) ||
+                (isElectron && (event.altKey || isExternalAppHref(href))) ||
                 loopbackWebPort(href) !== null
               ) {
                 event.preventDefault();
@@ -1889,10 +1889,11 @@ const CHAT_MARKDOWN_COMPONENTS = {
             if (
               event.button !== 1 ||
               !href ||
-              !((isElectron && isLocalEditorFileHref(href)) || loopbackWebPort(href) !== null)
+              !((isElectron && isExternalAppHref(href)) || loopbackWebPort(href) !== null)
             )
               return;
             event.preventDefault();
+            event.stopPropagation();
             void openExternalLink(href);
           }}
           onKeyDown={(event) => {

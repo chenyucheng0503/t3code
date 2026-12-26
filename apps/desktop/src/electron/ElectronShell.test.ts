@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { beforeEach, vi } from "vite-plus/test";
 
 const { openExternalMock, writeTextMock } = vi.hoisted(() => ({
@@ -22,6 +23,33 @@ describe("ElectronShell", () => {
   beforeEach(() => {
     openExternalMock.mockReset();
     writeTextMock.mockReset();
+  });
+
+  it("allows Xiaohongshu views only through explicit external opens", () => {
+    for (const href of [
+      "xhsdiscover://item/6b2fd7a2000000001600bf99",
+      "xhsdiscover://user/a-b_1",
+      "xhsdiscover://user/profile/123",
+    ]) {
+      assert.deepEqual(ElectronShell.parseSafeExternalUrl(href), Option.some(href));
+      assert.isTrue(Option.isNone(ElectronShell.parseWebExternalUrl(href)));
+    }
+    for (const target of [
+      "search/foo",
+      "item/",
+      "item/a/b",
+      "item/a/../b",
+      "user/profile/%2e%2e/id",
+      "me:secret@item/id",
+      "user:8080/id",
+      "user/id?x=1",
+      "item/id#top",
+    ]) {
+      assert.isTrue(
+        Option.isNone(ElectronShell.parseSafeExternalUrl(`xhsdiscover://${target}`)),
+        target,
+      );
+    }
   });
 
   it.effect("opens remote SSH editor URLs", () =>

@@ -349,7 +349,7 @@ it("builds the tree rehype-raw builds for markdown without HTML", () => {
   }
 });
 
-it("keeps local editor file links but not other schemes through the shared Markdown sanitizer", () => {
+it("keeps supported external app links through the shared Markdown sanitizer", () => {
   const processor = unified()
     .use(remarkParse)
     .use(CHAT_MARKDOWN_REMARK_PLUGINS)
@@ -361,6 +361,8 @@ it("keeps local editor file links but not other schemes through the shared Markd
         "[cursor](cursor://file/Users/me/repo/file.md:3)",
         "[code](vscode://file/Users/me/repo/file.md:3:7)",
         "[insiders](vscode-insiders://file/Users/me/repo/file.md)",
+        "[Note](XHSDISCOVER://item/abc)",
+        "[Search](xhsdiscover://search/foo)",
         "[unknown](foo://file/Users/me/repo/file.md)",
         "[zed](zed://file/Users/me/repo/file.md)",
       ].join(" "),
@@ -374,6 +376,8 @@ it("keeps local editor file links but not other schemes through the shared Markd
     "cursor://file/Users/me/repo/file.md:3",
     "vscode://file/Users/me/repo/file.md:3:7",
     "vscode-insiders://file/Users/me/repo/file.md",
+    "xhsdiscover://item/abc",
+    "",
     undefined,
     undefined,
   ]);

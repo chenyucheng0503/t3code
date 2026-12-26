@@ -10,6 +10,7 @@ import {
   parseMarkdownSandboxFileLink,
 } from "./markdownLinks.ts";
 import { THREAD_LINK_PROTOCOL } from "./threadLinks.ts";
+import { isXiaohongshuViewUrl, XHS_SCHEME } from "./url.ts";
 
 type MarkdownImageHastNode = {
   type?: string;
@@ -172,7 +173,11 @@ export function rehypePreserveImageSourceMeta() {
 }
 
 const IMAGE_SRC_PROTOCOLS = [...(defaultSchema.protocols?.src ?? []), "file", "t3-context"];
-const NORMALIZED_HREF_SCHEMES = new Set([...(defaultSchema.protocols?.href ?? []), "file"]);
+const NORMALIZED_HREF_SCHEMES = new Set([
+  ...(defaultSchema.protocols?.href ?? []),
+  "file",
+  XHS_SCHEME,
+]);
 
 // The sanitizer compares schemes case-sensitively, so lowercase accepted link schemes first.
 function normalizeHrefScheme(href: string): string {
@@ -200,6 +205,7 @@ function normalizeLocalFileHref(href: string): string {
   }
   try {
     const url = new URL(href);
+    if (url.protocol === `${XHS_SCHEME}:`) return isXiaohongshuViewUrl(url, href) ? url.href : "";
     return isLocalEditorFileUrl(url) ? url.href : href;
   } catch {
     // Not an absolute URL; the sanitizer decides.
@@ -256,6 +262,7 @@ export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
       "t3-citation",
       "t3-context",
       THREAD_LINK_PROTOCOL,
+      XHS_SCHEME,
       // Scheme only: the renderer's URL transform checks the rest of the link shape.
       ...LOCAL_FILE_LINK_SCHEMES,
     ],

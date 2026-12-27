@@ -8,11 +8,7 @@ import { getMessages, msg } from "gt-react";
 
 import { isWebUrl } from "@t3tools/shared/url";
 import { requestConfirmDialog } from "./confirmDialog";
-import {
-  dismissContextMenu,
-  showContextMenuFallback,
-  trackExternalContextMenu,
-} from "./contextMenuFallback";
+import { dismissContextMenu, showContextMenuFallback } from "./contextMenuFallback";
 import { readBrowserClientSettings, writeBrowserClientSettings } from "./clientPersistenceStorage";
 
 let cachedApi: LocalApi | undefined;
@@ -70,11 +66,6 @@ export function createLocalApi(): LocalApi {
         options?: { minWidth: number },
       ): Promise<T | null> => {
         const m = await getMessages();
-        if (window.desktopBridge && window.desktopBridge.getClientPlatform() !== "darwin") {
-          return trackExternalContextMenu(
-            window.desktopBridge.showContextMenu(items, position, source) as Promise<T | null>,
-          );
-        }
         return showContextMenuFallback(items, position, source, m, options?.minWidth);
       },
       close: async () => {

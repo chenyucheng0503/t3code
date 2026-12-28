@@ -2501,7 +2501,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       .findThread(threadId)
       .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
 
-  /** Side chats live inside their parent, so deleting or archiving the parent takes them too. */
+  /** Side chats live inside their parent, so deleting, archiving, or moving the parent takes them too. */
   const liveSideChatIds = Effect.fn("Orchestrator.liveSideChatIds")(
     function* (threadId: ThreadId) {
       const { contextTransfers } = yield* projectionStore
@@ -6203,10 +6203,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         return yield* reject("The thread's workspace changed. Try again.");
       }
-      if (thread.lineage.sideChat && command.projectId !== thread.projectId) {
+      if (
+        origin !== "side-chat" &&
+        thread.lineage.sideChat &&
+        command.projectId !== thread.projectId
+      ) {
         return yield* reject("Side chats cannot change projects.");
       }
-      if (thread.archivedAt !== null || thread.lineage.relationshipToParent === "subagent") {
+      if (
+        (origin !== "side-chat" && thread.archivedAt !== null) ||
+        thread.lineage.relationshipToParent === "subagent"
+      ) {
         return yield* reject(
           "Only active threads outside a subagent session can change workspace.",
         );
@@ -6214,17 +6221,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (thread.handoff?.state === "pending") {
         return yield* reject("Cancel the current machine move before changing workspace.");
       }
-      const records = yield* loadProjectionForCommand(
-        command,
-        ["runs", "runtimeRequests"],
-        UNFINISHED_WORK_RECORD_FILTER,
-      );
-      const blocker = yield* getWorkspaceMoveBlocker(records);
+      const blocker =
+        origin === "side-chat" && thread.archivedAt !== null
+          ? (yield* hasUnsettledCheckpointCapture(command.threadId))
+            ? ("checkpoint-capture" as const)
+            : null
+          : yield* getWorkspaceMoveBlocker(
+              yield* loadProjectionForCommand(
+                command,
+                ["runs", "runtimeRequests"],
+                UNFINISHED_WORK_RECORD_FILTER,
+              ),
+            );
       if (blocker !== null) {
         return yield* reject(
-          blocker === "unfinished-work"
-            ? "Finish or stop the thread's current work before moving it."
-            : "This thread is still saving a checkpoint. Try again after it finishes.",
+          origin === "side-chat"
+            ? blocker === "unfinished-work"
+              ? `"${thread.title}" is still working. Finish or stop it first.`
+              : `"${thread.title}" is still saving a checkpoint. Try again after it finishes.`
+            : blocker === "unfinished-work"
+              ? "Finish or stop the thread's current work before moving it."
+              : "This thread is still saving a checkpoint. Try again after it finishes.",
         );
       }
       const target = yield* projects.get(command.projectId).pipe(mapDispatchError(command));
@@ -7659,6 +7676,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       { readonly type: "thread.project.adopt-folder" }
     >,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    cascadeIds: ReadonlyArray<ThreadId>,
   ) {
     const reject = (cause: string) =>
       new OrchestratorDispatchError({
@@ -7694,6 +7712,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* reject(`does not work in ${target.value.workspaceRoot}.`);
     }
     const now = yield* DateTime.now;
+    const targetRoot = target.value.workspaceRoot;
     yield* emit(
       events,
       command,
@@ -7704,6 +7723,52 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: { ...thread, projectId: command.projectId, worktreePath: null, updatedAt: now },
     });
+    for (const sideChatId of cascadeIds) {
+      const sideChatProjection = yield* projectionStore
+        .getThreadRecords(sideChatId, ["runs", "runtimeRequests"], UNFINISHED_WORK_RECORD_FILTER)
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: sideChatId, cause }),
+          ),
+        );
+      const sideChat = sideChatProjection.thread;
+      if (sideChat.deletedAt !== null || sideChat.lineage.sideChat !== true) continue;
+      if (threadHasUnfinishedWork(sideChatProjection)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `"${sideChat.title}" is still working. Finish or stop it first.`,
+        });
+      }
+      const sideChatCurrent =
+        sideChat.projectId === thread.projectId
+          ? current
+          : yield* projects.get(sideChat.projectId).pipe(mapDispatchError(command));
+      const sideChatCwd =
+        sideChat.worktreePath ?? Option.getOrUndefined(sideChatCurrent)?.workspaceRoot;
+      // Preserve a redirected side chat's custom folder so adopt-folder never changes its cwd.
+      const nextWorktreePath =
+        sideChatCwd === targetRoot ? null : (sideChat.worktreePath ?? sideChatCwd ?? null);
+      if (sideChat.projectId === command.projectId && sideChat.worktreePath === nextWorktreePath) {
+        continue;
+      }
+      yield* emit(events, {
+        ...command,
+        commandId: CommandId.make(`${command.commandId}:side-chat:${sideChatId}`),
+        threadId: sideChatId,
+      })({
+        type: "thread.metadata-updated",
+        threadId: sideChatId,
+        providerInstanceId: sideChat.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...sideChat,
+          projectId: command.projectId,
+          worktreePath: nextWorktreePath,
+          updatedAt: now,
+        },
+      });
+    }
   });
 
   // A turn keeps the modes it started with, so a thread lowered since can hold a broader one.
@@ -20186,13 +20251,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.pull-request.watch":
       case "thread.pull-request.sync":
       case "thread.title.regeneration.complete":
-      case "thread.workspace.move":
       case "thread.runtime-mode.set":
       case "thread.interaction-mode.set":
       case "thread.model-selection.set":
       case "provider.switch":
         yield* dispatchThreadMutation(command, events, effects);
         break;
+      case "thread.workspace.move": {
+        const parentWorkspaceChanged =
+          command.projectId !== command.expectedProjectId ||
+          command.worktreePath !== command.expectedWorktreePath;
+        yield* dispatchThreadMutation(command, events, effects);
+        if (!parentWorkspaceChanged) break;
+        for (const threadId of cascadeIds) {
+          const sideChat = yield* findThread(threadId);
+          if (
+            sideChat === null ||
+            sideChat.deletedAt !== null ||
+            sideChat.lineage.sideChat !== true
+          ) {
+            continue;
+          }
+          if (
+            sideChat.archivedAt !== null &&
+            sideChat.projectId === command.projectId &&
+            sideChat.worktreePath === command.worktreePath
+          ) {
+            continue;
+          }
+          yield* dispatchThreadMutation(
+            {
+              ...command,
+              commandId: CommandId.make(`${command.commandId}:side-chat:${threadId}`),
+              threadId,
+              expectedProjectId: sideChat.projectId,
+              expectedWorktreePath: sideChat.worktreePath,
+            },
+            events,
+            effects,
+            "side-chat",
+          );
+        }
+        break;
+      }
       case "thread.metadata.update": {
         let continuation = metadataUpdateContinuation(command);
         if (command.continuation !== undefined) {
@@ -20251,7 +20352,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchProviderSessionDetach(command, events, effects);
         break;
       case "thread.project.adopt-folder":
-        yield* dispatchThreadProjectAdoptFolder(command, events);
+        yield* dispatchThreadProjectAdoptFolder(command, events, cascadeIds);
         break;
       case "message.dispatch": {
         const thread = yield* refuseNativeSubagentMessage(command);
@@ -20682,7 +20783,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   /**
    * `cascadeIds` are the live threads a command cascades to, read under their locks: side chats and
-   * subagents for a delete, side chats for an archive or unarchive.
+   * subagents for a delete, side chats for an archive, unarchive, or workspace/project move.
    */
   const dispatchCommandWithReceipt = Effect.fn("orchestrationV2.dispatch.withReceipt")(function* (
     command: DispatchCommand,
@@ -21064,14 +21165,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // Before releasing the thread lock, an accepted Stop must invalidate waiting retries, and a
   // committed move must drop the launch failure of the workspace it left.
   const dispatchWithReceiptEffect: typeof dispatchCommandWithReceipt = (...args) => {
-    const [command] = args;
+    const [command, cascadeIds = []] = args;
     const dispatch = dispatchCommandWithReceipt(...args);
     if (command.type !== "thread.stop" && command.type !== "thread.workspace.move") return dispatch;
     return dispatch.pipe(
       Effect.tap((result) => {
         if (result.replayed) return Effect.void;
         if (command.type === "thread.workspace.move") {
-          return worktreeSetupTracker.clearWorkspaceFailure(command.threadId);
+          return Effect.forEach(
+            [command.threadId, ...cascadeIds],
+            (threadId) => worktreeSetupTracker.clearWorkspaceFailure(threadId),
+            { discard: true },
+          );
         }
         rewindStarts.delete(command.threadId);
         return worktreeSetupTracker.stopWorkspaceRetries(command.threadId);
@@ -21136,7 +21241,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const dispatchCascade = (
     command: Extract<
       DispatchCommand,
-      { readonly type: "thread.delete" | "thread.archive" | "thread.unarchive" }
+      {
+        readonly type:
+          | "thread.delete"
+          | "thread.archive"
+          | "thread.unarchive"
+          | "thread.workspace.move"
+          | "thread.project.adopt-folder";
+      }
     >,
   ) =>
     (command.type === "thread.delete"
@@ -21207,7 +21319,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       command.type === "thread.delete" ||
       command.type === "thread.archive" ||
-      command.type === "thread.unarchive"
+      command.type === "thread.unarchive" ||
+      command.type === "thread.workspace.move" ||
+      command.type === "thread.project.adopt-folder"
     ) {
       const cascade = threadDispatch.withLock(command.threadId, dispatchCascade(command));
       return yield* command.type === "thread.delete"

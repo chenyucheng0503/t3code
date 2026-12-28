@@ -63,7 +63,7 @@ export class ThreadWorkspaceService extends Context.Service<
     >;
     /**
      * Turns a No project thread's folder into a project, in place, and moves the other
-     * threads in that folder with it, except side chats. Running it again finishes a partial move.
+     * threads in that folder (and their side chats) with it. Running it again finishes a partial move.
      */
     readonly promote: (input: {
       readonly threadId: ThreadId;
@@ -128,34 +128,115 @@ const make = Effect.gen(function* () {
         moveSet.set(candidate.id, candidate);
       }
     }
+    if (alreadyPromoted) {
+      const projectSnapshot = yield* threads
+        .getShellSnapshot({ projectId: thread.projectId })
+        .pipe(Effect.mapError(fail("Could not read the project's threads.")));
+      for (const parent of [
+        thread,
+        ...projectSnapshot.threads,
+        ...projectSnapshot.archivedThreads,
+      ]) {
+        if (
+          parent.lineage.sideChat ||
+          parent.worktreePath !== null ||
+          parent.deletedAt !== null ||
+          moveSet.has(parent.id)
+        ) {
+          continue;
+        }
+        const { contextTransfers } = yield* threads
+          .getThreadRecords(parent.id, ["contextTransfers"])
+          .pipe(Effect.mapError(fail(`Could not read "${parent.title}".`)));
+        for (const transfer of contextTransfers) {
+          if (transfer.type !== "fork" || transfer.sourceThreadId !== parent.id) continue;
+          const sideChat = yield* threads
+            .getThreadShell(transfer.targetThreadId)
+            .pipe(Effect.mapError(fail(`Could not read "${parent.title}".`)));
+          if (
+            sideChat !== null &&
+            sideChat.deletedAt === null &&
+            sideChat.lineage.sideChat &&
+            (yield* managedFolders.isScratchProject(sideChat.projectId))
+          ) {
+            moveSet.set(parent.id, parent);
+            break;
+          }
+        }
+      }
+    }
 
     for (const candidate of moveSet.values()) {
       const records = yield* threads
-        .getThreadRecords(candidate.id, ["runs", "runtimeRequests"], UNFINISHED_WORK_RECORD_FILTER)
+        .getThreadRecords(
+          candidate.id,
+          ["runs", "runtimeRequests", "contextTransfers"],
+          UNFINISHED_WORK_RECORD_FILTER,
+        )
         .pipe(Effect.mapError(fail(`Could not read "${candidate.title}".`)));
       if (threadHasUnfinishedWork(records)) {
         return yield* new ThreadWorkspaceError({
           reason: `"${candidate.title}" is still working. Finish or stop it first.`,
         });
       }
+      for (const transfer of records.contextTransfers) {
+        if (transfer.type !== "fork" || transfer.sourceThreadId !== candidate.id) continue;
+        const sideChat = yield* threads
+          .getThreadShell(transfer.targetThreadId)
+          .pipe(Effect.mapError(fail(`Could not read "${candidate.title}".`)));
+        if (sideChat === null || sideChat.deletedAt !== null || !sideChat.lineage.sideChat) {
+          continue;
+        }
+        const sideChatRecords = yield* threads
+          .getThreadRecords(sideChat.id, ["runs", "runtimeRequests"], UNFINISHED_WORK_RECORD_FILTER)
+          .pipe(Effect.mapError(fail(`Could not read "${sideChat.title}".`)));
+        if (threadHasUnfinishedWork(sideChatRecords)) {
+          return yield* new ThreadWorkspaceError({
+            reason: `"${sideChat.title}" is still working. Finish or stop it first.`,
+          });
+        }
+      }
     }
 
     return yield* Effect.uninterruptible(
       Effect.gen(function* () {
         const projectId = yield* createProject(thread.title, folder);
-        yield* scheduledTasks
-          .moveThreadTasks({ threadIds: [...moveSet.keys()], projectId })
-          .pipe(Effect.mapError(fail("Could not move the thread's scheduled tasks.")));
         for (const candidate of moveSet.values()) {
           const commandId = CommandId.make(`scratch-promotion:${yield* randomId}`);
-          yield* threads
+          const dispatched = yield* threads
             .dispatch({
               type: "thread.project.adopt-folder",
               commandId,
               threadId: candidate.id,
               projectId,
             })
-            .pipe(Effect.mapError(fail(`Could not move "${candidate.title}". Try again.`)));
+            .pipe(
+              Effect.mapError(workspaceFailure(`Could not move "${candidate.title}". Try again.`)),
+            );
+          const movedThreadIds = [
+            ...new Set([
+              candidate.id,
+              ...dispatched.storedEvents.flatMap(({ event }) =>
+                event.type === "thread.metadata-updated" ? [event.threadId] : [],
+              ),
+            ]),
+          ];
+          yield* scheduledTasks
+            .moveThreadTasks({ threadIds: movedThreadIds, projectId })
+            .pipe(Effect.mapError(fail("Could not move the thread's scheduled tasks.")));
+        }
+        if (alreadyPromoted) {
+          const promotedSnapshot = yield* threads
+            .getShellSnapshot({ projectId })
+            .pipe(Effect.mapError(fail("Could not read the project's threads.")));
+          yield* scheduledTasks
+            .moveThreadTasks({
+              threadIds: [...promotedSnapshot.threads, ...promotedSnapshot.archivedThreads].map(
+                (candidate) => candidate.id,
+              ),
+              projectId,
+            })
+            .pipe(Effect.mapError(fail("Could not move the thread's scheduled tasks.")));
         }
         return { projectId };
       }),
@@ -211,12 +292,16 @@ const make = Effect.gen(function* () {
       if (thread.lineage.sideChat && (target.type === "project" || target.type === "scratch")) {
         return yield* new ThreadWorkspaceError({ reason: "Side chats cannot change projects." });
       }
+      const records = yield* threads
+        .getThreadRecords(
+          threadId,
+          ["runs", "runtimeRequests", "contextTransfers"],
+          UNFINISHED_WORK_RECORD_FILTER,
+        )
+        .pipe(Effect.mapError(fail("Could not read the thread's activity.")));
       const blocker = yield* threads
-        .getThreadRecords(threadId, ["runs", "runtimeRequests"], UNFINISHED_WORK_RECORD_FILTER)
-        .pipe(
-          Effect.flatMap(threads.getWorkspaceMoveBlocker),
-          Effect.mapError(fail("Could not read the thread's activity.")),
-        );
+        .getWorkspaceMoveBlocker(records)
+        .pipe(Effect.mapError(fail("Could not read the thread's activity.")));
       if (blocker !== null) {
         return yield* new ThreadWorkspaceError({
           reason:
@@ -224,6 +309,38 @@ const make = Effect.gen(function* () {
               ? "Finish or stop the thread's current work before moving it."
               : "This thread is still saving a checkpoint. Try again after it finishes.",
         });
+      }
+      if (target.type !== "project-directory") {
+        for (const transfer of records.contextTransfers) {
+          if (transfer.type !== "fork" || transfer.sourceThreadId !== threadId) continue;
+          const sideChat = yield* threads
+            .getThreadShell(transfer.targetThreadId)
+            .pipe(Effect.mapError(fail("Could not read the thread's side chats.")));
+          if (sideChat === null || sideChat.deletedAt !== null || !sideChat.lineage.sideChat) {
+            continue;
+          }
+          const sideChatBlocker = yield* (
+            sideChat.archivedAt === null
+              ? threads
+                  .getThreadRecords(
+                    sideChat.id,
+                    ["runs", "runtimeRequests"],
+                    UNFINISHED_WORK_RECORD_FILTER,
+                  )
+                  .pipe(Effect.flatMap(threads.getWorkspaceMoveBlocker))
+              : threads
+                  .hasUnsettledCheckpointCapture(sideChat.id)
+                  .pipe(Effect.map((pending) => (pending ? "checkpoint-capture" : null)))
+          ).pipe(Effect.mapError(fail(`Could not read "${sideChat.title}".`)));
+          if (sideChatBlocker !== null) {
+            return yield* new ThreadWorkspaceError({
+              reason:
+                sideChatBlocker === "unfinished-work"
+                  ? `"${sideChat.title}" is still working. Finish or stop it first.`
+                  : `"${sideChat.title}" is still saving a checkpoint. Try again after it finishes.`,
+            });
+          }
+        }
       }
       const projectId =
         target.type === "scratch"
@@ -369,7 +486,7 @@ const make = Effect.gen(function* () {
       const commandId = CommandId.make(`thread-workspace-move:${yield* randomId}`);
       yield* Effect.uninterruptible(
         Effect.gen(function* () {
-          yield* threads
+          const dispatched = yield* threads
             .dispatch({
               type: "thread.workspace.move",
               commandId,
@@ -380,8 +497,16 @@ const make = Effect.gen(function* () {
               expectedWorktreePath: thread.worktreePath,
             })
             .pipe(Effect.mapError(workspaceFailure("Could not change the thread's workspace.")));
+          const movedThreadIds = [
+            ...new Set([
+              threadId,
+              ...dispatched.storedEvents.flatMap(({ event }) =>
+                event.type === "thread.metadata-updated" ? [event.threadId] : [],
+              ),
+            ]),
+          ];
           yield* scheduledTasks
-            .moveThreadTasks({ threadIds: [threadId], projectId })
+            .moveThreadTasks({ threadIds: movedThreadIds, projectId })
             .pipe(
               Effect.mapError(
                 fail(

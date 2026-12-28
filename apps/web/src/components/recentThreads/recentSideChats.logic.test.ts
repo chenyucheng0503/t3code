@@ -68,6 +68,22 @@ it("only admits visible, eligible side chats with a live or unknown parent", () 
   const chats = recentSideChats(visible, [...visible, hidden], delegatedKeys, {});
   expect([...chats.keys()]).toEqual([chat]);
   expect(chats.get(chat)?.parentThreadTitle).toBeNull();
+  const unusedWithDraft = {
+    ...chat,
+    id: ThreadId.make("unused-draft"),
+    latestRun: null,
+    runtime: null,
+  };
+  const draftKey = `${unusedWithDraft.environmentId}:${unusedWithDraft.id}`;
+  expect([
+    ...recentSideChats(
+      [...visible, unusedWithDraft],
+      [...visible, unusedWithDraft, hidden],
+      delegatedKeys,
+      {},
+      new Set([draftKey]),
+    ).keys(),
+  ]).toEqual([chat, unusedWithDraft]);
   expect(
     recentSideChats(
       visible,

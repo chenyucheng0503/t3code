@@ -12,6 +12,7 @@ import { AppRoot } from "~/AppRoot";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { useComposerDraftStore } from "~/composerDraftStore";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import {
@@ -277,4 +278,38 @@ it("follows both configured reverse shortcuts while Ctrl stays held", async () =
   await expect.element(selected).toHaveAccessibleName(/Thread thread-a/);
   await userEvent.keyboard("{/Control}");
   await vi.waitFor(() => expect(router.history.location.pathname).toBe(pathOf(threadA)));
+});
+
+it("ranks unsent draft threads after snoozed threads and shows the draft icon", async () => {
+  const previousDrafts = useComposerDraftStore.getState();
+  using _restoreDrafts = {
+    [Symbol.dispose]: () => useComposerDraftStore.setState(previousDrafts, true),
+  };
+  useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
+  const snoozed = {
+    ...threadWithHistory("thread-snoozed", 1),
+    snoozedUntil: DateTime.makeUnsafe("2999-01-01T00:00:00Z"),
+  };
+  using _environment = installFakeEnvironment([threadA, threadB, threadC, snoozed]);
+  const { app } = await renderAfterVisitingThreeThreads();
+  await using _app = app;
+  await act(() => {
+    useComposerDraftStore
+      .getState()
+      .setPrompt(scopeThreadRef(ENVIRONMENT_ID, threadA.id), "Pending edit");
+  });
+
+  await userEvent.keyboard("{Control>}{Tab}{Tab}");
+  const list = recentThreads();
+  await expect.element(list).toBeVisible();
+  const options = list.getByRole("option");
+  await expect.element(options.nth(0)).toHaveAccessibleName(/Thread thread-snoozed.*Snoozed/);
+  await expect.element(options.nth(1)).toHaveAccessibleName(/Thread thread-a.*Unsent draft/);
+  await expect.element(options.nth(2)).toHaveAccessibleName(/Thread thread-c/);
+  await expect.element(options.nth(3)).toHaveAccessibleName(/Thread thread-b/);
+  expect(
+    options.nth(1).element().querySelector('[data-slot="recent-thread-draft"] svg'),
+  ).not.toBeNull();
+  expect(options.nth(2).element().querySelector('[data-slot="recent-thread-draft"]')).toBeNull();
+  await userEvent.keyboard("{Escape}{/Control}");
 });

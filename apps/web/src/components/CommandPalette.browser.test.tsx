@@ -1,5 +1,5 @@
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { RunId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -9,6 +9,7 @@ import "~/index.css";
 import { act, render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
 import { useCommandPaletteStore } from "../commandPaletteStore";
+import { useComposerDraftStore } from "../composerDraftStore";
 import { LAST_USED_PROJECT_STORAGE_KEY } from "../hooks/useHandleNewThread";
 import { removeLocalStorageItem } from "../hooks/useLocalStorage";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
@@ -309,6 +310,101 @@ describe("CommandPalette open intents", () => {
         threadId: parent.id,
       }),
     ).toMatchObject({ kind: "thread", threadId: workingThread.id });
+  });
+
+  it("shows unsent draft icons and ranks drafts after snoozed and before ordinary threads", async () => {
+    const project = makeProject("Palette project");
+    const active = makeThreadFixture({
+      environmentId: project.environmentId,
+      projectId: project.id,
+      id: ThreadId.make("active-draft-order"),
+      title: "Current thread",
+      updatedAt: "2026-03-06T00:00:00.000Z",
+    });
+    const workingWithDraft = makeThreadFixture({
+      environmentId: project.environmentId,
+      projectId: project.id,
+      id: ThreadId.make("working-with-draft"),
+      title: "Running with draft",
+      updatedAt: "2026-03-01T00:00:00.000Z",
+      runtime: {
+        status: "running",
+        activeRunId: RunId.make("run-draft"),
+        activityStartedAt: "2026-03-01T00:00:00.000Z",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: null,
+        updatedAt: "2026-03-01T00:00:00.000Z",
+        lastError: null,
+      },
+    });
+    const snoozed = makeThreadFixture({
+      environmentId: project.environmentId,
+      projectId: project.id,
+      id: ThreadId.make("snoozed-draft-order"),
+      title: "Snoozed thread",
+      updatedAt: "2026-03-01T00:00:00.000Z",
+      snoozedUntil: "2999-01-01T00:00:00.000Z",
+    });
+    const drafted = makeThreadFixture({
+      environmentId: project.environmentId,
+      projectId: project.id,
+      id: ThreadId.make("drafted-order"),
+      title: "Drafted thread",
+      updatedAt: "2026-03-02T00:00:00.000Z",
+    });
+    const ordinary = makeThreadFixture({
+      environmentId: project.environmentId,
+      projectId: project.id,
+      id: ThreadId.make("ordinary-order"),
+      title: "Ordinary newer thread",
+      updatedAt: "2026-03-05T00:00:00.000Z",
+    });
+    const previousDrafts = useComposerDraftStore.getState();
+    using _restoreDrafts = {
+      [Symbol.dispose]: () => useComposerDraftStore.setState(previousDrafts, true),
+    };
+    useComposerDraftStore
+      .getState()
+      .setPrompt(scopeThreadRef(drafted.environmentId, drafted.id), "WIP follow-up");
+    useComposerDraftStore
+      .getState()
+      .setPrompt(
+        scopeThreadRef(workingWithDraft.environmentId, workingWithDraft.id),
+        "Queued follow-up",
+      );
+    setup({
+      projects: [project],
+      activeThread: active,
+      threads: [active, ordinary, drafted, snoozed, workingWithDraft],
+    });
+    await using _screen = await render(
+      <>
+        <CommandPalette>{null}</CommandPalette>
+        <span data-testid="probe-warning" className="text-warning-foreground" />
+      </>,
+      { router: "/local/active-draft-order" },
+    );
+
+    openCommandPalette({});
+    const options = page.getByRole("option");
+    const workingRow = page.getByRole("option", { name: /Running with draft/ });
+    const snoozedRow = page.getByRole("option", { name: /Snoozed thread/ });
+    const draftedRow = page.getByRole("option", { name: /Drafted thread/ });
+    const ordinaryRow = page.getByRole("option", { name: /Ordinary newer thread/ });
+    await expect.element(options.nth(0)).toHaveAccessibleName(/Running with draft/);
+    await expect.element(options.nth(1)).toHaveAccessibleName(/Snoozed thread/);
+    await expect.element(options.nth(2)).toHaveAccessibleName(/Drafted thread/);
+    await expect.element(options.nth(3)).toHaveAccessibleName(/Ordinary newer thread/);
+    await expect.element(workingRow.getByRole("img", { name: "Unsent draft" })).toBeVisible();
+    await expect.element(workingRow.getByText(/^Working/)).toBeVisible();
+    await expect.element(draftedRow.getByRole("img", { name: "Unsent draft" })).toBeVisible();
+    await expect.element(snoozedRow.getByText("Snoozed", { exact: true })).toBeVisible();
+    expect(ordinaryRow.element().querySelector('[data-slot="recent-thread-draft"]')).toBeNull();
+
+    const warningColor = getComputedStyle(page.getByTestId("probe-warning").element()).color;
+    const draftSvg = draftedRow.element().querySelector('[data-slot="recent-thread-draft"] svg');
+    expect(draftSvg).not.toBeNull();
+    expect(getComputedStyle(draftSvg!).color).toBe(warningColor);
   });
 
   it("keeps the search hint while a local visit clears the current thread's Woke status", async () => {

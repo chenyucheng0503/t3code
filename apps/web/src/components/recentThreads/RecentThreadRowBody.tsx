@@ -3,10 +3,11 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { recentThreadStatus } from "./recentThreadVisits.logic";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { useGT, useMessages } from "gt-react";
-import { AlarmClockIcon, CornerDownRightIcon } from "lucide-react";
+import { AlarmClockIcon, CornerDownRightIcon, SquarePenIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
+import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import {
   useEnvironmentIdentities,
   useEnvironmentMachines,
@@ -30,14 +31,17 @@ export function useRecentThreadRowDetails(thread: SidebarThreadSummary, now: str
   const gt = useGT();
   const m = useMessages();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+  const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+  const threadKey = scopedThreadKey(threadRef);
   const localLastVisitedAt = useUiStateStore((state) => state.threadLastVisitedAtById[threadKey]);
+  const hasUnsentDraft = useThreadHasUnsentDraft(threadRef);
   const deadline = Date.parse(thread.snoozedUntil ?? "");
   const passed = useDeadlinePassed(Number.isFinite(deadline) ? deadline : null);
   const { status, isWoke, isUnread, snoozed } = recentThreadStatus(
     thread,
     localLastVisitedAt,
     passed && thread.snoozedUntil ? thread.snoozedUntil : now,
+    hasUnsentDraft,
   );
   const topStatus = resolveSidebarTopStatus(
     { status, goalActive: thread.goal?.status === "active", isWoke, isUnread },
@@ -55,7 +59,7 @@ export function useRecentThreadRowDetails(thread: SidebarThreadSummary, now: str
     : isWoke && topStatus?.icon !== "woke"
       ? gt({ context: "thread status: woke from snooze" })`Woke`
       : null;
-  return { status, topStatus, snoozeLabel, environmentLabel };
+  return { status, topStatus, snoozeLabel, environmentLabel, hasUnsentDraft };
 }
 
 function RecentThreadSubtitle(props: {
@@ -124,14 +128,14 @@ export function RecentThreadRowBody(props: {
     thread,
     project,
     title,
-    details: { status, topStatus, snoozeLabel, environmentLabel },
+    details: { status, topStatus, snoozeLabel, environmentLabel, hasUnsentDraft },
   } = props;
   const gt = useGT();
   const timestamp =
     props.messageTimestamp ??
     (snoozeLabel || topStatus || props.current ? null : resolveThreadActivityTimestamp(thread));
   const showCurrent = !snoozeLabel && !topStatus && props.current && !props.messageTimestamp;
-  const hasMeta = Boolean(snoozeLabel || topStatus || showCurrent || timestamp);
+  const hasMeta = Boolean(hasUnsentDraft || snoozeLabel || topStatus || showCurrent || timestamp);
   return (
     <span className="flex min-w-0 flex-1 items-center gap-2.5 text-sm">
       {thread.lineage.sideChat ? (
@@ -171,6 +175,19 @@ export function RecentThreadRowBody(props: {
                 props.active ? "text-foreground/85" : "text-muted-foreground",
               )}
             >
+              {hasUnsentDraft ? (
+                <span
+                  role="img"
+                  aria-label={gt`Unsent draft`}
+                  data-slot="recent-thread-draft"
+                  className="inline-flex shrink-0 items-center text-warning-foreground"
+                >
+                  <SquarePenIcon
+                    aria-hidden
+                    className="size-3.5 shrink-0 text-warning-foreground"
+                  />
+                </span>
+              ) : null}
               {snoozeLabel ? (
                 <span
                   className={cn(

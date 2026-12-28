@@ -1,13 +1,14 @@
 import { expect, it } from "vite-plus/test";
 import { recentThreadPriority, selectRecentThreads } from "./recentThreadVisits.logic";
 
-it("ranks visible states before recency, including overlapping snooze labels", () => {
+it("ranks visible states before recency, including overlapping snooze and unsent draft states", () => {
   const rank = (
     status: Parameters<typeof recentThreadPriority>[0]["status"],
     isUnread = false,
     isWoke = false,
     snoozed = false,
-  ) => recentThreadPriority({ status, isUnread, isWoke, snoozed });
+    hasUnsentDraft = false,
+  ) => recentThreadPriority({ status, isUnread, isWoke, snoozed, hasUnsentDraft });
   expect([
     rank("approval"),
     rank("input"),
@@ -21,18 +22,23 @@ it("ranks visible states before recency, including overlapping snooze labels", (
     rank("waiting"),
     rank("ready", true, true),
     rank("ready", false, false, true),
+    rank("ready", false, false, false, true),
     rank("connecting"),
     rank("reconnecting"),
     rank("offline"),
     rank("ready"),
-  ]).toEqual([0, 0, 0, 0, 1, 2, 2, 3, 3, 3, 4, 5, 6, 6, 6, 7]);
-  expect(rank("working", false, false, true)).toBe(3);
+  ]).toEqual([0, 0, 0, 0, 1, 2, 2, 3, 3, 3, 4, 5, 6, 7, 7, 7, 8]);
+  expect(rank("working", false, false, true, true)).toBe(3);
+  expect(rank("ready", true, false, false, true)).toBe(1);
+  expect(rank("ready", false, true, false, true)).toBe(4);
+  expect(rank("ready", false, false, true, true)).toBe(5);
   expect(rank("offline", false, false, true)).toBe(5);
+  expect(rank("offline", false, false, false, true)).toBe(6);
 });
 
 it("selects old high-priority rows before truncation and keeps the current row selectable", () => {
   const idle = Array.from({ length: 23 }, (_, i) => ({
-    priority: 7,
+    priority: 8,
     recentUse: i + 10,
     current: i === 0,
   }));

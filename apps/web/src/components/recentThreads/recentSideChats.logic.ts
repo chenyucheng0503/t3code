@@ -35,8 +35,12 @@ const activeStatuses = new Set<SidebarThreadStatus>([
   "limited",
 ]);
 
-function isRecentSideChatEligible(thread: SidebarThreadSummary, status: SidebarThreadStatus) {
-  return activeStatuses.has(status) || thread.latestRun?.status === "completed";
+function isRecentSideChatEligible(
+  thread: SidebarThreadSummary,
+  status: SidebarThreadStatus,
+  hasUnsentDraft: boolean,
+) {
+  return activeStatuses.has(status) || thread.latestRun?.status === "completed" || hasUnsentDraft;
 }
 
 export function recentSideChats(
@@ -44,6 +48,7 @@ export function recentSideChats(
   shells: readonly SidebarThreadSummary[],
   delegatedUnderParent: ReadonlySet<string>,
   localVisits: Readonly<Record<string, string>> | undefined,
+  unsentDraftKeys?: ReadonlySet<string>,
 ) {
   const chats = new Map<SidebarThreadSummary, { parentThreadTitle: string | null }>();
   const sideChats = visible.filter(({ lineage }) => lineage.sideChat === true);
@@ -67,10 +72,12 @@ export function recentSideChats(
     const parentKey = scopedThreadKey({ environmentId, threadId: lineage.parentThreadId });
     const parent = shellByKey.get(parentKey);
     if (parent && parent.archivedAt !== null) continue;
-    const localVisit = localVisits?.[scopedThreadKey(ref)];
+    const key = scopedThreadKey(ref);
+    const localVisit = localVisits?.[key];
     const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localVisit);
     const status = resolveSidebarRowStatus({ ...thread, lastVisitedAt });
-    if (isRecentSideChatEligible(thread, status)) {
+    const hasUnsentDraft = unsentDraftKeys?.has(key) ?? false;
+    if (isRecentSideChatEligible(thread, status, hasUnsentDraft)) {
       chats.set(thread, {
         parentThreadTitle: parent?.title ?? null,
       });

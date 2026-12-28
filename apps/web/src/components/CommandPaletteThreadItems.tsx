@@ -18,6 +18,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
+import { useUnsentDraftKeys } from "../composerDraftStore";
 import { resolveThreadOpenRoute } from "../lib/sideChatPane";
 import { useThreadVisits } from "./recentThreads/recentThreadVisitsStore";
 import { useUiStateStore } from "../uiStateStore";
@@ -80,6 +81,7 @@ function useThreadActionItems(input: {
   const visits = useThreadVisits();
   const visitOrder = new Map(visits.map((key, index) => [key, index]));
   const localVisits = useUiStateStore((state) => state.threadLastVisitedAtById);
+  const unsentDraftKeys = useUnsentDraftKeys();
   const delegatedUnderParent = useDelegatedUnderParent();
   const { environments } = useEnvironments();
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
@@ -89,6 +91,7 @@ function useThreadActionItems(input: {
     shells,
     visitOrder,
     localVisits,
+    unsentDraftKeys,
     delegatedUnderParent,
     ...(environments.length > 1
       ? {

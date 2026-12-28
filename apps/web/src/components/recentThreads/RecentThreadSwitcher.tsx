@@ -17,6 +17,7 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { use, useId, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 
+import { readUnsentDraftKeys } from "../../composerDraftStore";
 import { resolveShortcutCommand } from "../../keybindings";
 import { isEditableFocused } from "../../lib/editableFocus";
 import { readPagePanelRef } from "../../state/pagePanel";
@@ -100,12 +101,16 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
   const listedThreads = () => registry.get(environmentThreadShells.liveNavigationThreadShellsAtom);
 
   const visibleThreads = () => registry.get(environmentThreadShells.visibleThreadShellsAtom);
-  const eligibleSideChats = (threads: readonly EnvironmentThreadShell[]) =>
+  const eligibleSideChats = (
+    threads: readonly EnvironmentThreadShell[],
+    unsentDraftKeys = readUnsentDraftKeys(),
+  ) =>
     recentSideChats(
       threads,
       registry.get(environmentThreadShells.threadShellsAtom),
       registry.get(environmentThreadShells.delegatedUnderParentAtom),
       useUiStateStore.getState().threadLastVisitedAtById,
+      unsentDraftKeys,
     );
 
   const routeThreadRef = () => resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
@@ -156,7 +161,8 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
         ? visits[0]
         : null;
     const localVisits = useUiStateStore.getState().threadLastVisitedAtById;
-    const chats = eligibleSideChats(visibleThreads());
+    const unsentDraftKeys = readUnsentDraftKeys();
+    const chats = eligibleSideChats(visibleThreads(), unsentDraftKeys);
     const panels = useRightPanelStore.getState().byThreadKey;
     const activePanel = selectActiveRightPanelSurface(panels, current ? firstRef : null);
     const activeKey =
@@ -170,7 +176,9 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
       const { opens, activityAt } = threadSearchRecency(thread);
       return {
         current: key === current,
-        priority: recentThreadPriority(recentThreadStatus(thread, localVisits[key], now)),
+        priority: recentThreadPriority(
+          recentThreadStatus(thread, localVisits[key], now, unsentDraftKeys.has(key)),
+        ),
         recentUse: opens?.openedAt ?? activityAt ?? 0,
         visitIndex: visitOrder.get(key),
       };
@@ -412,6 +420,7 @@ function RecentThreadRowContent(props: {
     props.parentThreadTitle,
     project?.title,
     details.environmentLabel,
+    details.hasUnsentDraft ? gt`Unsent draft` : null,
     details.snoozeLabel,
     details.topStatus?.label,
     props.current ? gt({ context: "the thread you are on now" })`current` : null,

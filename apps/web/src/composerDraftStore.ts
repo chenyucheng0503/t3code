@@ -5277,6 +5277,14 @@ useComposerDraftStore.subscribe((next, previous) => {
   }
 });
 
+export function readUnsentDraftKeys(): ReadonlySet<string> {
+  return useUnsentDraftKeysStore.getState().keys;
+}
+
+export function useUnsentDraftKeys(): ReadonlySet<string> {
+  return useUnsentDraftKeysStore((state) => state.keys);
+}
+
 export function useThreadHasUnsentDraft(threadRef: ScopedThreadRef | null): boolean {
   const key = threadRef === null ? null : scopedThreadKey(threadRef);
   return useUnsentDraftKeysStore((state) => (key === null ? false : state.keys.has(key)));

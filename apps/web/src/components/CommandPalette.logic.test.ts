@@ -266,6 +266,37 @@ describe("buildThreadActionItems", () => {
     ).toBe(false);
   });
 
+  it("ranks unsent draft threads after snoozed threads and before ordinary threads", () => {
+    const snoozed = makeThread({
+      id: ThreadId.make("snoozed"),
+      title: "Snoozed thread",
+      updatedAt: "2026-03-01T00:00:00.000Z",
+      snoozedUntil: "2026-04-01T00:00:00.000Z",
+    });
+    const drafted = makeThread({
+      id: ThreadId.make("drafted"),
+      title: "Drafted thread",
+      updatedAt: "2026-03-02T00:00:00.000Z",
+    });
+    const ordinary = makeThread({
+      id: ThreadId.make("ordinary"),
+      title: "Ordinary newer thread",
+      updatedAt: "2026-03-30T00:00:00.000Z",
+    });
+    const items = buildThreadActionItems({
+      threads: [ordinary, drafted, snoozed],
+      unsentDraftKeys: new Set([`${drafted.environmentId}:${drafted.id}`]),
+      projectByKey: new Map(),
+      openedAt: "2026-03-20T00:00:00.000Z",
+      runThread: async () => {},
+    });
+    expect(paletteRecentThreadItems(items, null).map((item) => item.value)).toEqual([
+      `thread:${snoozed.environmentId}:${snoozed.id}`,
+      `thread:${drafted.environmentId}:${drafted.id}`,
+      `thread:${ordinary.environmentId}:${ordinary.id}`,
+    ]);
+  });
+
   it("ranks thread title matches ahead of contextual project-name matches", () => {
     const threadItems = buildThreadActionItems({
       threads: [

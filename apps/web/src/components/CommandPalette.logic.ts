@@ -256,6 +256,7 @@ export interface CommandPaletteItem {
     readonly parentThreadTitle?: string | null;
     readonly visitIndex?: number | undefined;
     readonly localVisit: string | undefined;
+    readonly hasUnsentDraft?: boolean;
     readonly openedAt: string;
   };
   /** Thread rows rank by this, with use history, instead of by `searchTerms`. */
@@ -479,6 +480,7 @@ export function buildThreadActionItems(input: {
   threads: ReadonlyArray<SidebarThreadSummary>;
   shells?: ReadonlyArray<SidebarThreadSummary>;
   localVisits?: Readonly<Record<string, string>>;
+  unsentDraftKeys?: ReadonlySet<string>;
   visitOrder?: ReadonlyMap<string, number>;
   activeThread?: Pick<Thread, "environmentId" | "id">;
   projectByKey: ReadonlyMap<string, ProjectFaviconProject & { readonly isScratch?: boolean }>;
@@ -495,6 +497,7 @@ export function buildThreadActionItems(input: {
     input.shells ?? input.threads,
     delegatedUnderParent,
     input.localVisits,
+    input.unsentDraftKeys,
   );
   // Callers order these: recents by status and last use, search results by rank.
   const visibleThreads = input.threads.filter(
@@ -516,6 +519,8 @@ export function buildThreadActionItems(input: {
     const current =
       thread.id === input.activeThread?.id &&
       thread.environmentId === input.activeThread.environmentId;
+    const threadKey = `${thread.environmentId}:${thread.id}`;
+    const hasUnsentDraft = input.unsentDraftKeys?.has(threadKey) ?? false;
     return {
       kind: "action",
       value: `thread:${thread.environmentId}:${thread.id}`,
@@ -525,8 +530,9 @@ export function buildThreadActionItems(input: {
         project,
         current,
         openedAt: input.openedAt,
-        visitIndex: input.visitOrder?.get(`${thread.environmentId}:${thread.id}`),
-        localVisit: input.localVisits?.[`${thread.environmentId}:${thread.id}`],
+        visitIndex: input.visitOrder?.get(threadKey),
+        localVisit: input.localVisits?.[threadKey],
+        ...(hasUnsentDraft ? { hasUnsentDraft } : {}),
         ...(sideChat && {
           parentThreadTitle: sideChat.parentThreadTitle,
         }),
@@ -557,8 +563,10 @@ export function paletteRecentThreadItems(
       const row = item.threadRow;
       return {
         priority: row
-          ? recentThreadPriority(recentThreadStatus(row.thread, row.localVisit, row.openedAt))
-          : 7,
+          ? recentThreadPriority(
+              recentThreadStatus(row.thread, row.localVisit, row.openedAt, row.hasUnsentDraft),
+            )
+          : 8,
         visitIndex: row?.visitIndex,
         recentUse: item.threadSearch?.opens?.openedAt ?? item.threadSearch?.activityAt ?? 0,
       };

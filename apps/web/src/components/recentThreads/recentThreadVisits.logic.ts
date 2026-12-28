@@ -14,6 +14,7 @@ export function recentThreadStatus(
   thread: SidebarThreadSummary,
   localVisit: string | undefined,
   now: string,
+  hasUnsentDraft = false,
 ) {
   const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localVisit);
   const row = { ...thread, lastVisitedAt };
@@ -28,6 +29,7 @@ export function recentThreadStatus(
       settledOverride: thread.settledOverride,
     }),
     snoozed: effectiveSnoozed(thread, { now }),
+    hasUnsentDraft,
   };
 }
 
@@ -36,7 +38,10 @@ export function recentThreadPriority({
   isUnread,
   isWoke,
   snoozed,
-}: ReturnType<typeof recentThreadStatus>) {
+  hasUnsentDraft = false,
+}: Omit<ReturnType<typeof recentThreadStatus>, "hasUnsentDraft"> & {
+  readonly hasUnsentDraft?: boolean;
+}) {
   switch (status) {
     case "approval":
     case "input":
@@ -54,11 +59,11 @@ export function recentThreadPriority({
       // Woke replaces Done in the row until the wake is acknowledged.
       if (isWoke) return 4;
       if (isUnread) return 1;
-      return snoozed ? 5 : 7;
+      return snoozed ? 5 : hasUnsentDraft ? 6 : 8;
     case "connecting":
     case "reconnecting":
     case "offline":
-      return isWoke ? 4 : snoozed ? 5 : 6;
+      return isWoke ? 4 : snoozed ? 5 : hasUnsentDraft ? 6 : 7;
   }
 }
 

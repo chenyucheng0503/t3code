@@ -2,7 +2,7 @@ import { ProviderThreadId, ProviderTurnId } from "@t3tools/contracts/baseSchemas
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { deriveThreadSessionMetrics } from "./sessionMetrics.ts";
+import { deriveThreadSessionMetrics, estimateTurnCost, turnCostModel } from "./sessionMetrics.ts";
 
 type Input = Parameters<typeof deriveThreadSessionMetrics>[0];
 type Turn = Input["providerTurns"][number];
@@ -250,4 +250,31 @@ describe("deriveThreadSessionMetrics", () => {
     expect(deriveThreadSessionMetrics({ providerTurns: [], turnItems: [] })).toBeNull();
     expect(deriveThreadSessionMetrics({ providerTurns: [turn(1)], turnItems: [] })).toBeNull();
   });
+});
+
+it("prices only this turn's uncached input, cache reads, cache writes and inclusive output", () => {
+  const counts = {
+    ...usage(100_000, 8_000, 80_000),
+    cacheCreationTokens: 12_000,
+    reasoningTokens: 7_000,
+  };
+  const rates = {
+    source: "agentPlan",
+    input: 2,
+    cacheRead: 0.1,
+    cacheWrite: 2.5,
+    output: 10,
+  } as const;
+  expect(estimateTurnCost(counts, rates)).toBeCloseTo(0.134, 9);
+  expect(estimateTurnCost({ ...counts, localCommand: true }, rates)).toBeNull();
+  expect(estimateTurnCost({ ...counts, usageStatus: "partial" }, rates)).toBeNull();
+});
+
+it("prices a routed reply by its recorded model and leaves unresolved or mixed routes unpriced", () => {
+  const counts = usage(20, 1);
+  expect(turnCostModel({ turnTokenUsage: { ...counts, models: ["executed"] } }, "requested")).toBe(
+    "executed",
+  );
+  expect(turnCostModel({ turnTokenUsage: counts }, "ark-code-latest")).toBeUndefined();
+  expect(turnCostModel({ turnTokenUsage: { ...counts, models: ["a", "b"] } }, "a")).toBeUndefined();
 });

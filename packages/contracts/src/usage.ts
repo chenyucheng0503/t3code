@@ -8,6 +8,23 @@ import {
 } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
+export const ModelTokenPriceInput = Schema.Struct({
+  model: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
+  agentPlan: Schema.Boolean,
+  speed: Schema.Literals(["standard", "fast", "ultrafast"]),
+});
+export type ModelTokenPriceInput = typeof ModelTokenPriceInput.Type;
+
+const tokenPrice = Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0));
+export const ModelTokenPrice = Schema.Struct({
+  source: Schema.Literals(["agentPlan", "custom", "list"]),
+  input: tokenPrice,
+  cacheRead: tokenPrice,
+  cacheWrite: tokenPrice,
+  output: tokenPrice,
+});
+export type ModelTokenPrice = typeof ModelTokenPrice.Type;
+
 /** Bump for incompatible UsageSummary changes; skipped unknown array variants need no bump. */
 export const USAGE_CONTRACT_VERSION = 6 as const;
 

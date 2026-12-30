@@ -12,6 +12,8 @@ import {
 } from "@t3tools/contracts/settings";
 import {
   type UsageAccessRequest,
+  type ModelTokenPriceInput,
+  type ModelTokenPrice,
   type UsageProviderKind,
   type UsageSource,
   type UsagePricing,
@@ -67,10 +69,12 @@ import {
 import {
   createOverrideRateTable,
   isUnlistedModel,
+  lookupRate,
   parseRateTable,
   type RateTable,
   sameRateTable,
 } from "./usagePricing.ts";
+import { makeAgentPlanPrices } from "./agentPlanPrices.ts";
 import { piLaunchSessionDir } from "@t3tools/provider-pi/server/usage";
 import {
   DESKTOP_HOST_SCOPE_ENV,
@@ -347,6 +351,7 @@ export class UsageService extends Context.Service<
   {
     readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
+    readonly readModelPrice: (input: ModelTokenPriceInput) => Effect.Effect<ModelTokenPrice | null>;
     readonly readRates: Effect.Effect<RateTable | null>;
   }
 >()("t3/usage/UsageService") {}
@@ -768,6 +773,42 @@ export const make = Effect.gen(function* () {
   const readRates = ensureRates(false).pipe(
     Effect.map(() => (rates.size > 0 ? rates : null)),
     Effect.withSpan("UsageService.readRates"),
+  );
+
+  const planPrices = yield* makeAgentPlanPrices;
+  const readModelPrice = Effect.fn("UsageService.readModelPrice")(
+    function* (input: ModelTokenPriceInput) {
+      const settings = yield* settingsService.getSettings;
+      const model = resolveModelAliases(settings.usageModelAliases).get(input.model) ?? input.model;
+      const overrides = settings.usagePriceOverrides;
+      const overrideKey = [input.model, model].find((key) => Object.hasOwn(overrides, key));
+      const custom = overrideKey === undefined ? undefined : overrides[overrideKey];
+      if (custom)
+        return {
+          source: "custom" as const,
+          input: custom.inputCostPerMillionTokens,
+          cacheRead: custom.cacheReadCostPerMillionTokens ?? custom.inputCostPerMillionTokens,
+          cacheWrite: custom.cacheWriteCostPerMillionTokens ?? custom.inputCostPerMillionTokens,
+          output: custom.outputCostPerMillionTokens,
+        };
+      if (input.agentPlan) {
+        const prices = yield* planPrices;
+        return prices.get(input.model) ?? prices.get(model) ?? null;
+      }
+      const table = yield* readRates;
+      const base = table && (lookupRate(table, input.model) ?? lookupRate(table, model));
+      if (!base) return null;
+      // Turn totals can span many requests; their sum cannot select a long-context tier.
+      const rate = input.speed === "standard" ? base : (base[input.speed] ?? base);
+      return {
+        source: "list" as const,
+        input: rate.inputCostPerToken * 1e6,
+        cacheRead: (rate.cacheReadCostPerToken ?? rate.inputCostPerToken) * 1e6,
+        cacheWrite: rate.cacheCreationCostPerToken * 1e6,
+        output: rate.outputCostPerToken * 1e6,
+      };
+    },
+    Effect.orElseSucceed(() => null),
   );
 
   const readSettings = settingsService.getSettings.pipe(
@@ -2741,7 +2782,7 @@ export const make = Effect.gen(function* () {
     return summary;
   });
 
-  return { readSummary, refreshRates, readRates, awaitPersisted } as const;
+  return { readSummary, refreshRates, readRates, readModelPrice, awaitPersisted } as const;
 });
 
 const encodeRevisionPayload = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));

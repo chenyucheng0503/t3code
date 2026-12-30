@@ -1,3 +1,5 @@
+import type { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
+import type { ModelTokenPrice } from "@t3tools/contracts/usage";
 import type {
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurn,
@@ -262,4 +264,35 @@ export function deriveThreadSessionMetrics(input: {
     latestTurnCacheHitRate,
     turnCount,
   };
+}
+
+export function turnCostModel(
+  turn: Pick<OrchestrationV2ProviderTurn, "model" | "turnTokenUsage"> | null,
+  requestedModel: string | undefined,
+): string | undefined {
+  const usage = turn?.turnTokenUsage;
+  if (usage?.usageStatus !== "complete" || usage.localCommand) return undefined;
+  // A combined counter for multiple models cannot be split using their names alone.
+  if (usage.models && usage.models.length > 1) return undefined;
+  const model = usage.models?.[0] ?? turn?.model ?? requestedModel;
+  if (model === "auto" || model === "ark-code-latest") {
+    return turn?.model && turn.model !== "auto" && turn.model !== "ark-code-latest"
+      ? turn.model
+      : undefined;
+  }
+  return model;
+}
+
+export function estimateTurnCost(usage: TurnTokenUsage, price: ModelTokenPrice): number | null {
+  if (usage.usageStatus !== "complete" || usage.localCommand) return null;
+  const cached = Math.min(usage.inputTokens, usage.cachedInputTokens ?? 0);
+  const written = Math.min(usage.inputTokens - cached, usage.cacheCreationTokens ?? 0);
+  const uncached = usage.inputTokens - cached - written;
+  const usd =
+    (uncached * price.input +
+      cached * price.cacheRead +
+      written * price.cacheWrite +
+      usage.outputTokens * price.output) /
+    1_000_000;
+  return Number.isFinite(usd) ? usd : null;
 }
